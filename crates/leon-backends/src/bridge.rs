@@ -122,6 +122,7 @@ mod tests {
 
     use super::prepare;
 
+    /// Every file under `dir`, `/`-separated on every system.
     fn files(dir: &Path) -> Vec<String> {
         let mut found = Vec::new();
         for entry in walk(dir) {
@@ -130,7 +131,7 @@ mod tests {
                     .strip_prefix(dir)
                     .unwrap()
                     .to_string_lossy()
-                    .into_owned(),
+                    .replace('\\', "/"),
             );
         }
         found.sort();

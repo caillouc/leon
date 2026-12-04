@@ -23,6 +23,9 @@ gpui_platform = { workspace = true, features = ["font-kit", "runtime_shaders"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform = { workspace = true, features = ["wayland", "x11"] }
 
+[target.'cfg(target_os = "windows")'.dependencies]
+gpui_platform.workspace = true
+
 [features]
 # Offscreen screenshots of the UI (`cargo run -p leon-ui --example screenshots --features preview`).
 preview = ["gpui/test-support", "gpui_platform/test-support", "dep:image"]

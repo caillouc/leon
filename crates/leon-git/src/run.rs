@@ -2,7 +2,7 @@
 
 use std::ffi::OsString;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// Options set on every call: paths printed as they are (not octal-escaped),
 /// no index refresh written to the repository (D4).
@@ -24,7 +24,7 @@ pub(crate) const NOT_STARTED: &str = "could not start git";
 /// Runs `git <args>` in `dir`, with `path` as `PATH` if given: its standard output on success, git's own
 /// message on failure.
 pub(crate) fn git(path: Option<&OsString>, dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    let mut command = Command::new("git");
+    let mut command = leon_core::programs::command(path, "git");
     command
         .current_dir(dir)
         .args(GLOBAL_ARGS)
@@ -34,9 +34,6 @@ pub(crate) fn git(path: Option<&OsString>, dir: &Path, args: &[&str]) -> Result<
         .stdin(Stdio::null());
     for name in REPO_ENV {
         command.env_remove(name);
-    }
-    if let Some(path) = path {
-        command.env("PATH", path);
     }
     let output = command
         .output()

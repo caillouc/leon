@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+use leon_core::ipc;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines};
-use tokio::net::UnixStream;
 use tokio::process::{Child, ChildStdin, ChildStdout};
 use tokio::task::JoinHandle;
 
@@ -21,7 +21,7 @@ use crate::process::{command, spawn, stderr_tail};
 
 /// How often a quiet holder's output is looked at again.
 const POLL: Duration = Duration::from_millis(30);
-/// How long a new holder has to open its socket.
+/// How long a new holder has to start listening.
 const STARTING: Duration = Duration::from_secs(10);
 
 /// Where Leon's holders run from: Leon's own program, and the folder that
@@ -51,12 +51,10 @@ pub(crate) struct Launch<'a> {
 
 /// A CLI started, or found again, not yet connected to.
 pub(crate) enum Opening {
-    Direct(Child),
+    /// Boxed: a child process is large on Windows.
+    Direct(Box<Child>),
     /// Its holder's folder, and where to start reading its output.
-    Held {
-        dir: PathBuf,
-        from: u64,
-    },
+    Held { dir: PathBuf, from: u64 },
 }
 
 /// Starts `launch`'s CLI: under a new holder in `holders`' folder for
@@ -74,7 +72,7 @@ pub(crate) fn open(
             launch.env,
             launch.cwd,
         )
-        .map(Opening::Direct);
+        .map(|child| Opening::Direct(Box::new(child)));
     };
     let dir = holders.dir(key);
     let _ = std::fs::remove_dir_all(&dir);
@@ -97,7 +95,7 @@ pub(crate) fn open(
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     // Its own process group: quitting Leon, or its terminal, leaves it.
-    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    leon_core::programs::detach(&mut cmd);
     cmd.spawn()?;
     Ok(Opening::Held { dir, from: 0 })
 }
@@ -110,9 +108,8 @@ pub(crate) fn discard(holders: &Holders, key: &str) {
     const WAIT: std::time::Duration = std::time::Duration::from_secs(3);
     const STEP: std::time::Duration = std::time::Duration::from_millis(20);
     let dir = holders.dir(key);
-    if dir.join(SOCK).exists()
-        && !dir.join(EXIT).exists()
-        && let Ok(mut socket) = std::os::unix::net::UnixStream::connect(dir.join(SOCK))
+    if !dir.join(EXIT).exists()
+        && let Ok(mut socket) = ipc::connect_blocking(&dir.join(SOCK))
     {
         let _ = std::io::Write::write_all(&mut socket, b"!stop\n");
         let started = std::time::Instant::now();
@@ -137,7 +134,7 @@ pub(crate) fn discard(holders: &Holders, key: &str) {
 /// or its turn was not read to the end; and whether a turn was running.
 pub(crate) fn find(holders: &Holders, key: &str) -> Option<(Opening, bool)> {
     let dir = holders.dir(key);
-    let runs = dir.join(SOCK).exists() && !dir.join(EXIT).exists();
+    let runs = ipc::exists(&dir.join(SOCK)) && !dir.join(EXIT).exists();
     let busy = dir.join(BUSY).exists();
     if !runs && !busy {
         let _ = std::fs::remove_dir_all(&dir);
@@ -168,7 +165,7 @@ pub(crate) fn turn_ended(dir: &Path) {
 }
 
 impl Opening {
-    /// Connects to the CLI: its pipes, or its holder's socket and output.
+    /// Connects to the CLI: its pipes, or its holder's listener and output.
     pub(crate) async fn connect(self) -> std::io::Result<(Input, Output)> {
         match self {
             Self::Direct(mut child) => {
@@ -208,12 +205,12 @@ impl Opening {
     }
 }
 
-/// The holder's socket once it opens; `None` when the holder is gone (its
-/// output can still be read).
-async fn connect(dir: &Path) -> Option<UnixStream> {
+/// The holder's connection once it listens; `None` when the holder is gone
+/// (its output can still be read).
+async fn connect(dir: &Path) -> Option<ipc::Connected> {
     let started = std::time::Instant::now();
     loop {
-        if let Ok(sock) = UnixStream::connect(dir.join(SOCK)).await {
+        if let Ok(sock) = ipc::connect(&dir.join(SOCK)).await {
             return Some(sock);
         }
         if dir.join(EXIT).exists() || started.elapsed() > STARTING {
@@ -227,10 +224,10 @@ async fn connect(dir: &Path) -> Option<UnixStream> {
 pub(crate) enum Input {
     Pipe {
         stdin: ChildStdin,
-        child: Child,
+        child: Box<Child>,
     },
-    /// The holder's socket; `None` when it is gone.
-    Held(Option<UnixStream>),
+    /// The holder's connection; `None` when it is gone.
+    Held(Option<ipc::Connected>),
 }
 
 /// What a connected CLI prints.

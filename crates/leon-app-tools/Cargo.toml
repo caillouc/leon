@@ -12,7 +12,7 @@ leon-core.workspace = true
 leon-domain.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["net", "io-util", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["io-std", "io-util", "macros", "rt", "sync", "time"] }
 tracing.workspace = true
 
 [dev-dependencies]

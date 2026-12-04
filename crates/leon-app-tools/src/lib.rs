@@ -4,9 +4,10 @@
 //!
 //! How it is wired: each conversation's CLI starts `leon mcp` (the app's own
 //! binary) as a stdio MCP server. That process runs [`bridge`], which pipes
-//! bytes between its stdin/stdout and the Unix socket the app listens on with
-//! [`serve`]. The app side reads one `{"conversation": <id>}` line written by the
-//! bridge, then speaks MCP and sends each tool call to the core as an
+//! bytes between its stdin/stdout and the socket the app listens on with
+//! [`serve`] (`leon_core::ipc`: a named pipe on Windows). The app side reads
+//! one `{"session": <conversation id>}` line written by the bridge, then
+//! speaks MCP and sends each tool call to the core as an
 //! [`AppToolRequest`](leon_core::ports::AppToolRequest).
 //!
 //! MCP facts used here — stdio transport (newline-delimited JSON-RPC 2.0, no
@@ -61,7 +62,7 @@ impl AppTools for LocalTools {
     fn doctor(&self) -> leon_domain::DoctorCheck {
         use leon_domain::{DoctorCheck, Health};
         let name = "Tools for agents";
-        match std::os::unix::net::UnixStream::connect(&self.socket) {
+        match leon_core::ipc::connect_blocking(&self.socket) {
             Ok(_) => DoctorCheck::new(
                 Health::Ok,
                 name,
@@ -119,14 +120,6 @@ pub enum Error {
     InUse {
         /// The socket path.
         socket: PathBuf,
-    },
-    /// A socket file left by an earlier run could not be removed.
-    #[error("could not remove the old socket {}", .socket.display())]
-    RemoveStale {
-        /// The socket path.
-        socket: PathBuf,
-        /// Why.
-        source: std::io::Error,
     },
     /// The app could not listen on its socket.
     #[error("could not listen on {}", .socket.display())]

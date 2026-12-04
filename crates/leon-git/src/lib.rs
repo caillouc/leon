@@ -235,7 +235,9 @@ mod remote_tests {
     }
 }
 
-#[cfg(test)]
+// Windows starts a program found on Leon's own `PATH` too, whatever `PATH`
+// the child gets: git cannot be hidden this way there.
+#[cfg(all(test, unix))]
 mod doctor_tests {
     use std::ffi::OsString;
     use std::sync::OnceLock;

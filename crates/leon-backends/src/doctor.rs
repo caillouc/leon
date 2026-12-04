@@ -11,7 +11,7 @@ use std::time::Duration;
 use leon_domain::{BackendKind, DoctorCheck, DoctorSection, Health, version_check};
 use serde_json::Value;
 
-use crate::process::{Output, RunError, program, run, strings};
+use crate::process::{NPM_CMD, NPM_CMD_FIX, Output, RunError, program, run, strings};
 
 const TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -45,7 +45,18 @@ pub(crate) fn require_one(sections: &mut [DoctorSection]) {
 
 pub(crate) fn section(path: Option<&OsString>, backend: BackendKind) -> DoctorSection {
     let program = program(backend);
-    section_with(backend, |args| run(path, program, &strings(args), TIMEOUT))
+    let mut section = section_with(backend, |args| run(path, program, &strings(args), TIMEOUT));
+    // Claude Code is started with multi-line instructions, which Windows
+    // cannot pass to npm's `.cmd`.
+    if cfg!(windows)
+        && backend == BackendKind::ClaudeCode
+        && leon_core::programs::resolve(path, program)
+            .is_some_and(|found| leon_core::programs::is_batch(&found))
+    {
+        let check = DoctorCheck::new(Health::Warning, INSTALLED, NPM_CMD).fix(NPM_CMD_FIX);
+        section.checks.insert(1.min(section.checks.len()), check);
+    }
+    section
 }
 
 /// `backend`'s section, each command run by `run`.

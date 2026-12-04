@@ -23,6 +23,13 @@ pub(crate) fn strings(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
 }
 
+/// Why a CLI installed with npm (a `.cmd`) cannot run Leon's conversations
+/// on Windows: Claude Code's are started with multi-line instructions.
+pub(crate) const NPM_CMD: &str = "installed with npm, it can't start conversations on Windows: \
+                                  Windows can't pass Leon's multi-line instructions to a .cmd";
+/// What to do about [`NPM_CMD`].
+pub(crate) const NPM_CMD_FIX: &str = "Install it with its native installer";
+
 /// Variables a host coding app sets for its own child sessions. Inherited by
 /// a CLI started from Leon, they would make it behave as a child of that app
 /// (e.g. skip the user's login), so they are removed.
@@ -42,21 +49,19 @@ const HOST_SESSION_VARS: &[&str] = &[
     "CLAUDE_EFFORT",
 ];
 
-/// `program` with `args` in `cwd`, as a terminal would start it: `path` as
-/// `PATH` if given, without a host app's session variables.
+/// `program` with `args` in `cwd`, as a terminal would start it: found on
+/// `path` (as `PATH` if given; `PATHEXT` on Windows), without a host app's
+/// session variables.
 pub(crate) fn command(
     path: Option<&OsString>,
     program: &str,
     args: &[String],
     cwd: &Path,
 ) -> std::process::Command {
-    let mut cmd = std::process::Command::new(program);
+    let mut cmd = leon_core::programs::command(path, program);
     cmd.args(args).current_dir(cwd);
     for var in HOST_SESSION_VARS {
         cmd.env_remove(var);
-    }
-    if let Some(path) = path {
-        cmd.env("PATH", path);
     }
     cmd
 }

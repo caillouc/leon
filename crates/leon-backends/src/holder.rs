@@ -2,21 +2,25 @@
 //! <cli> <args…>`, that runs one conversation's CLI and outlives Leon. It
 //! keeps the CLI's input open (Codex abandons its turn when its input
 //! closes), appends what the CLI prints to `<dir>/out` and `<dir>/err`,
-//! takes Leon's lines on the socket `<dir>/sock`, and writes `<dir>/exit`
+//! takes Leon's lines at `<dir>/sock` (a Unix socket, or on Windows the
+//! file naming its named pipe: `leon_core::ipc`), and writes `<dir>/exit`
 //! once the CLI has ended and all its output is written.
 //!
-//! On the socket, a line `>text` goes to the CLI's input as `text`; the line
-//! `!stop` ends the CLI. When Leon goes away (its connection ends) between
-//! turns — no `busy` mark — the holder ends the CLI and itself: only working
-//! agents outlive Leon.
+//! On that connection, a line `>text` goes to the CLI's input as `text`;
+//! the line `!stop` ends the CLI. When Leon goes away (its connection ends)
+//! between turns — no `busy` mark — the holder ends the CLI and itself:
+//! only working agents outlive Leon.
 
 use std::path::Path;
 use std::process::Stdio;
+use std::time::Duration;
 
+use leon_core::ipc::Listener;
 use tokio::fs::{File, OpenOptions};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::UnixListener;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+
+use crate::process::{NPM_CMD, NPM_CMD_FIX};
 
 /// The files of a holder's folder.
 pub(crate) const OUT: &str = "out";
@@ -37,30 +41,48 @@ enum Ask {
 /// holder in `dir`. Its environment and folder are the holder's.
 ///
 /// # Errors
-/// When the folder, the socket or the CLI cannot be set up.
+/// When the folder, the listener or the CLI cannot be set up. A CLI that
+/// cannot start leaves why in `err` and its exit mark, so Leon says so at
+/// once.
 pub async fn hold(dir: &Path, cli: &[String]) -> std::io::Result<()> {
     let Some((program, args)) = cli.split_first() else {
         return Err(std::io::Error::other("no CLI to run"));
     };
     tokio::fs::create_dir_all(dir).await?;
-    let mut child = tokio::process::Command::new(program)
+    // The output files exist before the listener: once Leon can connect,
+    // it can read.
+    let (out_file, mut err_file) = (opened(&dir.join(OUT)).await?, opened(&dir.join(ERR)).await?);
+    let mut command = leon_core::programs::command(None, program);
+    command
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
+        .stderr(Stdio::piped());
+    let batch = leon_core::programs::is_batch(Path::new(command.get_program()));
+    let mut child = match tokio::process::Command::from(command).spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            // Windows refuses a line break in a `.cmd`'s arguments.
+            let why = if batch && error.kind() == std::io::ErrorKind::InvalidInput {
+                format!("could not start {program}: {NPM_CMD}. {NPM_CMD_FIX}.\n")
+            } else {
+                format!("could not start {program}: {error}\n")
+            };
+            err_file.write_all(why.as_bytes()).await?;
+            err_file.flush().await?;
+            tokio::fs::write(dir.join(EXIT), "failed").await?;
+            return Err(error);
+        }
+    };
     let (Some(mut stdin), Some(stdout), Some(stderr)) =
         (child.stdin.take(), child.stdout.take(), child.stderr.take())
     else {
         return Err(std::io::Error::other("no stdio pipes"));
     };
-    // The output files exist before the socket: once Leon can connect, it
-    // can read.
-    let out = tokio::spawn(append(stdout, opened(&dir.join(OUT)).await?));
-    let err = tokio::spawn(append(stderr, opened(&dir.join(ERR)).await?));
+    let out = tokio::spawn(append(stdout, out_file));
+    let err = tokio::spawn(append(stderr, err_file));
     let sock = dir.join(SOCK);
-    let _ = tokio::fs::remove_file(&sock).await;
-    let listener = UnixListener::bind(&sock)?;
+    let listener = Listener::bind(&sock)?;
     let (asks, mut asked) = unbounded_channel();
     let accepting = tokio::spawn(accept(listener, asks, dir.to_owned()));
     let status = loop {
@@ -70,18 +92,17 @@ pub async fn hold(dir: &Path, cli: &[String]) -> std::io::Result<()> {
                 Some(Ask::Line(line)) => {
                     let line = format!("{line}\n");
                     if stdin.write_all(line.as_bytes()).await.is_err() {
-                        let _ = child.start_kill();
+                        end(&mut child).await;
                     }
                     let _ = stdin.flush().await;
                 }
-                Some(Ask::Stop) => {
-                    let _ = child.start_kill();
-                }
+                Some(Ask::Stop) => end(&mut child).await,
                 None => {}
             },
         }
     };
     accepting.abort();
+    // A Unix socket's file, or a Windows pipe's name: nothing listens now.
     let _ = tokio::fs::remove_file(&sock).await;
     // The exit mark comes last: once it is there, the output is whole.
     let _ = out.await;
@@ -91,6 +112,29 @@ pub async fn hold(dir: &Path, cli: &[String]) -> std::io::Result<()> {
         .and_then(|s| s.code())
         .map_or_else(|| "signal".to_owned(), |c| c.to_string());
     tokio::fs::write(dir.join(EXIT), code).await
+}
+
+/// Ends the CLI. On Windows with everything it started: an npm CLI is a
+/// `.cmd` whose `cmd.exe` runs `node`, which would outlive `cmd.exe` and
+/// keep its output open (`taskkill /T`: the process and its children).
+#[cfg_attr(
+    not(windows),
+    allow(clippy::unused_async, reason = "awaits on Windows only")
+)]
+async fn end(child: &mut tokio::process::Child) {
+    #[cfg(windows)]
+    if let Some(pid) = child.id() {
+        let mut taskkill = leon_core::programs::command(None, "taskkill");
+        taskkill
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        if let Err(error) = tokio::process::Command::from(taskkill).status().await {
+            tracing::debug!(%error, "ending a CLI's processes");
+        }
+    }
+    let _ = child.start_kill();
 }
 
 /// `path`, created if needed, to append to.
@@ -115,9 +159,14 @@ async fn append(mut from: impl AsyncRead + Unpin, mut file: File) {
 
 /// Takes Leon's connections, one after another as Leon comes back. Once
 /// the last one ends with no turn running, the CLI is ended.
-async fn accept(listener: UnixListener, asks: UnboundedSender<Ask>, dir: std::path::PathBuf) {
+async fn accept(mut listener: Listener, asks: UnboundedSender<Ask>, dir: std::path::PathBuf) {
     let connected = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    while let Ok((stream, _)) = listener.accept().await {
+    loop {
+        let Ok(stream) = listener.accept().await else {
+            // A client gone before it was taken: Leon connects again.
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            continue;
+        };
         let (asks, connected, dir) = (asks.clone(), connected.clone(), dir.clone());
         connected.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         tokio::spawn(async move {

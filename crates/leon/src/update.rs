@@ -107,22 +107,23 @@ impl Updater for SelfUpdate {
     }
 
     fn relaunch(&self) -> Result<(), PortError> {
-        use std::os::unix::process::CommandExt as _;
         let bundle = self
             .bundle
             .as_deref()
             .ok_or_else(|| fail("Leon does not run from its app bundle"))?;
         // Waits for this Leon to end, then opens the bundle: one Leon at a
         // time holds the agents' socket.
-        Command::new("/bin/sh")
+        let mut command = Command::new("/bin/sh");
+        command
             .arg("-c")
             .arg(r#"while kill -0 "$0" 2>/dev/null; do sleep 0.2; done; exec /usr/bin/open "$1""#)
             .arg(std::process::id().to_string())
             .arg(bundle)
-            .process_group(0)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::null());
+        leon_core::programs::detach(&mut command);
+        command
             .spawn()
             .map(drop)
             .map_err(|e| PortError::new("restarting Leon", e))

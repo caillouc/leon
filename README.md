@@ -31,10 +31,10 @@ Copilot CLI is wired up but not yet tested with the real CLI.
 
 ## Install
 
-Leon needs macOS or Linux, [rustup](https://rustup.rs), `git`, the GitHub CLI
-`gh` (logged in), and at least one of the coding CLIs, installed and logged in
-(`claude`, `codex`, `copilot`). The Doctor (bottom left in the app) checks all
-of this and says what to fix.
+Leon needs macOS, Linux or Windows, [rustup](https://rustup.rs), `git`, the
+GitHub CLI `gh` (logged in), and at least one of the coding CLIs, installed and
+logged in (`claude`, `codex`, `copilot`). The Doctor (bottom left in the app)
+checks all of this and says what to fix.
 
 ## Build and run
 
@@ -78,8 +78,9 @@ Linux also needs the windowing and font libraries listed in
 
 Pushing a version tag publishes a GitHub release
 (`.github/workflows/release.yml`): a `.dmg` for macOS (Apple Silicon), signed
-with a Developer ID and notarized by Apple, and the Linux binary, built side
-by side and published together. Each push to `main` keeps their built
+with a Developer ID and notarized by Apple, the Linux binary and the Windows
+one (`leon.exe` in a zip, not signed), built side by side and published
+together. Each push to `main` keeps their built
 dependencies (`.github/workflows/release-cache.yml`), so a release compiles
 only Leon's own crates.
 
@@ -155,8 +156,9 @@ Runs formatting, clippy (warnings are errors), tests, the crate layer check and
   `~/.agents/`, `~/.claude/`, and the project's `.agents/`, `.claude/`,
   `.github/`.
 - App data: `~/Library/Application Support/leon/` on macOS,
-  `~/.local/share/leon/` on Linux: the flows (`state.db`) and the
-  socket agents use to reach Leon's tools (`tools.sock`).
+  `~/.local/share/leon/` on Linux, `%APPDATA%\leon\` on Windows: the flows
+  (`state.db`) and the socket agents use to reach Leon's tools (`tools.sock`;
+  on Windows a file naming its named pipe).
 
 ## Licence
 

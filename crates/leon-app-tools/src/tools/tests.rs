@@ -4,9 +4,11 @@ use super::{ToolError, list, parse};
 
 #[test]
 fn every_listed_tool_parses_its_required_arguments() {
+    // Absolute on every system (`/repo` is not on Windows).
+    let repo = std::env::temp_dir().join("repo");
     let samples = json!({
         "agent": "coder", "prompt": "do it", "conversation": 3, "text": "more",
-        "title": "Title", "path": "/repo", "url": "https://github.com/acme/api/issues/1",
+        "title": "Title", "path": repo, "url": "https://github.com/acme/api/issues/1",
         "when": "Once QA is green", "what": "Merge", "todo": 4,
     });
     let tools = list()["tools"].as_array().cloned().unwrap_or_default();

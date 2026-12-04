@@ -1,4 +1,3 @@
-use std::path::PathBuf;
 use std::time::Duration;
 
 use leon_core::ports::{AppToolCall, AppToolRequest};
@@ -80,17 +79,22 @@ fn tool_result(id: i64, text: &str, is_error: bool) -> Value {
 
 #[tokio::test]
 async fn each_tool_call_reaches_the_core_with_the_conversation() {
+    // Absolute on every system (`/w` is not on Windows).
+    let (tree, other) = (
+        std::env::temp_dir().join("w").join("tree"),
+        std::env::temp_dir().join("w").join("other"),
+    );
     let cases = [
         (
             "start_agent",
             json!({
-                "agent": "coder", "prompt": "Fix it", "working_directory": "/w/tree",
+                "agent": "coder", "prompt": "Fix it", "working_directory": tree,
                 "for_user": true, "continues": "planner 2",
             }),
             AppToolCall::StartAgent {
                 agent: Some("coder".to_owned()),
                 prompt: "Fix it".to_owned(),
-                working_directory: Some(PathBuf::from("/w/tree")),
+                working_directory: Some(tree.clone()),
                 for_user: true,
                 continues: Some("planner 2".to_owned()),
             },
@@ -112,9 +116,9 @@ async fn each_tool_call_reaches_the_core_with_the_conversation() {
         ),
         (
             "set_working_directory",
-            json!({ "path": "/w/other" }),
+            json!({ "path": other }),
             AppToolCall::SetWorkingDirectory {
-                path: PathBuf::from("/w/other"),
+                path: other.clone(),
             },
         ),
     ];
@@ -253,17 +257,20 @@ async fn closing_the_input_still_delivers_pending_answers() {
 
 #[tokio::test]
 async fn serve_creates_the_folder_and_replaces_a_stale_socket() {
-    use std::os::unix::fs::PermissionsExt;
-
     let temp = tempfile::tempdir().unwrap();
     let socket = temp.path().join("run").join("leon.sock");
     let (core, _requests) = unbounded_channel();
     serve(&tokio::runtime::Handle::current(), &socket, core.clone()).unwrap();
-    let mode = std::fs::metadata(socket.parent().unwrap())
-        .unwrap()
-        .permissions()
-        .mode();
-    assert_eq!(mode & 0o777, 0o700);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(socket.parent().unwrap())
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o700);
+    }
+    assert!(socket.parent().unwrap().is_dir());
     // A second Leon finds the first one still listening and stops.
     let error = serve(&tokio::runtime::Handle::current(), &socket, core.clone()).unwrap_err();
     assert!(
@@ -273,13 +280,17 @@ async fn serve_creates_the_folder_and_replaces_a_stale_socket() {
         "{error}"
     );
 
-    // A socket file nobody listens on is left from a crash: it is replaced.
+    // What a crash leaves (a Unix socket's file, a Windows pipe's name)
+    // does not stop the next.
     let stale = temp.path().join("stale.sock");
-    drop(std::os::unix::net::UnixListener::bind(&stale).unwrap());
+    drop(leon_core::ipc::Listener::bind(&stale).unwrap());
     serve(&tokio::runtime::Handle::current(), &stale, core).unwrap();
-    assert!(tokio::net::UnixStream::connect(&stale).await.is_ok());
+    assert!(leon_core::ipc::connect(&stale).await.is_ok());
 }
 
+/// On Unix only a socket's file can be taken; on Windows the file at the
+/// path only names a pipe, and a listener writes its own.
+#[cfg(unix)]
 #[tokio::test]
 async fn serve_refuses_to_replace_a_file_that_is_not_a_socket() {
     let temp = tempfile::tempdir().unwrap();

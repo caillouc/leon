@@ -66,7 +66,7 @@ pub(crate) fn gh(
 /// The `gh` command: no prompt, no colour, no update notice, and the
 /// repository taken from `dir`, never from `GH_REPO`.
 fn command(path: Option<&OsString>, args: &[String], dir: Option<&Path>) -> Command {
-    let mut cmd = Command::new("gh");
+    let mut cmd = leon_core::programs::command(path, "gh");
     cmd.args(args)
         .env("GH_PROMPT_DISABLED", "1")
         .env("NO_COLOR", "1")
@@ -75,9 +75,6 @@ fn command(path: Option<&OsString>, args: &[String], dir: Option<&Path>) -> Comm
         .stdin(Stdio::null());
     if let Some(dir) = dir {
         cmd.current_dir(dir);
-    }
-    if let Some(path) = path {
-        cmd.env("PATH", path);
     }
     cmd
 }

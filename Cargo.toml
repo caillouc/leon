@@ -60,6 +60,9 @@ anyhow = "1.0.105"
 # already in the tree through other crates.
 base64 = "0.23.1"
 dirs = "7.0.0"
+# Windows pipe names (`leon_core::ipc`): 128 random bits each. Already in
+# the tree, through GPUI.
+getrandom = { version = "0.3.4", features = ["std"] }
 regex = "1.13.2"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }

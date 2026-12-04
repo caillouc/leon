@@ -13,6 +13,8 @@ pub(crate) struct Facts {
     pub config_warnings: Vec<String>,
     pub data: PathBuf,
     pub exe: PathBuf,
+    /// The log file, when Leon logs to one (a Windows release).
+    pub log: Option<PathBuf>,
     pub login_path: fn() -> Option<&'static std::ffi::OsString>,
 }
 
@@ -50,8 +52,16 @@ pub(crate) fn about(facts: Facts) -> About {
             "Data folder",
             facts.data.display().to_string(),
         ));
+        if let Some(log) = &facts.log {
+            checks.push(DoctorCheck::new(
+                Health::Info,
+                "Log",
+                log.display().to_string(),
+            ));
+        }
         checks.push(match (facts.login_path)() {
             Some(_) => DoctorCheck::new(Health::Ok, "PATH", "read from your login shell"),
+            None if cfg!(windows) => DoctorCheck::new(Health::Ok, "PATH", "Windows' own"),
             None => DoctorCheck::new(
                 Health::Warning,
                 "PATH",
