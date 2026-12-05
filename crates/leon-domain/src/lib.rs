@@ -51,7 +51,8 @@ pub use github::{
     ReviewThread, by_repo, issues_by_status, prs_by_repo, repo_name,
 };
 pub use host::{
-    Host, Repository, clone_folder, named_gitlab, repo_address, repo_of_remote, repo_path,
+    Host, Repository, address_of, clone_folder, named_gitlab, repo_address, repo_of_remote,
+    repo_path,
 };
 pub use limits::{LimitWindow, PlanUsage, window_name, with_model_windows};
 pub use mcp::{McpServer, mcp_servers_map, split_command};

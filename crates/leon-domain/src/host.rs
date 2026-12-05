@@ -139,6 +139,15 @@ pub fn repo_path(repo: &str) -> &str {
     }
 }
 
+/// A repository's address (`host/path`, as [`repo_address`] gives an
+/// `origin`'s) from Leon's way of writing it: GitHub's get their host.
+pub fn address_of(repo: &str) -> String {
+    match Host::of(repo) {
+        Host::GitHub => format!("github.com/{repo}"),
+        Host::GitLab => repo.to_owned(),
+    }
+}
+
 /// The folder a repository is cloned into, in `parent`: its name (HOST-3).
 pub fn clone_folder(parent: &std::path::Path, repo: &str) -> std::path::PathBuf {
     parent.join(crate::repo_name(repo))
@@ -295,6 +304,10 @@ mod tests {
     #[test]
     fn a_repository_shows_as_its_host_does() {
         assert_eq!(repo_path("acme/api"), "acme/api");
+        for origin in ["git@github.com:acme/api.git", "https://gitlab.com/acme/api"] {
+            let repo = repo_of_remote(origin, named_gitlab).unwrap();
+            assert_eq!(Some(super::address_of(&repo)), repo_address(origin));
+        }
         assert_eq!(
             repo_path("gitlab.com/acme/platform/api"),
             "acme/platform/api"

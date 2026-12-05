@@ -459,8 +459,11 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   repo list --member --output json`, 100 a page, with `GITLAB_HOST` naming
   each host logged in (run 2026-12-05) — read from both hosts with the
   lists' rule (`hosts::on_both`) into `Snapshot::repositories`. One is
-  here when one of Leon's projects has it as `origin` (`project_repos`,
-  never by name, so its https and ssh remotes are the same). Adding them
+  here when one of Leon's projects has it as `origin` (`project_repos`),
+  or a member of a Project workspace bound to a folder here has it as its
+  repository (`Snapshot::bindings`, compared by `leon_domain::address_of`
+  with the member's `repo_address`): never by name, so its https and ssh
+  remotes are the same. Adding them
   (`Intent::AddRepositories`, `crates/leon-core/src/repositories.rs`):
   one already a project is left; one whose folder in the parent picked
   (`leon_domain::clone_folder`: its name) already has it as `origin` is

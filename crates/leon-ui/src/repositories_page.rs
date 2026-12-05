@@ -1,8 +1,9 @@
 //! "Repositories" (HOST-2, HOST-3, HOST-4): a page like the To do page,
 //! reached from "+ Add project", listing the repositories the user is a
 //! member of on each host whose CLI is logged in, with a search by name.
-//! Each says whether it is here: one of Leon's projects whose `origin` is
-//! that repository, never by its name. Those picked are added as projects,
+//! Each says whether it is here: one of Leon's projects, or a bound
+//! member's folder of a Project workspace, whose `origin` is that
+//! repository, never by its name. Those picked are added as projects,
 //! each cloned first, into a folder the user picks, when it is not here;
 //! a clone shows running, then the project, or why it failed.
 
@@ -13,7 +14,7 @@ use gpui::{
 };
 use gpui_component::input::{Input, InputState};
 use leon_core::{Cloning, Intent};
-use leon_domain::{Host, Repository, repo_path};
+use leon_domain::{Host, Repository, address_of, repo_path};
 
 use crate::icons::{Icon, icon};
 use crate::theme::{self, rem};
@@ -67,10 +68,11 @@ pub(crate) struct Row<'a> {
 
 /// The rows of each host with some, GitHub first, each host's by path;
 /// only those whose path holds `search` (any case). Here: a project's
-/// `origin` is it (`project_repos`, read from `origin`, HOST-4).
+/// `origin` is it (`project_repos`, read from `origin`), or a bound
+/// member's (`members`: their repositories' addresses), HOST-4.
 pub(crate) fn rows<'a>(
     repos: &'a [Repository],
-    project_repos: &[&str],
+    (project_repos, members): (&[&str], &[&str]),
     search: &str,
     picked: &BTreeSet<String>,
     cloning: &'a HashMap<String, Cloning>,
@@ -82,9 +84,11 @@ pub(crate) fn rows<'a>(
         if !path.to_lowercase().contains(&search) {
             continue;
         }
+        let address = address_of(&repo.repo);
         let here = project_repos
             .iter()
-            .any(|p| p.eq_ignore_ascii_case(&repo.repo));
+            .any(|p| p.eq_ignore_ascii_case(&repo.repo))
+            || members.iter().any(|m| m.eq_ignore_ascii_case(&address));
         let stand = match cloning.get(&repo.repo) {
             _ if here => Stand::Here,
             Some(Cloning::Running) => Stand::Cloning,
@@ -134,9 +138,11 @@ impl Workspace {
             .values()
             .map(String::as_str)
             .collect();
+        let members = self.bound_members();
+        let members: Vec<&str> = members.iter().map(String::as_str).collect();
         let groups = rows(
             repos,
-            &projects,
+            (&projects, &members),
             &search,
             &self.repos.picked,
             &self.snapshot.cloning,
@@ -241,6 +247,19 @@ impl Workspace {
                     )),
             )
             .into_any_element()
+    }
+
+    /// The repositories' addresses of the members bound to a folder here.
+    fn bound_members(&self) -> Vec<String> {
+        let s = &self.snapshot;
+        s.bindings
+            .iter()
+            .filter_map(|b| {
+                let workspace = s.workspaces.get(&b.workspace)?;
+                let member = workspace.members.iter().find(|m| m.name == b.member)?;
+                member.repository.clone()
+            })
+            .collect()
     }
 
     /// A repository: its box while it can be picked, its path, what it
@@ -367,7 +386,7 @@ mod tests {
         let projects: Vec<&str> = projects.iter().map(String::as_str).collect();
         let repos = listed();
         let cloning = HashMap::new();
-        let groups = rows(&repos, &projects, "", &BTreeSet::new(), &cloning);
+        let groups = rows(&repos, (&projects, &[]), "", &BTreeSet::new(), &cloning);
         let away = Stand::Away { picked: false };
         assert_eq!(
             stands(&groups),
@@ -384,10 +403,13 @@ mod tests {
     fn a_search_narrows_by_name() {
         let repos = listed();
         let cloning = HashMap::new();
-        let groups = rows(&repos, &[], " API ", &BTreeSet::new(), &cloning);
+        let groups = rows(&repos, (&[], &[]), " API ", &BTreeSet::new(), &cloning);
         let paths: Vec<&str> = stands(&groups).into_iter().map(|(_, p, _)| p).collect();
         assert_eq!(paths, ["acme/api", "team/api"]);
-        assert_eq!(rows(&repos, &[], "nothing", &BTreeSet::new(), &cloning), []);
+        assert_eq!(
+            rows(&repos, (&[], &[]), "nothing", &BTreeSet::new(), &cloning),
+            []
+        );
     }
 
     /// Several picked are cloned together; one here, cloning, or whose
@@ -405,11 +427,34 @@ mod tests {
                 Cloning::Failed("destination path already exists".into()),
             ),
         ]);
-        let groups = rows(&repos, &[], "", &picked, &cloning);
+        let groups = rows(&repos, (&[], &[]), "", &picked, &cloning);
         assert_eq!(to_clone(&groups), ["acme/api", "gitlab.com/team/infra"]);
         let shown = stands(&groups);
         assert_eq!(shown[1].2, Stand::Cloning);
         assert_eq!(shown[2].2, Stand::Failed("destination path already exists"));
+    }
+
+    /// A bound member's folder of a Project workspace whose `origin` is the
+    /// repository makes it here too, whatever the protocol (HOST-4).
+    #[test]
+    fn a_bound_members_folder_makes_it_here() {
+        let member = leon_domain::repo_address("git@gitlab.com:team/infra.git").unwrap();
+        let github = leon_domain::repo_address("https://github.com/acme/api.git").unwrap();
+        let repos = listed();
+        let cloning = HashMap::new();
+        let groups = rows(
+            &repos,
+            (&[], &[member.as_str(), github.as_str()]),
+            "",
+            &BTreeSet::new(),
+            &cloning,
+        );
+        let here: Vec<&str> = stands(&groups)
+            .into_iter()
+            .filter(|(_, _, s)| *s == Stand::Here)
+            .map(|(_, p, _)| p)
+            .collect();
+        assert_eq!(here, ["acme/api", "team/infra"]);
     }
 
     /// A host whose CLI is logged out gave nothing: it has no section.
@@ -417,7 +462,7 @@ mod tests {
     fn a_host_that_gave_nothing_shows_nothing() {
         let repos = vec![repo("gitlab.com/team/api")];
         let cloning = HashMap::new();
-        let groups = rows(&repos, &[], "", &BTreeSet::new(), &cloning);
+        let groups = rows(&repos, (&[], &[]), "", &BTreeSet::new(), &cloning);
         let hosts: Vec<Host> = groups.iter().map(|(h, _)| *h).collect();
         assert_eq!(hosts, [Host::GitLab]);
     }
