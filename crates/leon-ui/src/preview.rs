@@ -232,6 +232,7 @@ impl Workspace {
                 self.right.drawer = Some(crate::diff_drawer::Drawer {
                     source: DiffSource::PullRequest,
                     scroll_to: None,
+                    flow: None,
                 });
             }
             Shot::Detail(detail) => {

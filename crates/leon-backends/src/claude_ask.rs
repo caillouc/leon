@@ -78,24 +78,15 @@ impl Asks {
         self.shown().into_iter().collect()
     }
 
-    /// Claude Code waits for an answer.
-    pub(crate) fn waiting(&self) -> bool {
-        self.pending.is_some()
-    }
-
-    /// The user's answer — a click on the card `id`, or a message typed
-    /// while a card shows (`None`): the next card, or the line that answers
-    /// Claude Code. A click on a card no longer shown does nothing.
-    pub(crate) fn answer(
-        &mut self,
-        id: Option<&str>,
-        answer: &str,
-    ) -> (Vec<BackendEvent>, Option<String>) {
+    /// The user's answer to card `id` — clicked or typed (CONV-9): the next
+    /// card, or the line that answers Claude Code. An answer to a card no
+    /// longer shown does nothing.
+    pub(crate) fn answer(&mut self, id: &str, answer: &str) -> (Vec<BackendEvent>, Option<String>) {
         let shown = self.shown_id();
         let Some(pending) = self.pending.as_mut() else {
             return (Vec::new(), None);
         };
-        if id.is_some_and(|id| Some(id) != shown.as_deref()) {
+        if Some(id) != shown.as_deref() {
             return (Vec::new(), None);
         }
         let decision = match &mut pending.kind {

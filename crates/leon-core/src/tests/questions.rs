@@ -125,3 +125,87 @@ async fn a_tool_without_a_result_ends_with_its_turn() {
     let saved = h.storage.entries.lock().unwrap()[&id].clone();
     assert!(saved.iter().any(|e| e.entry == ended), "{saved:?}");
 }
+
+/// A question off screen notifies that the agent needs the user's answer,
+/// not that it answered (NOTIF-1).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_off_screen_notifies_that_it_needs_an_answer() {
+    let h = harness();
+    new_flow(&h, BackendKind::Codex).await;
+    h.core.send(Intent::View(None));
+    next_command(&h, 0).await;
+    emit(&h, 0, question("q1"));
+    let s = until(&h.core, "notified", |s| !s.notifications.is_empty()).await;
+    assert_eq!(s.notifications[0].title, "planner needs your answer");
+}
+
+/// A message typed while a card waits answers that card, recorded as the
+/// answer: Claude Code takes the words themselves (CONV-9).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_typed_message_answers_the_card() {
+    let h = harness();
+    let id = new_flow(&h, BackendKind::ClaudeCode).await;
+    next_command(&h, 0).await;
+    emit(&h, 0, question("q1"));
+    until(&h.core, "asked", |s| shown(s, id).is_some()).await;
+    h.core.send(Intent::Send {
+        conversation: id,
+        text: "Use the temp folder instead".into(),
+        images: Vec::new(),
+    });
+    assert_eq!(
+        next_command(&h, 0).await,
+        BackendCommand::Answer {
+            id: "q1".into(),
+            answer: "Use the temp folder instead".into()
+        }
+    );
+    let s = until(&h.core, "answered", |s| shown(s, id).is_none()).await;
+    assert_eq!(s.conversations[&id].status, Status::Running);
+    assert_eq!(s.conversations[&id].queued, []);
+    assert_eq!(
+        entries(&s, id).last(),
+        Some(&Entry::Notice {
+            text: "You answered: Use the temp folder instead".into()
+        })
+    );
+}
+
+/// A CLI whose card takes only its options declines, and the typed message
+/// goes as the next one once the turn ends: it is never lost (CONV-9).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_typed_message_a_cli_cannot_carry_goes_next() {
+    let h = harness();
+    let id = new_flow(&h, BackendKind::Codex).await;
+    next_command(&h, 0).await;
+    emit(&h, 0, question("q1"));
+    until(&h.core, "asked", |s| shown(s, id).is_some()).await;
+    h.core.send(Intent::Send {
+        conversation: id,
+        text: "Use the temp folder instead".into(),
+        images: Vec::new(),
+    });
+    assert_eq!(
+        next_command(&h, 0).await,
+        BackendCommand::Answer {
+            id: "q1".into(),
+            answer: "Use the temp folder instead".into()
+        }
+    );
+    until(&h.core, "queued", |s| {
+        s.conversations[&id].queued.len() == 1
+    })
+    .await;
+    emit(
+        &h,
+        0,
+        BackendEvent::TurnEnded {
+            stopped: false,
+            usage: None,
+        },
+    );
+    assert_eq!(
+        next_command(&h, 0).await,
+        BackendCommand::Send("Use the temp folder instead".into())
+    );
+}

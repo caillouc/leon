@@ -398,8 +398,8 @@ impl Workspace {
         )
     }
 
-    /// The conversation a review goes to: the one picked, else the one open in
-    /// the main pane, else the first.
+    /// The conversation a review goes to: the one picked in "Send to", or
+    /// set with its first comment ([`Self::review_default`]).
     fn review_target(&self, id: FlowId) -> Option<ConversationId> {
         let conversations = &self.snapshot.flow(id)?.conversations;
         self.right
@@ -407,8 +407,33 @@ impl Workspace {
             .get(&id)
             .copied()
             .filter(|s| conversations.contains(s))
-            .or_else(|| self.current_conversation())
-            .or_else(|| conversations.first().copied())
+            .or_else(|| self.review_default(id, self.folder(id).as_deref()))
+    }
+
+    /// Where a review written on `folder`'s diff goes: the one conversation
+    /// working in that folder, else the one open in the main pane, else
+    /// the first (GIT-5, CTX-2).
+    pub(crate) fn review_default(
+        &self,
+        id: FlowId,
+        folder: Option<&std::path::Path>,
+    ) -> Option<ConversationId> {
+        let conversations = &self.snapshot.flow(id)?.conversations;
+        let there: Vec<ConversationId> = conversations
+            .iter()
+            .copied()
+            .filter(|c| {
+                self.snapshot.conversations.get(c).is_some_and(|s| {
+                    folder == Some(s.folder.as_ref().unwrap_or(&s.conversation.working_dir))
+                })
+            })
+            .collect();
+        match there.as_slice() {
+            [only] => Some(*only),
+            _ => self
+                .current_conversation()
+                .or_else(|| conversations.first().copied()),
+        }
     }
 
     fn send_review(&mut self, id: FlowId, cx: &mut Context<Self>) {
@@ -473,7 +498,6 @@ mod tests {
             view.update(cx, |w, cx| {
                 w.screen = Screen::Flow(flow);
                 w.tabs.insert(flow, Tab::Conversation(active));
-                w.right.review_to.insert(flow, recipient);
                 for (folder, note) in folders.iter().zip(["first note", "second note"]) {
                     w.right.folder.insert((flow, Some(active)), folder.clone());
                     let draft = DraftAt {
@@ -490,6 +514,7 @@ mod tests {
                     write_in(&w.right.comment, note.into(), window, cx);
                     w.save_comment(window, cx);
                 }
+                w.right.review_to.insert(flow, recipient);
                 w.send_review(flow, cx);
                 w.send_review(flow, cx);
             });
@@ -512,5 +537,90 @@ mod tests {
             );
         }
         assert!(core.intents.try_recv().is_err());
+    }
+
+    /// Two conversations, each working in its own folder.
+    fn two_folders() -> leon_core::Snapshot {
+        let mut snapshot = one_flow();
+        let view = &mut Arc::make_mut(&mut snapshot.flows)[0];
+        view.folders = vec![PathBuf::from("one"), PathBuf::from("two")];
+        view.conversations.push(ConversationId(4));
+        let conversations = Arc::make_mut(&mut snapshot.conversations);
+        conversations.insert(ConversationId(4), conversation(4, None));
+        for (id, folder) in [(3, "one"), (4, "two")] {
+            if let Some(s) = conversations.get_mut(&ConversationId(id)) {
+                s.folder = Some(PathBuf::from(folder));
+            }
+        }
+        snapshot
+    }
+
+    fn comment(
+        w: &mut crate::workspace::Workspace,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<crate::workspace::Workspace>,
+    ) {
+        let draft = DraftAt {
+            flow: FlowId(1),
+            source: DiffSource::Changes,
+            path: "lib.rs".into(),
+            line: 4,
+            end: 4,
+            kind: LineKind::Added,
+            lines: ((0, 0), (0, 0)),
+            code: "changed".into(),
+        };
+        w.start_comment(draft, window, cx);
+        write_in(&w.right.comment, "a note".into(), window, cx);
+        w.save_comment(window, cx);
+    }
+
+    fn sent_to(core: &mut leon_core::Detached) -> Option<ConversationId> {
+        std::iter::from_fn(|| core.intents.try_recv().ok()).find_map(|i| match i {
+            Intent::Send { conversation, .. } => Some(conversation),
+            _ => None,
+        })
+    }
+
+    #[gpui::test]
+    fn a_review_goes_to_the_one_conversation_working_in_its_folder(cx: &mut TestAppContext) {
+        let flow = FlowId(1);
+        let (view, mut core, cx) = workspace(cx, two_folders());
+        cx.update(|window, cx| {
+            view.update(cx, |w, cx| {
+                w.screen = Screen::Flow(flow);
+                w.tabs.insert(flow, Tab::Conversation(ConversationId(3)));
+                w.right
+                    .folder
+                    .insert((flow, Some(ConversationId(3))), PathBuf::from("two"));
+                comment(w, window, cx);
+                w.send_review(flow, cx);
+            });
+        });
+        assert_eq!(sent_to(&mut core), Some(ConversationId(4)));
+    }
+
+    #[gpui::test]
+    fn a_reviews_recipient_is_set_by_its_first_comment(cx: &mut TestAppContext) {
+        let flow = FlowId(1);
+        let mut snapshot = two_folders();
+        // No conversation in the folder shown: the tab open decides.
+        Arc::make_mut(&mut snapshot.flows)[0]
+            .folders
+            .push(PathBuf::from("three"));
+        let (view, mut core, cx) = workspace(cx, snapshot);
+        cx.update(|window, cx| {
+            view.update(cx, |w, cx| {
+                w.screen = Screen::Flow(flow);
+                w.tabs.insert(flow, Tab::Conversation(ConversationId(3)));
+                w.right
+                    .folder
+                    .insert((flow, Some(ConversationId(3))), PathBuf::from("three"));
+                comment(w, window, cx);
+                w.tabs.insert(flow, Tab::Conversation(ConversationId(4)));
+                w.send_review(flow, cx);
+            });
+        });
+        assert_eq!(sent_to(&mut core), Some(ConversationId(3)));
     }
 }

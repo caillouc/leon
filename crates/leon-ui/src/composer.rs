@@ -76,12 +76,8 @@ impl Workspace {
                 make(
                     SharedString::from(format!("q-{ix}")),
                     option.clone(),
-                    cx.listener(move |this, _, _, _| {
-                        this.core.send(Intent::Answer {
-                            conversation,
-                            question: question.clone(),
-                            answer: answer.clone(),
-                        });
+                    cx.listener(move |this, event: &gpui::ClickEvent, _, _| {
+                        this.answer_card(conversation, &question, &answer, event.click_count());
                     }),
                 )
             });
@@ -242,7 +238,7 @@ impl Workspace {
         let suggestion = (!running && self.rewind.is_none())
             .then(|| s.suggestions.first().cloned())
             .flatten();
-        self.show_suggestion(suggestion.as_deref(), window, cx);
+        self.show_suggestion(suggestion.as_deref(), s.question.is_some(), window, cx);
         // Tab: the first `/` command while the list shows, else the
         // suggestion in an empty box, else a tab.
         let input_box = Self::paste_aware(div(), &self.composer, cx).capture_action(cx.listener(
@@ -282,6 +278,26 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// Answers the question card with `answer`. Only a single click does:
+    /// a double-click's second would answer the next card, drawn in the
+    /// same place (CONV-9).
+    pub(crate) fn answer_card(
+        &self,
+        conversation: ConversationId,
+        question: &str,
+        answer: &str,
+        clicks: usize,
+    ) {
+        if clicks > 1 {
+            return;
+        }
+        self.core.send(Intent::Answer {
+            conversation,
+            question: question.to_owned(),
+            answer: answer.to_owned(),
+        });
+    }
+
     /// Sends the composer's text to the shown conversation (CONV-1).
     pub(crate) fn send_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // While the agent answers, the core keeps it until the end (CONV-19).
@@ -299,7 +315,7 @@ impl Workspace {
         if confirm && self.pending.is_some() {
             return;
         }
-        let queued = self.queued_edit.take_if(|e| e.conversation == conversation);
+        let queued = self.queued_edit.remove(&conversation);
         let rewind = if queued.is_none() {
             self.rewind.take_if(|(id, _)| *id == conversation)
         } else {

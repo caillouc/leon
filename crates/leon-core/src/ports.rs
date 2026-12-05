@@ -589,6 +589,13 @@ pub trait Backends: Send + Sync + 'static {
         let _ = backend;
         None
     }
+    /// Whether `backend`'s CLI takes the user's own words as a card's
+    /// answer — for a permission, a denial carrying them (CONV-9). One
+    /// that does not takes only its options: other text declines.
+    fn typed_answers(&self, backend: BackendKind) -> bool {
+        let _ = backend;
+        false
+    }
     /// Saves an image of a message to conversation `id` with the
     /// conversation's files, and returns its path (CONV-18, I27). Blocks
     /// briefly.

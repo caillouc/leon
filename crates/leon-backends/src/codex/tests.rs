@@ -258,8 +258,8 @@ fn a_rejected_turn_ends_the_turn() {
     );
 }
 
-/// A message typed while an approval waits sends `turn/start` mid-turn:
-/// refused, it leaves that turn running and its approval answerable.
+/// A `turn/start` sent while an approval waits mid-turn: refused, it leaves
+/// that turn running and its approval answerable.
 #[test]
 fn a_turn_refused_while_one_runs_leaves_it_running() {
     let (mut session, _) = Session::new(&spec(None), None);
@@ -590,4 +590,22 @@ fn plan_updates_become_the_plan() {
             PlanStep::new("Add a test", StepStatus::Pending),
         ])]
     );
+}
+
+/// Codex's approval decision takes no text: the user's own words decline,
+/// even when they start like the allow option (CONV-9).
+#[test]
+fn typed_words_decline_an_approval() {
+    let (mut session, _) = Session::new(&spec(None), None);
+    let (events, _) = session.handle(&json!({
+        "id": 7, "method": "item/commandExecution/requestApproval", "params": { "command": "rm -rf build" }
+    }));
+    let BackendEvent::Question { id, .. } = &events[0] else {
+        panic!("{events:?}")
+    };
+    let replies = session.command(BackendCommand::Answer {
+        id: id.clone(),
+        answer: "Allow it, but keep the cache".into(),
+    });
+    assert_eq!(replies[0]["result"]["decision"], "decline");
 }

@@ -36,7 +36,8 @@ impl Core {
     /// missing file after restart leaves the message available for editing,
     /// and lets other agents' messages go meanwhile (FLOW-1).
     pub(crate) fn send_next(&mut self, id: ConversationId) {
-        let Some(s) = self.state.conversations.get(&id) else {
+        // Stopped by the user: it all waits for the user's next message.
+        let Some(s) = self.state.conversations.get(&id).filter(|s| !s.stopped) else {
             return;
         };
         if !s.queued.is_empty() {
@@ -128,6 +129,29 @@ impl Core {
             .collect();
         for id in idle {
             self.send_next(id);
+        }
+    }
+
+    /// "Stopped by you", and what still works for the conversation: those
+    /// answers wait with the rest (CONV-6, FLOW-1).
+    pub(crate) fn stopped_note(&self, id: ConversationId) -> String {
+        let mut names: Vec<String> = self
+            .state
+            .waiting_for(id)
+            .into_iter()
+            .map(|c| self.state.conversation_name(c))
+            .collect();
+        names.sort();
+        let Some(last) = names.pop() else {
+            return "Stopped by you".to_owned();
+        };
+        if names.is_empty() {
+            format!("Stopped by you. {last} is still working: its answer will wait.")
+        } else {
+            format!(
+                "Stopped by you. {} and {last} are still working: their answers will wait.",
+                names.join(", ")
+            )
         }
     }
 }

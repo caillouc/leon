@@ -12,9 +12,8 @@ use crate::drafts::Draft;
 use crate::theme;
 use crate::workspace::Workspace;
 
-/// A queued message being edited in the message box.
+/// A queued message being edited in its conversation's message box.
 pub(crate) struct QueuedEdit {
-    pub(crate) conversation: ConversationId,
     /// Its place among the waiting messages.
     pub(crate) at: usize,
     /// What the box held before, its pastes and images: back once sent.
@@ -26,10 +25,7 @@ impl Workspace {
     /// its first line, "Edit" (none while one is edited) and "Remove".
     pub(crate) fn queued_lines(&self, s: &ConversationView, cx: &mut Context<Self>) -> Vec<Div> {
         let conversation = s.conversation.id;
-        let editing = self
-            .queued_edit
-            .as_ref()
-            .is_some_and(|e| e.conversation == conversation);
+        let editing = self.queued_edit.contains_key(&conversation);
         s.queued
             .iter()
             .enumerate()
@@ -102,11 +98,8 @@ impl Workspace {
         self.put.images = put;
         self.set_composer(content, window, cx);
         self.composer.focus_handle(cx).focus(window, cx);
-        self.queued_edit = Some(QueuedEdit {
-            conversation,
-            at: ix,
-            aside,
-        });
+        self.queued_edit
+            .insert(conversation, QueuedEdit { at: ix, aside });
         self.core.send(Intent::Unqueue(conversation, ix));
     }
 
@@ -142,6 +135,62 @@ mod tests {
     use crate::message_input::write_in;
     use crate::workspace::text_of;
     use crate::workspace_tests::{one_flow, workspace};
+
+    #[gpui::test]
+    fn queued_edits_in_two_conversations_each_go_back_to_their_place(cx: &mut TestAppContext) {
+        use crate::workspace::{Tab, Workspace};
+        fn show(
+            w: &mut Workspace,
+            from: Option<ConversationId>,
+            to: ConversationId,
+            window: &mut gpui::Window,
+            cx: &mut gpui::Context<Workspace>,
+        ) {
+            w.tabs.insert(leon_domain::FlowId(1), Tab::Conversation(to));
+            w.switch_draft(from, Some(to), window, cx);
+        }
+        let (a, b, flow) = (ConversationId(3), ConversationId(4), leon_domain::FlowId(1));
+        let mut snapshot = one_flow();
+        std::sync::Arc::make_mut(&mut snapshot.flows)[0]
+            .conversations
+            .push(b);
+        let conversations = std::sync::Arc::make_mut(&mut snapshot.conversations);
+        let mut second = crate::test_data::conversation(4, None);
+        second.queued = vec![("b0".into(), vec![]), ("b1".into(), vec![])];
+        conversations.insert(b, second);
+        conversations.get_mut(&a).expect("one_flow has it").queued =
+            vec![("a0".into(), vec![]), ("a1".into(), vec![])];
+        let (view, mut core, cx) = workspace(cx, snapshot);
+        cx.update(|window, cx| {
+            view.update(cx, |w, cx| {
+                w.select(flow, cx);
+                show(w, None, a, window, cx);
+                write_in(&w.composer, "draft a".into(), window, cx);
+                w.edit_queued(a, 1, window, cx);
+                show(w, Some(a), b, window, cx);
+                write_in(&w.composer, "draft b".into(), window, cx);
+                w.edit_queued(b, 0, window, cx);
+                w.send_composer(window, cx);
+                assert_eq!(text_of(&w.composer, cx), "draft b");
+                show(w, Some(b), a, window, cx);
+                assert_eq!(text_of(&w.composer, cx), "a1");
+                w.send_composer(window, cx);
+                assert_eq!(text_of(&w.composer, cx), "draft a");
+            });
+        });
+        let requeued: Vec<_> = std::iter::from_fn(|| core.intents.try_recv().ok())
+            .filter_map(|i| match i {
+                Intent::Requeue {
+                    conversation,
+                    at,
+                    text,
+                    ..
+                } => Some((conversation, at, text)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(requeued, [(b, 0, "b0".into()), (a, 1, "a1".into())]);
+    }
 
     #[gpui::test]
     fn editing_a_queued_message_requeues_it_and_restores_the_draft(cx: &mut TestAppContext) {
@@ -184,7 +233,7 @@ mod tests {
                     }
                 );
                 assert_eq!(text_of(&w.composer, cx), "draft");
-                assert!(w.queued_edit.is_none());
+                assert!(w.queued_edit.is_empty());
             });
         });
     }
@@ -222,7 +271,7 @@ mod tests {
                 w.select(leon_domain::FlowId(1), cx);
                 w.switch_draft(None, Some(conversation), window, cx);
                 assert_eq!(text_of(&w.composer, cx), "draft");
-                assert!(w.queued_edit.is_none());
+                assert!(w.queued_edit.is_empty());
             });
         });
         assert!(
