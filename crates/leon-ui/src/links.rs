@@ -12,10 +12,25 @@ pub(crate) fn open_link(url: &str, cx: &mut gpui::App) {
         cx.open_with_system(path);
         return;
     }
-    match (leon_domain::GhRef::from_url(url), cx.try_global::<Core>()) {
-        (Some(item), Some(core)) => core.0.send(leon_core::Intent::ShowDetail(Some(item))),
-        _ => cx.open_url(url),
+    let Some(core) = cx.try_global::<Core>() else {
+        cx.open_url(url);
+        return;
+    };
+    match shown_in_leon(url, &core.0.snapshot().gitlab_hosts) {
+        Some(item) => core.0.send(leon_core::Intent::ShowDetail(Some(item))),
+        None => cx.open_url(url),
     }
+}
+
+/// The item a link opens in Leon: a GitHub one, or a GitLab one on a host
+/// `glab` is logged in to (`gitlab_hosts`); any other in the browser
+/// (HOST-1).
+fn shown_in_leon(url: &str, gitlab_hosts: &[String]) -> Option<leon_domain::GhRef> {
+    let item = leon_domain::GhRef::from_url(url)?;
+    let host = item.repo.split('/').next().unwrap_or_default();
+    let readable = item.host() == leon_domain::Host::GitHub
+        || gitlab_hosts.iter().any(|h| h.eq_ignore_ascii_case(host));
+    readable.then_some(item)
 }
 
 /// The file a link names by its absolute path, which the system cannot
@@ -29,6 +44,29 @@ mod tests {
     use std::path::Path;
 
     use super::local_path;
+
+    /// A GitLab link on a host `glab` is not logged in to opens in the
+    /// browser, not in a drawer that cannot read it (HOST-1).
+    #[test]
+    fn only_a_readable_host_opens_in_leon() {
+        let hosts = vec!["gitlab.com".to_owned()];
+        let cases = [
+            ("https://github.com/acme/api/pull/7", true),
+            ("https://gitlab.com/acme/api/-/merge_requests/7", true),
+            (
+                "https://gitlab.example.com/acme/api/-/merge_requests/7",
+                false,
+            ),
+            ("https://example.com/page", false),
+        ];
+        for (url, in_leon) in cases {
+            assert_eq!(
+                super::shown_in_leon(url, &hosts).is_some(),
+                in_leon,
+                "{url}"
+            );
+        }
+    }
 
     #[test]
     fn a_link_to_an_absolute_path_is_a_local_file() {

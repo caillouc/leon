@@ -117,8 +117,6 @@ impl Host {
 pub struct Repository {
     /// As Leon writes it: `owner/name` on GitHub, `<host>/<path>` on GitLab.
     pub repo: String,
-    /// Its page on its host.
-    pub url: String,
     /// What it holds, as its host says; empty without.
     pub description: String,
 }

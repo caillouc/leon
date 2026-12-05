@@ -53,6 +53,9 @@ impl Core {
             for host in leon_domain::Host::ALL {
                 sections.push(hosts.get(host).doctor(used.contains(&host)));
             }
+            // Doctor read the hosts `glab` is logged in to again.
+            let logged_in = hosts.get(leon_domain::Host::GitLab).logged_in_hosts();
+            let _ = tx.send(Internal::LoggedIn(logged_in));
             let _ = tx.send(Internal::Doctor(sections));
         });
     }

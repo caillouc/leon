@@ -78,10 +78,19 @@ impl Core {
     /// a host in use could not give its own.
     pub(crate) fn lists_read(
         &mut self,
-        issues: Vec<Issue>,
-        prs: Vec<PullRequest>,
-        error: Option<String>,
+        read: crate::hosts::ByHost<(Vec<Issue>, Vec<PullRequest>)>,
     ) {
+        let used = crate::hosts::used(self.state.project_repos.values());
+        let (issues, prs): (Vec<_>, Vec<_>) = read
+            .into_iter()
+            .map(|(host, answer)| match answer {
+                Ok((issues, prs)) => ((host, Ok(issues)), (host, Ok(prs))),
+                Err(error) => ((host, Err(error.clone())), (host, Err(error))),
+            })
+            .unzip();
+        let (issues, error) =
+            crate::hosts::merge(&self.state.my_issues, issues, &used, |i| &i.repo);
+        let (prs, _) = crate::hosts::merge(&self.state.my_prs, prs, &used, |p| &p.repo);
         self.state.my_issues = Arc::new(issues);
         for pr in &prs {
             self.fresh_pr(pr);

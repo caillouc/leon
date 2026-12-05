@@ -24,7 +24,7 @@ impl Core {
     ) -> Result<String, String> {
         let known = self.known_gitlab();
         let known: Vec<&str> = known.iter().map(String::as_str).collect();
-        let item = from_reference(url, &known)?;
+        let item = self.readable_reference(url, &known)?;
         let text = item.text();
         let Some(urls) = after else {
             self.link(id, item);
@@ -32,7 +32,7 @@ impl Core {
         };
         let mut needs: Vec<GhRef> = Vec::new();
         for url in &urls {
-            let need = from_reference(url, &known)?;
+            let need = self.readable_reference(url, &known)?;
             if !needs.contains(&need) {
                 needs.push(need);
             }
@@ -79,6 +79,19 @@ impl Core {
         };
         Ok(format!(
             "Linked {text} to the flow, {order}: Leon shows it in Info."
+        ))
+    }
+
+    /// What `url` names, on a host Leon reads, or why not for the agent.
+    fn readable_reference(&self, url: &str, known: &[&str]) -> Result<GhRef, String> {
+        let item = from_reference(url, known)?;
+        if self.readable(&item) {
+            return Ok(item);
+        }
+        let host = item.repo.split('/').next().unwrap_or_default();
+        Err(format!(
+            "{url} is on {host}, which the GitLab CLI is not logged in to: Leon cannot read \
+             it. The user can run `glab auth login --hostname {host}`, then link it again."
         ))
     }
 

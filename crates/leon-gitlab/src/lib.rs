@@ -15,6 +15,7 @@
 //! anything on GitLab beyond the port's approval, comment, draft state and
 //! thread answer or resolution; depend on another adapter or on the UI.
 
+mod hosts;
 mod parse;
 mod query;
 mod run;
@@ -22,10 +23,12 @@ mod run;
 use std::fmt::Display;
 use std::path::Path;
 use std::sync::Mutex;
+use std::time::Instant;
 
 use leon_core::ports::{GitHub, PortError, SearchPath, inherited_path};
 use leon_domain::{Check, FileDiff, GhKind, GhRef, Issue, PullRequest, Repository, parse_diff};
 
+use crate::hosts::HostCache;
 use crate::parse::LoggedIn;
 use crate::query::host_and_path;
 use crate::run::{GlabError, glab, glab_on};
@@ -35,9 +38,9 @@ use crate::run::{GlabError, glab, glab_on};
 #[derive(Debug)]
 pub struct GlabCli {
     path: SearchPath,
-    /// The hosts `glab` has a login for, read once when first needed and
-    /// again each time Doctor runs.
-    hosts: Mutex<Option<Vec<LoggedIn>>>,
+    /// The hosts `glab` has a login for, kept a few minutes, read again
+    /// each time Doctor runs.
+    hosts: Mutex<HostCache>,
 }
 
 impl GlabCli {
@@ -45,8 +48,15 @@ impl GlabCli {
     pub fn new(path: SearchPath) -> Self {
         Self {
             path,
-            hosts: Mutex::new(None),
+            hosts: Mutex::new(HostCache::default()),
         }
+    }
+
+    /// The cache of logged-in hosts.
+    fn cache(&self) -> std::sync::MutexGuard<'_, HostCache> {
+        self.hosts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn run(&self, args: &[String]) -> Result<String, GlabError> {
@@ -55,16 +65,10 @@ impl GlabCli {
 
     /// The hosts `glab` has a login for; none when it cannot tell.
     fn hosts(&self) -> Vec<LoggedIn> {
-        let mut hosts = self
-            .hosts
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        hosts
-            .get_or_insert_with(|| self.read_hosts().unwrap_or_default())
-            .clone()
+        self.cache().get(Instant::now(), || self.read_hosts())
     }
 
-    /// Asks `glab` for its hosts, and keeps them.
+    /// Asks `glab` for its hosts.
     fn read_hosts(&self) -> Result<Vec<LoggedIn>, GlabError> {
         let json = self.run(&query::auth_status())?;
         parse::hosts(&json).map_err(|e| GlabError::Failed(e.to_string()))
@@ -98,7 +102,7 @@ impl GlabCli {
         repo: &str,
     ) -> Result<T, PortError> {
         let error = |cause: &dyn Display| PortError::new(context, format!("{item}: {cause}"));
-        let (host, path) = host_and_path(repo).ok_or_else(|| error(&NOT_GITLAB))?;
+        let (host, path) = self.on_host(repo).map_err(|e| error(&e))?;
         let out = self.run(&args(host, path)).map_err(|e| error(&e))?;
         parse(&out).map_err(|e| error(&e))
     }
@@ -113,8 +117,19 @@ impl GlabCli {
     ) -> Result<(), PortError> {
         let error =
             |cause: &dyn Display| PortError::new(context, format!("{repo}!{number}: {cause}"));
-        let (host, path) = host_and_path(repo).ok_or_else(|| error(&NOT_GITLAB))?;
+        let (host, path) = self.on_host(repo).map_err(|e| error(&e))?;
         self.run(&args(host, path)).map(drop).map_err(|e| error(&e))
+    }
+
+    /// `repo`'s host and path, when `glab` is logged in to that host: it is
+    /// never run for another (HOST-1).
+    fn on_host<'a>(&self, repo: &'a str) -> Result<(&'a str, &'a str), String> {
+        let (host, path) = host_and_path(repo).ok_or(NOT_GITLAB)?;
+        if self.is_host(host) {
+            Ok((host, path))
+        } else {
+            Err(format!("glab is not logged in to {host}"))
+        }
     }
 
     /// A merge request read whole: with the issues it closes.
@@ -145,7 +160,11 @@ impl GitHub for GlabCli {
     fn is_host(&self, host: &str) -> bool {
         self.hosts()
             .iter()
-            .any(|h| h.host.eq_ignore_ascii_case(host))
+            .any(|h| h.ok && h.host.eq_ignore_ascii_case(host))
+    }
+
+    fn logged_in_hosts(&self) -> Vec<String> {
+        self.logged_in().unwrap_or_default()
     }
 
     fn doctor(&self, needed: bool) -> leon_domain::DoctorSection {
@@ -167,7 +186,7 @@ impl GitHub for GlabCli {
                 checks.push(version_check("Version", found, "1.131.0"));
                 // ⚠️ not verified: what `glab auth status` gives logged
                 // out; read as no host logged in.
-                let hosts = self.read_hosts().unwrap_or_default();
+                let hosts = self.cache().refresh(Instant::now(), || self.read_hosts());
                 let ok: Vec<&str> = hosts
                     .iter()
                     .filter(|h| h.ok)
@@ -178,10 +197,6 @@ impl GitHub for GlabCli {
                 } else {
                     DoctorCheck::new(Health::Ok, "Logged in", ok.join(", "))
                 });
-                *self
-                    .hosts
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(hosts);
             }
         }
         leon_domain::DoctorSection {
@@ -316,9 +331,10 @@ impl GitHub for GlabCli {
     }
 
     fn clone_repository(&self, repo: &str, into: &Path) -> Result<std::path::PathBuf, PortError> {
-        let (host, path) = host_and_path(repo)
-            .ok_or_else(|| PortError::new("cloning", format!("{repo}: {NOT_GITLAB}")))?;
-        self.run(&query::clone(host, path, into))
+        let (host, path) = self
+            .on_host(repo)
+            .map_err(|e| PortError::new("cloning", format!("{repo}: {e}")))?;
+        glab_on((self.path)(), host, &query::clone(path, into))
             .map_err(|e| PortError::new("cloning", format!("{repo}: {e}")))?;
         Ok(into.to_owned())
     }
@@ -413,5 +429,50 @@ mod tests {
         );
         // Leon's own releases are GitHub's: never asked of GitLab.
         assert!(glab.latest_release("acme/leon").is_err());
+    }
+}
+
+#[cfg(test)]
+mod host_tests {
+    use std::time::Instant;
+
+    use leon_core::ports::{GitHub, PortError, inherited_path};
+    use leon_domain::GhRef;
+
+    use super::GlabCli;
+    use crate::hosts::HostCache;
+    use crate::parse::LoggedIn;
+
+    /// `glab` logged in to gitlab.com only: never run for another host.
+    #[test]
+    fn glab_is_never_run_for_a_host_it_is_not_logged_in_to() {
+        let glab = GlabCli::new(inherited_path);
+        *glab.cache() = HostCache::with(
+            Instant::now(),
+            vec![LoggedIn {
+                host: "gitlab.com".into(),
+                ok: true,
+            }],
+        );
+        let other = "gitlab.example.com/acme/api";
+        let refused = |e: PortError| {
+            assert!(
+                e.message
+                    .contains("glab is not logged in to gitlab.example.com"),
+                "{e}"
+            );
+        };
+        refused(glab.issue(other, 1).unwrap_err());
+        refused(glab.approve(other, 1).unwrap_err());
+        refused(
+            glab.comment(&GhRef::pull_request(other, 1), "x")
+                .unwrap_err(),
+        );
+        refused(
+            glab.clone_repository(other, std::path::Path::new("/nowhere"))
+                .unwrap_err(),
+        );
+        assert!(!glab.is_host("gitlab.example.com"));
+        assert_eq!(glab.logged_in_hosts(), ["gitlab.com"]);
     }
 }

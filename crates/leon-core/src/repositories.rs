@@ -10,56 +10,54 @@ use std::sync::Arc;
 use leon_domain::clone_folder;
 
 use crate::app::Core;
-use crate::repo::{Found, Internal};
+use crate::hosts::ByHost;
+use crate::repo::Internal;
 use crate::snapshot::Cloning;
 
 impl Core {
     /// Reads the repositories the user is a member of on both hosts.
     pub(crate) fn refresh_repositories(&mut self) {
         let hosts = self.hosts();
-        let used = crate::hosts::used(self.state.project_repos.values());
         let tx = self.internal_tx.clone();
         crate::jobs::spawn(move || {
-            let found = crate::hosts::on_both(&hosts, &used, crate::ports::GitHub::my_repositories)
-                .map(|(found, error)| (found.concat(), error));
+            let found = crate::hosts::on_both(&hosts, crate::ports::GitHub::my_repositories);
             let _ = tx.send(Internal::Repositories(found));
         });
     }
 
-    pub(crate) fn repositories_read(&mut self, read: Result<Found, String>) {
-        match read {
-            Ok((repos, error)) => {
-                self.state.repositories = Some(Arc::new(repos));
-                self.state.repositories_error = error;
-            }
-            Err(error) => {
-                self.state.repositories.get_or_insert_with(Arc::default);
-                self.state.repositories_error = Some(error);
-            }
-        }
+    /// The repositories each host gave; a host that failed keeps its own.
+    pub(crate) fn repositories_read(&mut self, read: ByHost<Vec<leon_domain::Repository>>) {
+        let used = crate::hosts::used(self.state.project_repos.values());
+        let previous = self.state.repositories.clone().unwrap_or_default();
+        let (repos, error) = crate::hosts::merge(&previous, read, &used, |r| &r.repo);
+        self.state.repositories = Some(Arc::new(repos));
+        self.state.repositories_error = error;
     }
 
     /// Adds `repos` as projects: one already a project stays as it is; one
     /// whose folder in `parent` already has it as `origin` is added; any
     /// other is cloned there first, in the background, its clone shown
     /// running meanwhile.
-    pub(crate) fn add_repositories(
-        &mut self,
-        repos: Vec<String>,
-        parent: Option<&std::path::Path>,
-    ) {
+    pub(crate) fn add_repositories(&mut self, repos: Vec<String>, parent: &std::path::Path) {
         let known: Vec<String> = self.state.project_repos.values().cloned().collect();
+        self.keep_clone_parent(parent);
         for repo in repos {
             let project = known.iter().any(|r| r.eq_ignore_ascii_case(&repo));
             if project || self.state.cloning.get(&repo) == Some(&Cloning::Running) {
                 continue;
             }
-            let Some(parent) = parent else {
-                tracing::debug!(%repo, "no folder to clone into");
-                continue;
-            };
-            self.keep_clone_parent(parent);
             let into = clone_folder(parent, &repo);
+            // Two repositories of one name: the second would clone over
+            // the first. Said before anything runs.
+            if let Some(other) = self.cloning_into.get(&into) {
+                let why = format!(
+                    "{other} is cloned into {} too: clone this one into another folder",
+                    into.display()
+                );
+                Arc::make_mut(&mut self.state.cloning).insert(repo, Cloning::Failed(why));
+                continue;
+            }
+            self.cloning_into.insert(into.clone(), repo.clone());
             Arc::make_mut(&mut self.state.cloning).insert(repo.clone(), Cloning::Running);
             let (git, hosts) = (Arc::clone(&self.ports.git), self.hosts());
             let tx = self.internal_tx.clone();
@@ -97,6 +95,7 @@ impl Core {
     /// workspace whose repository it is gets bound to it (PW-3) — or the
     /// failure shows.
     pub(crate) fn cloned(&mut self, repo: String, cloned: Result<PathBuf, String>) {
+        self.cloning_into.retain(|_, r| *r != repo);
         match cloned {
             Ok(folder) => {
                 Arc::make_mut(&mut self.state.cloning).remove(&repo);

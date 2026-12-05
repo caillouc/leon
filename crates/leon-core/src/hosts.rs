@@ -60,28 +60,56 @@ pub(crate) fn used<'a>(repos: impl IntoIterator<Item = &'a String>) -> HashSet<H
     repos.into_iter().map(|repo| Host::of(repo)).collect()
 }
 
-/// Reads `read` on both hosts: what each gave, and why a host in use did
-/// not; an error when one in use failed and no host gave anything. A host
-/// no project is on that fails — its CLI missing or logged out — says
-/// nothing: Doctor says why (HOST-1).
-pub(crate) fn on_both<T>(
+/// What each host gave, or why not.
+pub(crate) type ByHost<T> = Vec<(Host, Result<T, String>)>;
+
+/// Reads `read` on both hosts at once, each its own answer.
+pub(crate) fn on_both<T: Send>(
     hosts: &Hosts,
+    read: impl Fn(&dyn GitHub) -> Result<T, crate::ports::PortError> + Sync,
+) -> ByHost<T> {
+    let read = |host| (host, read(hosts.get(host)).map_err(|e| e.to_string()));
+    std::thread::scope(|scope| {
+        let gitlab = scope.spawn(|| read(Host::GitLab));
+        let github = read(Host::GitHub);
+        let gitlab = gitlab
+            .join()
+            .unwrap_or_else(|_| (Host::GitLab, Err("reading GitLab stopped".to_owned())));
+        vec![github, gitlab]
+    })
+}
+
+/// One list from both hosts' answers: a host that answered gives its
+/// items, one that failed keeps its `previous` ones (`repo` says whose an
+/// item is); why a host some project is on (`used`) failed. A host no
+/// project is on that fails — its CLI missing or logged out — says
+/// nothing: Doctor says why (HOST-1).
+pub(crate) fn merge<T: Clone>(
+    previous: &[T],
+    read: Vec<(Host, Result<Vec<T>, String>)>,
     used: &HashSet<Host>,
-    read: impl Fn(&dyn GitHub) -> Result<T, crate::ports::PortError>,
-) -> Result<(Vec<T>, Option<String>), String> {
-    let (mut found, mut errors) = (Vec::new(), Vec::new());
-    for host in Host::ALL {
-        match read(hosts.get(host)) {
-            Ok(value) => found.push(value),
-            Err(error) if used.contains(&host) => errors.push(error.to_string()),
-            Err(error) => tracing::debug!(%error, "a host not in use"),
+    repo: impl Fn(&T) -> &str,
+) -> (Vec<T>, Option<String>) {
+    let (mut items, mut errors) = (Vec::new(), Vec::new());
+    for (host, answer) in read {
+        match answer {
+            Ok(found) => items.extend(found),
+            Err(error) => {
+                items.extend(
+                    previous
+                        .iter()
+                        .filter(|i| Host::of(repo(i)) == host)
+                        .cloned(),
+                );
+                if used.contains(&host) {
+                    errors.push(error);
+                } else {
+                    tracing::debug!(%error, "a host not in use");
+                }
+            }
         }
     }
-    let error = (!errors.is_empty()).then(|| errors.join("\n"));
-    match error {
-        Some(error) if found.is_empty() => Err(error),
-        error => Ok((found, error)),
-    }
+    (items, (!errors.is_empty()).then(|| errors.join("\n")))
 }
 
 impl Core {
@@ -109,6 +137,18 @@ impl Core {
         known
     }
 
+    /// Whether `item`'s host is one Leon reads: github.com, or a GitLab
+    /// `glab` is logged in to (HOST-1).
+    pub(crate) fn readable(&self, item: &leon_domain::GhRef) -> bool {
+        item.host() == Host::GitHub || {
+            let host = item.repo.split('/').next().unwrap_or_default();
+            self.state
+                .gitlab_hosts
+                .iter()
+                .any(|h| h.eq_ignore_ascii_case(host))
+        }
+    }
+
     /// Reads each project's repository in the background, then the lists
     /// of my issues and requests, which need to know the hosts in use.
     pub(crate) fn read_project_repos(&self) {
@@ -121,6 +161,8 @@ impl Core {
         crate::jobs::spawn(move || {
             let repos = hosts.repos(git.as_ref(), &projects);
             let _ = tx.send(crate::repo::Internal::ProjectRepos(repos));
+            let logged_in = hosts.get(Host::GitLab).logged_in_hosts();
+            let _ = tx.send(crate::repo::Internal::LoggedIn(logged_in));
         });
     }
 }

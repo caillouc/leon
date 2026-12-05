@@ -100,6 +100,8 @@ struct FakeGitLab {
     cloned: Mutex<Vec<(String, PathBuf)>>,
     /// The git a clone leaves its folder's `origin` in, when a test reads it.
     git: Option<Arc<repo::FakeGit>>,
+    /// A branch's pipeline cannot be read.
+    checks_fail: std::sync::atomic::AtomicBool,
 }
 
 const LAB: &str = "gitlab.com/acme/lab";
@@ -129,6 +131,9 @@ fn merge_request() -> PullRequest {
 }
 
 impl GitHub for FakeGitLab {
+    fn logged_in_hosts(&self) -> Vec<String> {
+        vec!["gitlab.com".into()]
+    }
     fn doctor(&self, _needed: bool) -> leon_domain::DoctorSection {
         leon_domain::DoctorSection {
             title: "GitLab CLI".into(),
@@ -151,6 +156,9 @@ impl GitHub for FakeGitLab {
         branch: &str,
     ) -> Result<Vec<Check>, PortError> {
         assert_eq!((repo, branch), (Some(LAB), "main"));
+        if self.checks_fail.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(PortError::new("reading the branch's pipeline", "offline"));
+        }
         Ok(vec![Check {
             name: "test".into(),
             state: CheckState::Pending,
@@ -218,7 +226,6 @@ impl GitHub for FakeGitLab {
         Ok([LAB, NEW, BROKEN]
             .map(|repo| leon_domain::Repository {
                 repo: repo.into(),
-                url: format!("https://{repo}"),
                 description: String::new(),
             })
             .to_vec())
@@ -317,6 +324,8 @@ async fn gitlab_works_without_the_github_cli() {
     })
     .await;
     assert_eq!(*gitlab.approved.lock().unwrap(), [(LAB.to_owned(), 3)]);
+    // Shown approved at once, not at GitLab's next read (GL-2).
+    assert!(core.snapshot().approved.contains(&item));
 
     // A Copilot review is GitHub's alone: GitLab is never asked.
     core.send(Intent::RequestCopilotReview(item));
@@ -343,20 +352,120 @@ async fn a_host_cli_no_project_needs_is_optional() {
     assert!(sections.iter().any(|s| s.title == "GitLab CLI"));
 }
 
-/// With `glab` missing (the usual ports), GitHub works as before and the
-/// GitLab CLI stays optional (DOCTOR-1).
+/// With `glab` missing, GitHub works as before: my lists, a folder's pull
+/// request, an action; the GitLab CLI stays optional (DOCTOR-1).
 #[tokio::test(flavor = "multi_thread")]
 async fn github_works_without_the_gitlab_cli() {
-    let h = harness();
-    until(&h.core, "loaded", |s| s.loaded).await;
-    h.core.send(Intent::RunDoctor);
-    let s = until(&h.core, "doctor", |s| s.doctor.is_some()).await;
+    let github = Arc::new(repo::FakeGitHub::default());
+    github
+        .lists
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let storage = Arc::new(FakeStorage::default());
+    storage
+        .add_project("api", Path::new("/code/api"), 0)
+        .unwrap();
+    let backends = Arc::new(FakeBackends::default());
+    let core = start(
+        &tokio::runtime::Handle::current(),
+        Ports {
+            github: Arc::clone(&github) as Arc<dyn GitHub>,
+            ..ports(
+                Arc::clone(&storage) as Arc<dyn Storage>,
+                Arc::clone(&backends) as Arc<dyn Backends>,
+            )
+        },
+        Settings::default(),
+    );
+    let s = until(&core, "my issues", |s| !s.my_issues.is_empty()).await;
+    assert_eq!(s.my_issues[0].repo, "acme/api");
+    assert_eq!(s.github_error, None);
+    let h = Harness {
+        core: core.clone(),
+        storage,
+        backends,
+        git: Arc::new(repo::FakeGit::default()),
+    };
+    new_flow(&h, BackendKind::Codex).await;
+    let id = core.snapshot().flows[0].flow.id;
+    core.send(Intent::View(Some(id)));
+    let api = Path::new("/code/api");
+    let s = until(&core, "pull request", |s| s.prs.contains_key(api)).await;
+    core.send(Intent::SetDraft(s.prs[api].item(), false));
+    until(&core, "ready", |s| {
+        s.flash
+            .as_ref()
+            .is_some_and(|(_, m)| m == "#7 is ready for review")
+    })
+    .await;
+    core.send(Intent::RunDoctor);
+    let s = until(&core, "doctor", |s| s.doctor.is_some()).await;
     let (_, sections) = s.doctor.clone().unwrap();
     let gitlab = sections.iter().find(|s| s.title == "GitLab CLI").unwrap();
     assert_eq!(gitlab.health(), Health::Info);
-    // GitHub's own failure still shows: a project is on GitHub.
-    let s = until(&h.core, "github error", |s| s.github_error.is_some()).await;
-    assert!(!s.github_error.as_deref().unwrap().contains("GitLab"));
+}
+
+/// One host failing keeps its items and says why; the other's are read
+/// (HOST-1).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_that_fails_keeps_its_items_and_the_other_is_read() {
+    let github = Arc::new(repo::FakeGitHub::default());
+    github
+        .lists
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let storage = Arc::new(FakeStorage::default());
+    for (name, path) in [("api", "/code/api"), ("lab", "/code/lab")] {
+        storage.add_project(name, Path::new(path), 0).unwrap();
+    }
+    let core = start(
+        &tokio::runtime::Handle::current(),
+        Ports {
+            github: Arc::clone(&github) as Arc<dyn GitHub>,
+            gitlab: Arc::new(FakeGitLab::default()),
+            ..ports(
+                Arc::clone(&storage) as Arc<dyn Storage>,
+                Arc::new(FakeBackends::default()),
+            )
+        },
+        Settings::default(),
+    );
+    let both = |s: &Snapshot| s.my_issues.len() == 2;
+    until(&core, "both hosts", both).await;
+    github
+        .lists
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    core.send(Intent::RefreshGitHub);
+    let s = until(&core, "github failed", |s| s.github_error.is_some()).await;
+    let repos: Vec<&str> = s.my_issues.iter().map(|i| i.repo.as_str()).collect();
+    assert_eq!(repos, ["acme/api", LAB]);
+    assert!(
+        s.github_error
+            .as_deref()
+            .unwrap()
+            .contains("gh is not logged in")
+    );
+}
+
+/// A GitLab item on a host `glab` is not logged in to is never linked:
+/// the agent is told why (HOST-1).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_item_on_a_host_glab_is_not_logged_in_to_is_not_linked() {
+    let (h, _gitlab) = lab();
+    let agent = flow_in(&h, 1).await;
+    until(&h.core, "glab's hosts", |s| !s.gitlab_hosts.is_empty()).await;
+    let linked = super::agents::call(
+        &h,
+        agent,
+        crate::ports::AppToolCall::LinkGithub {
+            url: "https://gitlab.example.com/team/api/-/merge_requests/3".into(),
+            after: None,
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        linked.contains("glab auth login --hostname gitlab.example.com"),
+        "{linked}"
+    );
 }
 
 /// A folder's branch on GitLab brings its merge request (GL-1); an agent
@@ -446,7 +555,7 @@ async fn picked_repositories_are_cloned_when_not_here_then_added() {
 
     core.send(Intent::AddRepositories {
         repos: vec![LAB.into(), NEW.into(), BROKEN.into()],
-        parent: Some(PathBuf::from("/code")),
+        parent: PathBuf::from("/code"),
     });
     let s = until(&core, "added", |s| {
         s.projects.len() == 2
@@ -543,7 +652,7 @@ async fn a_members_clone_binds_it_and_the_folder_is_offered_again() {
     assert_eq!(core.snapshot().clone_parent, None);
     core.send(Intent::AddRepositories {
         repos: [NEW, BROKEN].map(leon_domain::repo_of_address).to_vec(),
-        parent: Some(PathBuf::from("/code")),
+        parent: PathBuf::from("/code"),
     });
     let s = until(&core, "bound", |s| {
         s.bindings.len() == 2
@@ -593,9 +702,58 @@ async fn a_repository_cloned_from_repositories_binds_its_members() {
     until(&core, "listed", |s| s.repositories.is_some()).await;
     core.send(Intent::AddRepositories {
         repos: vec![NEW.into()],
-        parent: Some(PathBuf::from("/code")),
+        parent: PathBuf::from("/code"),
     });
     let s = until(&core, "bound", |s| s.bindings.len() == 2).await;
     assert!(s.projects.iter().any(|p| p.path == Path::new("/code/new")));
     assert_eq!(gitlab.cloned.lock().unwrap().len(), 1);
+}
+
+/// HOST-3: two picked repositories of one name would clone into one
+/// folder: the second fails before anything runs, saying why.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_repositories_into_one_folder_are_refused_before_cloning() {
+    let (h, gitlab) = lab();
+    until(&h.core, "loaded", |s| s.loaded).await;
+    let other = "gitlab.com/team/new";
+    h.core.send(Intent::AddRepositories {
+        repos: vec![NEW.into(), other.into()],
+        parent: PathBuf::from("/code"),
+    });
+    let s = until(&h.core, "refused", |s| {
+        matches!(s.cloning.get(other), Some(Cloning::Failed(_)))
+    })
+    .await;
+    let Some(Cloning::Failed(why)) = s.cloning.get(other) else {
+        unreachable!()
+    };
+    assert!(
+        why.starts_with("gitlab.com/acme/new is cloned into"),
+        "{why}"
+    );
+    until(&h.core, "cloned", |s| !s.cloning.contains_key(NEW)).await;
+    let cloned: Vec<String> = gitlab
+        .cloned
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(r, _)| r.clone())
+        .collect();
+    assert_eq!(cloned, [NEW]);
+}
+
+/// A branch's checks that cannot be read again are forgotten, never shown
+/// under a branch they are not of (HOST-5).
+#[tokio::test(flavor = "multi_thread")]
+async fn branch_checks_that_cannot_be_read_again_are_forgotten() {
+    let (h, gitlab) = lab();
+    flow_in(&h, 2).await;
+    let dir = Path::new("/code/lab-main");
+    until(&h.core, "pipeline", |s| s.branch_checks.contains_key(dir)).await;
+    gitlab
+        .checks_fail
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let id = h.core.snapshot().flows[0].flow.id;
+    h.core.send(Intent::View(Some(id)));
+    until(&h.core, "forgotten", |s| !s.branch_checks.contains_key(dir)).await;
 }

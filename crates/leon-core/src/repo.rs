@@ -31,8 +31,10 @@ pub(crate) enum Internal {
     BranchChecks(PathBuf, Vec<Check>),
     /// Each project's repository, from its `origin` (HOST-1).
     ProjectRepos(HashMap<ProjectId, String>),
+    /// The GitLab hosts `glab` is logged in to (HOST-1).
+    LoggedIn(Vec<String>),
     /// The repositories the user is a member of (HOST-2).
-    Repositories(Result<Found, String>),
+    Repositories(crate::hosts::ByHost<Vec<leon_domain::Repository>>),
     /// A repository cloned into its folder, or why not (HOST-3).
     Cloned(String, Result<PathBuf, String>),
     /// The working tree holding a folder of a flow, `None` outside a
@@ -50,10 +52,11 @@ pub(crate) enum Internal {
     },
     /// My issues and requests on each host that gave them, with why a host
     /// in use did not (GH-2, GH-3, GL-3); why, when none gave them.
-    Lists(Result<Lists, String>),
+    Lists(crate::hosts::ByHost<(Vec<Issue>, Vec<PullRequest>)>),
     /// A GitHub action on an item finished: say so, and read the item again
     /// where it shows.
-    Done(GhRef, Acting, String),
+    /// `Ok` with what was done, or what failed.
+    Done(GhRef, Acting, Result<String, String>),
     /// An item's details, read for the drawer.
     Detail(Detail),
     /// A pull request's changes, read from GitHub (GH-3).
@@ -232,7 +235,11 @@ impl Core {
                         Ok(checks) => {
                             let _ = tx.send(Internal::BranchChecks(dir, checks));
                         }
-                        Err(error) => tracing::debug!(%error, "branch checks refresh"),
+                        Err(error) => {
+                            // Not the checks of a branch left since.
+                            tracing::debug!(%error, "branch checks refresh");
+                            let _ = tx.send(Internal::BranchChecks(dir, Vec::new()));
+                        }
                     }
                 }
                 Ok(pr) => {
@@ -243,48 +250,17 @@ impl Core {
         });
     }
 
-    /// Re-reads my issues and requests on both hosts. A host no project is
-    /// on and that cannot be read (its CLI missing or logged out) shows
-    /// nothing and says nothing; Doctor says why (HOST-1).
+    /// Re-reads my issues and requests on both hosts at once (HOST-1).
     pub(crate) fn refresh_lists(&mut self) {
         let hosts = self.hosts();
-        let used = crate::hosts::used(self.state.project_repos.values());
         let tx = self.internal_tx.clone();
         crate::jobs::spawn(move || {
-            let lists = crate::hosts::on_both(&hosts, &used, |port| {
+            let lists = crate::hosts::on_both(&hosts, |port| {
                 port.my_issues()
                     .and_then(|i| port.my_pull_requests().map(|p| (i, p)))
-            })
-            .map(|(read, error)| {
-                let (issues, prs): (Vec<_>, Vec<_>) = read.into_iter().unzip();
-                (issues.concat(), prs.concat(), error)
             });
             let _ = tx.send(Internal::Lists(lists));
         });
-    }
-
-    /// An action on a host's item, or on its repositories (GH-5..8, GL-2,
-    /// HOST-2, HOST-3).
-    pub(crate) fn on_host(&mut self, intent: crate::Intent) {
-        use crate::Intent;
-        match intent {
-            Intent::RequestCopilotReview(item) => self.request_review(item),
-            Intent::Approve(item) => self.approve(item),
-            Intent::Comment(item, body) => self.comment(item, body),
-            Intent::SetDraft(item, draft) => self.set_draft(item, draft),
-            Intent::ReplyToThread {
-                pr,
-                thread,
-                body,
-                resolve,
-            } => self.reply_to_thread(pr, thread, body, resolve),
-            Intent::ResolveThread { pr, thread } => self.resolve_thread(pr, thread),
-            Intent::RefreshRepositories => self.refresh_repositories(),
-            Intent::AddRepositories { repos, parent } => {
-                self.add_repositories(repos, parent.as_deref());
-            }
-            _ => {}
-        }
     }
 
     /// Asks Copilot to review a pull request (GH-5).
@@ -406,9 +382,9 @@ impl Core {
         let hosts = self.hosts();
         let tx = self.internal_tx.clone();
         crate::jobs::spawn(move || {
-            let message = run(hosts.of(&item.repo), &item)
-                .unwrap_or_else(|error| format!("{failed}: {error}"));
-            let _ = tx.send(Internal::Done(item, acting, message));
+            let done =
+                run(hosts.of(&item.repo), &item).map_err(|error| format!("{failed}: {error}"));
+            let _ = tx.send(Internal::Done(item, acting, done));
         });
     }
 
@@ -482,6 +458,7 @@ impl Core {
             Internal::Pr(dir, pr) => self.folder_pr_read(dir, pr.map(|pr| *pr)),
             Internal::BranchChecks(dir, checks) => self.branch_checks_read(dir, checks),
             Internal::Repositories(read) => self.repositories_read(read),
+            Internal::LoggedIn(hosts) => self.state.gitlab_hosts = Arc::new(hosts),
             Internal::Cloned(repo, cloned) => self.cloned(repo, cloned),
             Internal::ProjectRepos(repos) => {
                 self.state.project_repos = Arc::new(repos);
@@ -496,11 +473,14 @@ impl Core {
                 main,
                 came,
             } => self.working_tree_found((conversation, seq), flow, dir, (root, main), came),
-            Internal::Lists(Ok((issues, prs, error))) => self.lists_read(issues, prs, error),
-            Internal::Lists(Err(error)) => self.state.github_error = Some(error),
-            Internal::Done(item, acting, message) => {
+            Internal::Lists(read) => self.lists_read(read),
+            Internal::Done(item, acting, done) => {
                 Arc::make_mut(&mut self.state.acting).remove(&acting);
-                self.flash(message);
+                // Approved: shown at once, before GitLab is read again (GL-2).
+                if done.is_ok() && acting == Acting::Approve(item.clone()) {
+                    Arc::make_mut(&mut self.state.approved).insert(item.clone());
+                }
+                self.flash(done.unwrap_or_else(|failed| failed));
                 let shown: Vec<PathBuf> = self
                     .state
                     .prs
@@ -592,13 +572,6 @@ impl Core {
             .collect()
     }
 }
-
-/// My issues and requests, with why a host in use could not give its own.
-pub(crate) type Lists = (Vec<Issue>, Vec<PullRequest>, Option<String>);
-
-/// The repositories the user is a member of, with why a host in use could
-/// not give its own.
-pub(crate) type Found = (Vec<leon_domain::Repository>, Option<String>);
 
 /// Git state kept per folder.
 pub(crate) type GitMap = Arc<HashMap<PathBuf, GitView>>;

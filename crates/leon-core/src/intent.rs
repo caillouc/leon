@@ -197,8 +197,8 @@ pub enum Intent {
     AddRepositories {
         /// The repositories picked.
         repos: Vec<String>,
-        /// The folder to clone into; `None` when every one is here.
-        parent: Option<std::path::PathBuf>,
+        /// The folder to clone into.
+        parent: std::path::PathBuf,
     },
     /// Run the doctor's checks again, and look for a newer Leon (DOCTOR-3).
     RunDoctor,

@@ -22,9 +22,15 @@ const MR_FIELDS: &str = include_str!("graphql/mr_fields.graphql");
 const MR_DETAILS: &str = include_str!("graphql/mr_details.graphql");
 
 /// `host/path` split: `gitlab.com` and `group/repo`.
+/// `None` when a part is empty or starts with `-`, which `glab` would read
+/// as a flag.
 pub(crate) fn host_and_path(repo: &str) -> Option<(&str, &str)> {
     let (host, path) = repo.split_once('/')?;
-    path.contains('/').then_some((host, path))
+    let valid = path.contains('/')
+        && repo
+            .split('/')
+            .all(|part| !part.is_empty() && !part.starts_with('-'));
+    valid.then_some((host, path))
 }
 
 fn owned<const N: usize>(args: [&str; N]) -> Vec<String> {
@@ -44,6 +50,7 @@ fn graphql(host: &str, query: &str, variables: &[(&str, &str)]) -> Vec<String> {
 }
 
 /// The merge requests whose source is `branch` in `path` on `host`.
+/// Run on 2026-12-05 (`glab` 1.131.0, gitlab.com), recorded in `fixtures/`.
 pub(crate) fn merge_request(host: &str, path: &str, branch: &str) -> Vec<String> {
     graphql(
         host,
@@ -53,6 +60,7 @@ pub(crate) fn merge_request(host: &str, path: &str, branch: &str) -> Vec<String>
 }
 
 /// Merge request `number` of `path` on `host`.
+/// Run on 2026-12-05 (`glab` 1.131.0, gitlab.com), recorded in `fixtures/`.
 pub(crate) fn merge_request_number(host: &str, path: &str, number: u64) -> Vec<String> {
     graphql(
         host,
@@ -62,16 +70,19 @@ pub(crate) fn merge_request_number(host: &str, path: &str, number: u64) -> Vec<S
 }
 
 /// The open merge requests the user wrote on `host` (GH-3).
+/// Run on 2026-12-05 (`glab` 1.131.0, gitlab.com), recorded in `fixtures/`.
 pub(crate) fn my_merge_requests(host: &str) -> Vec<String> {
     graphql(host, &format!("{MY_MERGE_REQUESTS}{MR_FIELDS}"), &[])
 }
 
 /// Issue `number` of `path` on `host`.
+/// Run on 2026-12-05 (`glab` 1.131.0, gitlab.com), recorded in `fixtures/`.
 pub(crate) fn issue(host: &str, path: &str, number: u64) -> Vec<String> {
     graphql(host, ISSUE, &[("path", path), ("iid", &number.to_string())])
 }
 
 /// The latest pipeline of `branch` in `path` on `host` (HOST-5).
+/// Run on 2026-12-05 (`glab` 1.131.0, gitlab.com), recorded in `fixtures/`.
 pub(crate) fn branch_pipeline(host: &str, path: &str, branch: &str) -> Vec<String> {
     graphql(host, BRANCH_PIPELINE, &[("path", path), ("branch", branch)])
 }
@@ -91,6 +102,7 @@ pub(crate) fn my_issues(host: &str) -> Vec<String> {
 
 /// The issues merge request `number` closes once merged, as `glab mr
 /// issues` reads them (GitLab's REST `closes_issues`).
+/// Run on 2026-12-05 (`glab` 1.131.0, gitlab.com), recorded in `fixtures/`.
 pub(crate) fn closes_issues(host: &str, path: &str, number: u64) -> Vec<String> {
     let project = path.replace('/', "%2F");
     owned([
@@ -102,6 +114,7 @@ pub(crate) fn closes_issues(host: &str, path: &str, number: u64) -> Vec<String> 
 }
 
 /// Which hosts `glab` is logged in to, without the token.
+/// Run on 2026-12-05 (`glab` 1.131.0, gitlab.com), recorded in `fixtures/`.
 pub(crate) fn auth_status() -> Vec<String> {
     owned(["auth", "status", "--all", "--output", "json"])
 }
@@ -123,13 +136,17 @@ pub(crate) fn my_repositories(page: usize) -> Vec<String> {
     ])
 }
 
-/// `glab repo clone <address> <folder>`: the clone with the protocol set
-/// in `glab` (HOST-3; I47). ⚠️ not run against the account.
-pub(crate) fn clone(host: &str, path: &str, into: &std::path::Path) -> Vec<String> {
+/// `glab repo clone <group/name> <folder>`, run with `GITLAB_HOST` naming
+/// the host: the clone with the protocol set in `glab` (HOST-3). Run on
+/// 2026-12-05 with `glab` 1.131.0 set to ssh, on a public gitlab.com
+/// repository: `group/name` gave the `origin` `git@gitlab.com:group/name.git`,
+/// the full `https://gitlab.com/group/name` gave
+/// `https://gitlab.com/group/name.git`, the address unchanged.
+pub(crate) fn clone(path: &str, into: &std::path::Path) -> Vec<String> {
     vec![
         "repo".to_owned(),
         "clone".to_owned(),
-        format!("https://{host}/{path}"),
+        path.to_owned(),
         into.to_string_lossy().into_owned(),
     ]
 }
@@ -139,7 +156,8 @@ fn repo_flag(host: &str, path: &str) -> String {
     format!("--repo=https://{host}/{path}")
 }
 
-/// `glab mr diff`: merge request `number`'s changes as a git diff.
+/// `glab mr diff`: merge request `number`'s changes as a git diff. Run on
+/// 2026-12-05 (`glab` 1.131.0, `--repo` given a URL).
 pub(crate) fn merge_request_diff(host: &str, path: &str, number: u64) -> Vec<String> {
     owned([
         "mr",
@@ -151,12 +169,14 @@ pub(crate) fn merge_request_diff(host: &str, path: &str, number: u64) -> Vec<Str
     ])
 }
 
-/// `glab mr approve` (GL-2).
+/// `glab mr approve` (GL-2). Flags from
+/// `glab mr approve --help` (1.131.0, read 2026-12-05); ⚠️ not run: it writes.
 pub(crate) fn approve(host: &str, path: &str, number: u64) -> Vec<String> {
     owned(["mr", "approve", &number.to_string(), &repo_flag(host, path)])
 }
 
-/// `glab mr update --draft` or `--ready` (GH-7).
+/// `glab mr update --draft` or `--ready` (GH-7). Flags from
+/// `glab mr update --help` (1.131.0, read 2026-12-05); ⚠️ not run: it writes.
 pub(crate) fn set_draft(host: &str, path: &str, number: u64, draft: bool) -> Vec<String> {
     let flag = if draft { "--draft" } else { "--ready" };
     owned([
@@ -168,7 +188,9 @@ pub(crate) fn set_draft(host: &str, path: &str, number: u64, draft: bool) -> Vec
     ])
 }
 
-/// `glab mr note create` or `glab issue note`: a comment (GH-6).
+/// `glab mr note create` or `glab issue note`: a comment (GH-6). Flags from
+/// `glab mr note create --help` and `glab issue note --help` (1.131.0, read
+/// 2026-12-05); ⚠️ not run: it writes.
 pub(crate) fn comment(host: &str, path: &str, number: u64, mr: bool, body: &str) -> Vec<String> {
     let mut args = if mr {
         owned(["mr", "note", "create"])
@@ -183,7 +205,8 @@ pub(crate) fn comment(host: &str, path: &str, number: u64, mr: bool, body: &str)
     args
 }
 
-/// `glab mr note create --reply`: an answer to discussion `thread` (GH-8).
+/// `glab mr note create --reply`: an answer to discussion `thread` (GH-8). Flags from
+/// `glab mr note create --help` (1.131.0, read 2026-12-05); ⚠️ not run: it writes.
 pub(crate) fn reply(host: &str, path: &str, number: u64, thread: &str, body: &str) -> Vec<String> {
     owned([
         "mr",
@@ -196,7 +219,8 @@ pub(crate) fn reply(host: &str, path: &str, number: u64, thread: &str, body: &st
     ])
 }
 
-/// `glab mr note resolve`: discussion `thread` resolved (GH-8).
+/// `glab mr note resolve`: discussion `thread` resolved (GH-8). Flags from
+/// `glab mr note resolve --help` (1.131.0, read 2026-12-05); ⚠️ not run: it writes.
 pub(crate) fn resolve(host: &str, path: &str, number: u64, thread: &str) -> Vec<String> {
     owned([
         "mr",
@@ -219,6 +243,15 @@ mod tests {
             Some(("gitlab.com", "acme/platform/api"))
         );
         assert_eq!(host_and_path("acme/api"), None);
+        // Never a flag.
+        for repo in [
+            "gitlab.com/-x/api",
+            "gitlab.com/acme/--upload-pack=x",
+            "-h/a/b",
+            "h//a",
+        ] {
+            assert_eq!(host_and_path(repo), None, "{repo}");
+        }
     }
 
     #[test]
@@ -236,12 +269,14 @@ mod tests {
             ]
         );
         let into = std::path::Path::new("/src/api");
+        // The path, never a URL: a URL is cloned as given, whatever the
+        // protocol set in `glab`.
         assert_eq!(
-            clone("gitlab.example.com", "acme/platform/api", into),
+            clone("acme/platform/api", into),
             [
                 "repo",
                 "clone",
-                "https://gitlab.example.com/acme/platform/api",
+                "acme/platform/api",
                 &into.to_string_lossy()
             ]
         );

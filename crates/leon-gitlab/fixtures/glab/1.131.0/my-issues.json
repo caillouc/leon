@@ -7,8 +7,8 @@
     "state": "opened",
     "labels": [
       {
-        "name": "Done",
-        "color": "#c21e56",
+        "name": "ready",
+        "color": "#5cb85c",
         "text_color": "#FFFFFF"
       }
     ],
@@ -19,7 +19,7 @@
         "state": "active"
       }
     ],
-    "updated_at": "2022-11-12T11:55:41.032Z",
+    "updated_at": "2026-03-01T09:40:00Z",
     "web_url": "https://gitlab.example.com/acme/repo-7/-/work_items/4",
     "references": {
       "short": "#4",
@@ -37,8 +37,8 @@
     "state": "opened",
     "labels": [
       {
-        "name": "Done",
-        "color": "#c21e56",
+        "name": "ready",
+        "color": "#5cb85c",
         "text_color": "#FFFFFF"
       }
     ],
@@ -49,7 +49,7 @@
         "state": "active"
       }
     ],
-    "updated_at": "2022-11-12T01:51:00.623Z",
+    "updated_at": "2026-03-01T09:20:00Z",
     "web_url": "https://gitlab.example.com/acme/repo-7/-/work_items/3",
     "references": {
       "short": "#3",
@@ -67,8 +67,8 @@
     "state": "opened",
     "labels": [
       {
-        "name": "Done",
-        "color": "#c21e56",
+        "name": "ready",
+        "color": "#5cb85c",
         "text_color": "#FFFFFF"
       }
     ],
@@ -79,7 +79,7 @@
         "state": "active"
       }
     ],
-    "updated_at": "2022-11-01T00:11:29.558Z",
+    "updated_at": "2026-03-01T09:10:00Z",
     "web_url": "https://gitlab.example.com/acme/repo-7/-/work_items/2",
     "references": {
       "short": "#2",
@@ -97,8 +97,8 @@
     "state": "opened",
     "labels": [
       {
-        "name": "Done",
-        "color": "#c21e56",
+        "name": "ready",
+        "color": "#5cb85c",
         "text_color": "#FFFFFF"
       }
     ],
@@ -109,7 +109,7 @@
         "state": "active"
       }
     ],
-    "updated_at": "2022-10-31T02:08:05.908Z",
+    "updated_at": "2026-03-01T09:00:00Z",
     "web_url": "https://gitlab.example.com/acme/repo-7/-/work_items/1",
     "references": {
       "short": "#1",

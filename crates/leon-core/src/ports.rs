@@ -734,6 +734,11 @@ pub trait GitHub: Send + Sync + 'static {
         let _ = host;
         false
     }
+    /// The hosts of this service its CLI is logged in to, by name; for
+    /// GitHub, none: github.com is always it. May block once to ask.
+    fn logged_in_hosts(&self) -> Vec<String> {
+        Vec::new()
+    }
     /// The request whose head is `branch` in the repository at `dir`, `repo`
     /// when Leon read it from `origin` (NAV-6, GH-1), open ones first;
     /// `None` when there is none.

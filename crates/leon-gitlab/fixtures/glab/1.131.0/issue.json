@@ -3,16 +3,16 @@
     "project": {
       "issue": {
         "iid": "6",
-        "title": "Show the image link in the overview",
+        "title": "Issue 6",
         "webUrl": "https://gitlab.example.com/acme/repo-7/-/work_items/6",
         "state": "opened",
-        "updatedAt": "2022-11-12T01:51:13Z",
+        "updatedAt": "2026-03-01T09:30:00Z",
         "description": null,
         "labels": {
           "nodes": [
             {
-              "title": "Done",
-              "color": "#c21e56"
+              "title": "ready",
+              "color": "#5cb85c"
             }
           ]
         },
