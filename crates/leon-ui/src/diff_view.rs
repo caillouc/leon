@@ -284,6 +284,13 @@ impl Workspace {
             // Send review's key sends it next (QUAL-6).
             self.right.review_focus.focus(window, cx);
             let folder = self.folder(at.flow);
+            // The first comment sets where the review goes: tabs shown
+            // later do not change it; "Send to" does.
+            if self.right.review.get(&at.flow).is_none_or(Vec::is_empty)
+                && let Some(to) = self.review_default(at.flow, folder.as_deref())
+            {
+                self.right.review_to.insert(at.flow, to);
+            }
             self.right.review.entry(at.flow).or_default().push(Pending {
                 source: at.source,
                 folder,

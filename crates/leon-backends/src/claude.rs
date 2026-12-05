@@ -207,15 +207,11 @@ async fn run(
             }
             command = commands.recv() => {
                 let (new, line) = match command {
-                    // A message typed while a card shows answers it.
-                    Some(BackendCommand::Send(prompt)) if parser.asks.waiting() => {
-                        parser.asks.answer(None, &prompt.text)
-                    }
                     Some(BackendCommand::Send(prompt)) => match user_message(&prompt) {
                         Ok(message) => (Vec::new(), Some(message.to_string())),
                         Err(error) => (crate::failed_turn(error.to_string()), None),
                     },
-                    Some(BackendCommand::Answer { id, answer }) => parser.asks.answer(Some(&id), &answer),
+                    Some(BackendCommand::Answer { id, answer }) => parser.asks.answer(&id, &answer),
                     Some(BackendCommand::Interrupt) => {
                         forward(events, parser.subagents.ended().into_iter().collect());
                         let _ = events.send(BackendEvent::TurnEnded { stopped: true, usage: None });

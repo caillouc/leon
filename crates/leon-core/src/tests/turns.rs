@@ -856,11 +856,13 @@ async fn a_cli_disappearing_mid_turn_is_reported_as_failure() {
     assert!(s.flows[0].flow.unread);
 }
 
-/// Leon stopping a CLI (here: new settings, read at its next start) ends
-/// what it ran inside: its subagents no longer count as running, the turn
-/// is over and the next message starts the CLI again (CONV-13).
+/// Settings changed in a turn are read at the CLI's next start: the turn
+/// goes on to its end, on what it began with; then Leon stops the CLI,
+/// and what it ran inside ends with it: its subagents no longer count as
+/// running, and the next message, queued meanwhile, starts the CLI again
+/// on the new settings (CONV-5, CONV-13).
 #[tokio::test(flavor = "multi_thread")]
-async fn a_cli_stopped_by_leon_ends_its_subagents() {
+async fn settings_changed_in_a_turn_restart_the_cli_when_it_ends() {
     let h = harness();
     let id = new_flow(&h, BackendKind::ClaudeCode).await;
     next_command(&h, 0).await;
@@ -883,22 +885,41 @@ async fn a_cli_stopped_by_leon_ends_its_subagents() {
         conversation: id,
         settings: other,
     });
-    let s = until(&h.core, "ended", |s| {
-        s.conversations[&id].subagents.running == 0
-    })
-    .await;
-    assert_eq!(s.conversations[&id].subagents.doing, Vec::<String>::new());
-    assert_eq!(s.conversations[&id].status, Status::Idle);
-    assert!(matches!(
-        entries(&s, id).as_slice(),
-        [.., Entry::Notice { .. }, Entry::TurnEnd { .. }]
-    ));
     h.core.send(Intent::Send {
         conversation: id,
         text: "Go on".into(),
         images: Vec::new(),
     });
+    let s = until(&h.core, "queued", |s| {
+        !s.conversations[&id].queued.is_empty()
+    })
+    .await;
+    assert_eq!(s.conversations[&id].status, Status::Running);
+    assert_eq!(s.conversations[&id].subagents.running, 1);
+    assert!(matches!(
+        entries(&s, id).last(),
+        Some(Entry::Notice { text }) if text.starts_with("From your next message")
+    ));
+    emit(
+        &h,
+        0,
+        BackendEvent::TurnEnded {
+            stopped: false,
+            usage: None,
+        },
+    );
     started(&h, 2).await;
+    let spec = h.backends.started.lock().unwrap()[1].spec.clone();
+    assert_eq!(spec.settings.effort.as_deref(), Some("low"));
+    assert_eq!(
+        next_command(&h, 1).await,
+        BackendCommand::Send("Go on".into())
+    );
+    let s = until(&h.core, "ended", |s| {
+        s.conversations[&id].subagents.running == 0
+    })
+    .await;
+    assert_eq!(s.conversations[&id].subagents.doing, Vec::<String>::new());
 }
 
 /// A retired CLI may close after a replacement has started. Its terminal

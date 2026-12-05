@@ -26,17 +26,24 @@ pub(crate) struct Drawer {
     pub source: DiffSource,
     /// The file to scroll to on the next render.
     pub scroll_to: Option<String>,
+    /// The flow whose diff it shows; `None` for a pull request's.
+    pub flow: Option<leon_domain::FlowId>,
 }
 
 impl Workspace {
     /// Opens the drawer at `path`, unfolding it if `diff.fold` folded it.
     pub(crate) fn open_drawer(&mut self, source: DiffSource, path: String, cx: &mut Context<Self>) {
-        if let Screen::Flow(id) = self.screen {
-            self.right.open.insert((id, source, path.clone()), true);
-        }
+        let flow = match self.screen {
+            Screen::Flow(id) => {
+                self.right.open.insert((id, source, path.clone()), true);
+                Some(id)
+            }
+            _ => None,
+        };
         self.right.drawer = Some(Drawer {
             source,
             scroll_to: Some(path),
+            flow,
         });
         cx.notify();
     }
@@ -84,6 +91,7 @@ impl Workspace {
         self.right.drawer = Some(Drawer {
             source: DiffSource::PullRequest,
             scroll_to: None,
+            flow: None,
         });
         cx.notify();
     }
@@ -276,6 +284,7 @@ mod tests {
                     Some(Drawer {
                         source: DiffSource::PullRequest,
                         scroll_to: None,
+                        flow: None,
                     })
                 );
                 w.close_drawer(cx);
@@ -316,7 +325,38 @@ mod tests {
                     Some(Drawer {
                         source: DiffSource::Changes,
                         scroll_to: Some("src/main.rs".into()),
+                        flow: None,
                     })
+                );
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn selecting_another_flow_closes_its_diff_but_not_a_pull_requests(cx: &mut TestAppContext) {
+        let mut snapshot = workspace_tests::one_flow();
+        std::sync::Arc::make_mut(&mut snapshot.flows).push(crate::test_data::flow_view(
+            FlowId(2),
+            leon_domain::ProjectId(2),
+        ));
+        let (view, _core, cx) = workspace_tests::workspace(cx, snapshot);
+        cx.update(|_, cx| {
+            view.update(cx, |w, cx| {
+                w.select(FlowId(1), cx);
+                w.open_drawer(DiffSource::Changes, "src/lib.rs".into(), cx);
+                w.select(FlowId(1), cx);
+                assert!(w.right.drawer.is_some(), "the same flow keeps it");
+                // Back to it from another page: still its own.
+                w.screen = Screen::Settings;
+                w.select(FlowId(1), cx);
+                assert!(w.right.drawer.is_some(), "back from Settings");
+                w.select(FlowId(2), cx);
+                assert!(w.right.drawer.is_none());
+                w.open_pr_diff(GhRef::pull_request("acme/api", 12), cx);
+                w.select(FlowId(1), cx);
+                assert_eq!(
+                    w.right.drawer.as_ref().map(|d| d.source),
+                    Some(DiffSource::PullRequest)
                 );
             });
         });

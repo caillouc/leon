@@ -9,6 +9,7 @@ mod given;
 mod held;
 mod hosts;
 mod login;
+mod mid_turn;
 mod questions;
 mod remember;
 mod repo;
@@ -335,6 +336,7 @@ impl Storage for FakeStorage {
             folder: None,
             tab_closed: false,
             failed: false,
+            stopped: false,
         };
         list.push(s.clone());
         Ok(s)
@@ -472,6 +474,10 @@ impl Backends for FakeBackends {
     }
     fn options(&self, _backend: BackendKind) -> BackendOptions {
         BackendOptions::default()
+    }
+    /// As the adapters: Claude Code alone takes the user's words.
+    fn typed_answers(&self, backend: BackendKind) -> bool {
+        backend == BackendKind::ClaudeCode
     }
     fn title(&self, _backend: BackendKind, _message: &str) -> Result<String, PortError> {
         self.title

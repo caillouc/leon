@@ -45,8 +45,8 @@ fn a_question_shows_its_options_and_sends_the_pick_back() {
             &["Red", "Blue"]
         )]
     );
-    assert!(asks.waiting());
-    let (events, line) = asks.answer(Some(id), "Blue");
+    assert!(asks.pending.is_some());
+    let (events, line) = asks.answer(id, "Blue");
     assert_eq!(events, []);
     let response = decision(line);
     assert_eq!(
@@ -59,7 +59,7 @@ fn a_question_shows_its_options_and_sends_the_pick_back() {
         response["response"],
         json!({ "behavior": "allow", "updatedInput": input })
     );
-    assert!(!asks.waiting());
+    assert!(asks.pending.is_none());
 }
 
 #[test]
@@ -79,16 +79,16 @@ fn several_questions_come_one_after_another() {
         [card("r#0", "Base branch?", "", &["dev", "main"])]
     );
     // A click on a card no longer shown does nothing.
-    assert_eq!(asks.answer(Some("r#1"), "Always"), (vec![], None));
+    assert_eq!(asks.answer("r#1", "Always"), (vec![], None));
     assert_eq!(
-        asks.answer(Some("r#0"), "dev"),
+        asks.answer("r#0", "dev"),
         (
             vec![card("r#1", "Commit when?", "", &["When asked", "Always"])],
             None
         )
     );
-    // A typed message answers the card shown.
-    let (_, line) = asks.answer(None, "only when I say so");
+    // The user's own words answer it too.
+    let (_, line) = asks.answer("r#1", "only when I say so");
     assert_eq!(
         decision(line)["response"]["updatedInput"]["answers"],
         json!({ "Base branch?": "dev", "Commit when?": "only when I say so" })
@@ -122,7 +122,7 @@ fn an_approval_is_allowed_or_denied() {
     for (answer, expected) in cases {
         let mut asks = Asks::default();
         assert_eq!(asks.request(&request), std::slice::from_ref(&shown));
-        let (_, line) = asks.answer(Some(id), answer);
+        let (_, line) = asks.answer(id, answer);
         assert_eq!(decision(line)["response"], expected, "{answer}");
     }
 }
@@ -132,6 +132,6 @@ fn other_control_requests_are_not_cards() {
     let mut asks = Asks::default();
     let other = json!({ "type": "control_request", "request_id": "x", "request": { "subtype": "hook_callback" } });
     assert_eq!(asks.request(&other), []);
-    assert!(!asks.waiting());
-    assert_eq!(asks.answer(None, "hi"), (vec![], None));
+    assert!(asks.pending.is_none());
+    assert_eq!(asks.answer("x", "hi"), (vec![], None));
 }

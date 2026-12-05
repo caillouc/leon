@@ -186,6 +186,15 @@ pub fn detached(snapshot: Snapshot) -> (CoreHandle, Detached) {
     )
 }
 
+/// Why a conversation calls the user back (NOTIF-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Why {
+    Answer,
+    Error,
+    /// A question or a permission waits for the user's answer.
+    Question,
+}
+
 type LiveCli = (UnboundedSender<BackendCommand>, Arc<()>);
 type ConversationEvent = (ConversationId, Arc<()>, Option<BackendEvent>);
 
@@ -859,16 +868,33 @@ impl Core {
 
     fn send_at(&mut self, id: ConversationId, text: &str, images: &[Image], at: Option<usize>) {
         self.with_images(id, images, |core, files| {
-            if core
-                .state
-                .conversations
-                .get(&id)
-                .is_some_and(|s| s.status == Status::Running)
-            {
+            // The user writes to it again: what waits for it goes on (CONV-6).
+            core.set_stopped(id, false);
+            let Some(s) = core.state.conversations.get_mut(&id) else {
+                return Ok(());
+            };
+            let shown = s.questions.first().filter(|_| at.is_none()).cloned();
+            let ready = crate::agents::ready(s.status);
+            let backend = s.conversation.settings.backend;
+            if let Some(question) = shown {
+                core.mark_read(id);
+                // A message typed while a card waits answers it (CONV-9). A
+                // CLI that takes only its options declines; the message is
+                // then the next one sent, so it is never lost.
+                // shortcut: with images, a CLI that takes text (Claude Code)
+                // gets the text twice: as the answer, then again with the
+                // images, which an answer cannot carry.
+                let carried = question.options.iter().any(|o| o == text)
+                    || (files.is_empty() && core.ports.backends.typed_answers(backend));
+                core.answer(id, question.id, text);
+                if !carried {
+                    core.queue(id, Some(0), text, files)?;
+                }
+            } else if ready {
+                core.send_saved(id, text, files);
+            } else {
                 core.mark_read(id);
                 core.queue(id, at, text, files)?;
-            } else {
-                core.send_saved(id, text, files);
             }
             Ok(())
         });
@@ -1111,6 +1137,8 @@ impl Core {
                 .replace_entries(id, &transcript.entries[..entry])
         })?;
         Arc::make_mut(&mut transcript.entries).truncate(entry);
+        // The user writes to it again: what waits for it goes on (CONV-6).
+        s.conversation.stopped = false;
         s.suggestions.clear();
         let notice = match rewind {
             Rewind::KeepsSession => format!(
@@ -1192,9 +1220,13 @@ impl Core {
             s.conversation.cli_session = None;
             s.carry_context = true;
         }
+        // The CLI reads these choices at start: the next message restarts
+        // it; a turn going on ends first, on the settings it began with.
+        s.restart = in_turn;
         let saved = s.conversation.clone();
-        // The CLI reads these choices at start: the next message restarts it.
-        self.drop_cli(id);
+        if !in_turn {
+            self.drop_cli(id);
+        }
         let storage = Arc::clone(&self.ports.storage);
         Self::report(blocking(|| storage.update_conversation(&saved)));
         self.record(
@@ -1203,11 +1235,6 @@ impl Core {
                 text: describe_change(&old, settings),
             },
         );
-        // The stopped CLI's last event no longer reaches the core: the turn
-        // ends here, or it would stay running for good.
-        if in_turn {
-            self.finish_turn(id, None, None);
-        }
     }
 
     /// Deletes a flow for good (NAV-8): from Leon, then, in the background,
@@ -1411,18 +1438,38 @@ impl Core {
         let now = self.now();
         self.idle_since.insert(id, now);
         self.refresh_git(flow);
+        self.restart_if_changed(id);
         // Not an answer for the user: one for another agent, or a turn its
         // agent's work goes on after (NAV-4).
         if self.after_turn(id, failed) || (!failed && self.goes_on(id)) {
             self.touch(flow, false);
         } else {
-            self.answered(id, flow, failed);
+            let why = if failed { Why::Error } else { Why::Answer };
+            self.answered(id, flow, why);
+        }
+    }
+
+    /// Settings changed in the turn that just ended: its CLI stops, so the
+    /// next message, queued ones too, starts it on them (CONV-5).
+    fn restart_if_changed(&mut self, id: ConversationId) {
+        let Some(s) = self.state.conversations.get_mut(&id) else {
+            return;
+        };
+        if !std::mem::take(&mut s.restart) {
+            return;
+        }
+        // Another CLI: the session the old one may have told since is not
+        // its session.
+        let switched = s.carry_context && s.conversation.cli_session.take().is_some();
+        self.drop_cli(id);
+        if switched {
+            self.save_conversation(id);
         }
     }
 
     /// The agent finished or needs the user: mark unread and notify when the
     /// flow is not on screen (NAV-4, NOTIF-1).
-    pub(crate) fn answered(&mut self, id: ConversationId, flow: FlowId, failed: bool) {
+    pub(crate) fn answered(&mut self, id: ConversationId, flow: FlowId, why: Why) {
         let unread = !self.on_screen(id);
         if let Some(s) = self.state.conversations.get_mut(&id).filter(|_| unread) {
             s.conversation.unread = true;
@@ -1444,10 +1491,10 @@ impl Core {
             .iter()
             .find(|c| c.id == flow)
             .map_or_default(|c| c.title.clone());
-        let headline = if failed {
-            format!("{agent} stopped with an error")
-        } else {
-            format!("{agent} answered")
+        let headline = match why {
+            Why::Answer => format!("{agent} answered"),
+            Why::Error => format!("{agent} stopped with an error"),
+            Why::Question => format!("{agent} needs your answer"),
         };
         self.state.notify(flow, headline, title);
     }
@@ -1463,11 +1510,26 @@ impl Core {
     /// Whether conversation `id`'s last turn failed; saved when it changes,
     /// so its error still shows after a restart.
     pub(crate) fn set_failed(&mut self, id: ConversationId, failed: bool) {
-        let changed = self.state.conversations.get_mut(&id).is_some_and(|s| {
-            let changed = s.conversation.failed != failed;
-            s.conversation.failed = failed;
-            changed
-        });
+        self.set_mark(id, failed, |c| &mut c.failed);
+    }
+
+    /// Whether the user stopped conversation `id`'s turn; saved when it
+    /// changes, so what waits for it stays held after a restart (CONV-6).
+    pub(crate) fn set_stopped(&mut self, id: ConversationId, stopped: bool) {
+        self.set_mark(id, stopped, |c| &mut c.stopped);
+    }
+
+    fn set_mark(
+        &mut self,
+        id: ConversationId,
+        value: bool,
+        mark: fn(&mut leon_domain::Conversation) -> &mut bool,
+    ) {
+        let changed = self
+            .state
+            .conversations
+            .get_mut(&id)
+            .is_some_and(|s| std::mem::replace(mark(&mut s.conversation), value) != value);
         if changed {
             self.save_conversation(id);
         }

@@ -7,8 +7,8 @@
 //! repositories, HOST-2). Deleting and removing ask first.
 
 use gpui::{
-    AnyElement, Context, IntoElement, PromptLevel, Stateful, Window, anchored, deferred, div,
-    prelude::*,
+    AnyElement, Context, IntoElement, PromptButton, PromptLevel, Stateful, Window, anchored,
+    deferred, div, prelude::*,
 };
 use gpui_component::input::{InputEvent, InputState};
 use leon_core::Intent;
@@ -162,9 +162,17 @@ impl Workspace {
                 move |this, _, _| this.core.send(Intent::MarkUnread(id)),
             ));
         }
+        let archive = if archived {
+            "Unarchive".into()
+        } else {
+            format!(
+                "Archive (deleted after {} days)",
+                leon_domain::ARCHIVE_KEPT_DAYS
+            )
+        };
         items.push(menu_item(
             "archive",
-            if archived { "Unarchive" } else { "Archive" },
+            archive,
             false,
             cx,
             move |this, _, _| this.core.send(Intent::Archive(id, !archived)),
@@ -224,7 +232,8 @@ impl Workspace {
             .map_or_default(|c| c.flow.title.clone());
         self.confirm(
             &format!("Delete \u{201c}{title}\u{201d}?"),
-            "Its transcripts are removed from Leon. Files and the CLIs' own sessions stay.",
+            "Its conversations, to-dos and Claude Code sessions are deleted, and its running \
+             agents stop. Files, worktrees, branches and Codex and Copilot CLI sessions stay.",
             "Delete",
             Intent::Delete(id),
             window,
@@ -266,6 +275,9 @@ impl Workspace {
     }
 
     /// Asks with the system's own dialog, then sends `intent` on `yes`.
+    /// Cancel comes first: it is the button Enter and Esc pick on Windows
+    /// (`TaskDialog`'s first button), and Esc's on macOS (`NSAlert`), so the
+    /// keyboard never confirms a destructive `yes`.
     fn confirm(
         &self,
         question: &str,
@@ -279,12 +291,12 @@ impl Workspace {
             PromptLevel::Warning,
             question,
             Some(detail),
-            &[yes, "Cancel"],
+            &[PromptButton::cancel("Cancel"), PromptButton::new(yes)],
             cx,
         );
         let core = self.core.clone();
         cx.spawn(async move |_, _| {
-            if answer.await == Ok(0) {
+            if answer.await == Ok(1) {
                 core.send(intent);
             }
         })

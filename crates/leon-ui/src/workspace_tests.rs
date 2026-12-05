@@ -358,3 +358,23 @@ fn an_empty_edit_waits_and_only_its_first_send_rewinds(cx: &mut TestAppContext) 
         });
     });
 }
+
+#[gpui::test]
+fn a_double_click_on_a_card_answers_it_once(cx: &mut TestAppContext) {
+    let (view, mut core, cx) = workspace(cx, one_flow());
+    let conversation = ConversationId(3);
+    view.update(cx, |w, _| {
+        // The first click answers card 1; card 2 is drawn under the second.
+        w.answer_card(conversation, "1", "Allow", 1);
+        w.answer_card(conversation, "2", "Allow", 2);
+    });
+    let answers: Vec<_> = std::iter::from_fn(|| core.intents.try_recv().ok()).collect();
+    assert_eq!(
+        answers,
+        [Intent::Answer {
+            conversation,
+            question: "1".into(),
+            answer: "Allow".into(),
+        }]
+    );
+}

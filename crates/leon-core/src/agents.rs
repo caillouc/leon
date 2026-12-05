@@ -234,16 +234,22 @@ impl Core {
         if text.trim().is_empty() {
             return Err("The message is empty.".to_owned());
         }
-        let busy = self
+        let (busy, stopped) = self
             .state
             .conversations
             .get(&target)
             .filter(|s| s.conversation.flow == flow)
-            .map(|s| !ready(s.status))
+            .map(|s| (!ready(s.status), s.conversation.stopped))
             .ok_or_else(|| format!("Conversation {} is not in this flow.", target.0))?;
         let name = self.state.conversation_name(target);
         self.message(caller, target, text.to_owned(), Sent::Request);
-        Ok(if busy {
+        Ok(if stopped {
+            format!(
+                "{name} (conversation {}) was stopped by the user: your message waits until \
+                 the user writes to it. Do not wait for its answer.",
+                target.0
+            )
+        } else if busy {
             format!(
                 "{name} (conversation {}) is busy: your message is sent when it finishes. \
                  Its answer will arrive here as a new message.",
@@ -279,7 +285,7 @@ impl Core {
         let Some(s) = self.state.conversations.get_mut(&to) else {
             return;
         };
-        if !ready(s.status) {
+        if !ready(s.status) || s.conversation.stopped {
             s.inbox.push_back(Waiting { from, text, sent });
             self.save_waiting(to);
             return;

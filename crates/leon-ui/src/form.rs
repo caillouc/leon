@@ -56,7 +56,7 @@ impl Workspace {
             return empty("No project.");
         };
         let project_id = project.id;
-        let slash = self.slash_list(&self.form_text, Some(project_id), cx);
+        let slash = self.slash_list(&self.form_text.clone(), Some(project_id), cx);
         let ghost = self.argument_ghost(&self.form_text, Some(project_id), cx);
         // Tab writes in the first `/` command while the list shows.
         let input_box = Self::paste_aware(div(), &self.form_text, cx).capture_action(cx.listener(

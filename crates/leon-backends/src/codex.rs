@@ -188,7 +188,7 @@ impl Session {
             },
             BackendCommand::Answer { id, answer } => match self.approvals.remove(&id) {
                 Some(rpc_id) => {
-                    let decision = if answer.starts_with("Allow") {
+                    let decision = if answer == "Allow once" {
                         "accept"
                     } else {
                         "decline"

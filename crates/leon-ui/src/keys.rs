@@ -338,3 +338,100 @@ mod tests {
         assert!(!pressed(&typed, "cmd-shift-enter", Mac));
     }
 }
+
+#[cfg(all(test, feature = "preview"))]
+mod escape_tests {
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    use gpui::{Entity, TestAppContext, VisualTestContext};
+    use leon_core::{Detached, Intent, Snapshot, ports::SlashCommand};
+    use leon_domain::{ConversationId, FlowId, ProjectId, Status};
+
+    use crate::message_input::write_in;
+    use crate::workspace::{Tab, Workspace};
+    use crate::workspace_tests::{one_flow, workspace};
+
+    const SHOWN: ConversationId = ConversationId(3);
+
+    /// The one flow, its conversation shown and running, its project with
+    /// a `/release` command.
+    fn running(cx: &mut TestAppContext) -> (Entity<Workspace>, Detached, &mut VisualTestContext) {
+        let mut snapshot: Snapshot = one_flow();
+        Arc::make_mut(&mut snapshot.conversations)
+            .entry(SHOWN)
+            .and_modify(|s| s.status = Status::Running);
+        snapshot.commands = Arc::new(HashMap::from([(
+            ProjectId(2),
+            vec![SlashCommand {
+                name: "release".into(),
+                description: "Ship it".into(),
+                argument_hint: None,
+            }],
+        )]));
+        let (view, core, cx) = workspace(cx, snapshot);
+        view.update(cx, |w, cx| {
+            w.select(FlowId(1), cx);
+            w.tabs.insert(FlowId(1), Tab::Conversation(SHOWN));
+        });
+        (view, core, cx)
+    }
+
+    fn stopped(core: &mut Detached) -> bool {
+        std::iter::from_fn(|| core.intents.try_recv().ok()).any(|i| i == Intent::Stop(SHOWN))
+    }
+
+    #[gpui::test]
+    fn esc_closes_the_slash_list_before_it_stops(cx: &mut TestAppContext) {
+        let (view, mut core, cx) = running(cx);
+        let list_shown = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                view.update(cx, |w, cx| {
+                    w.slash_open = None;
+                    w.render_composer(SHOWN, None, window, cx);
+                    w.slash_open.is_some()
+                })
+            })
+        };
+        cx.update(|window, cx| {
+            view.update(cx, |w, cx| write_in(&w.composer, "/rel".into(), window, cx));
+        });
+        assert!(list_shown(cx));
+        cx.simulate_keystrokes("escape");
+        assert!(!list_shown(cx), "Esc closed the list");
+        assert!(!stopped(&mut core), "and did not stop the agent");
+        cx.simulate_keystrokes("escape");
+        assert!(stopped(&mut core), "the next Esc stops it");
+        // Typed again, the same command shows again.
+        for typed in ["/re", "/rel"] {
+            cx.update(|window, cx| {
+                view.update(cx, |w, cx| write_in(&w.composer, typed.into(), window, cx));
+            });
+            list_shown(cx);
+        }
+        assert!(list_shown(cx), "the list is back");
+    }
+
+    #[gpui::test]
+    fn esc_cancels_a_rename_before_it_stops(cx: &mut TestAppContext) {
+        let (view, mut core, cx) = running(cx);
+        cx.update(|window, cx| {
+            view.update(cx, |w, cx| {
+                w.start_rename(FlowId(1), window, cx);
+                let input = &w.rename.as_ref().expect("renaming").1;
+                input.update(cx, |state, cx| state.set_value("Other title", window, cx));
+            });
+        });
+        cx.simulate_keystrokes("escape");
+        assert!(view.read_with(cx, |w, _| w.rename.is_none()));
+        let intents: Vec<_> = std::iter::from_fn(|| core.intents.try_recv().ok()).collect();
+        assert!(
+            !intents
+                .iter()
+                .any(|i| matches!(i, Intent::Rename(..) | Intent::Stop(_))),
+            "{intents:?}"
+        );
+        cx.simulate_keystrokes("escape");
+        assert!(stopped(&mut core));
+    }
+}

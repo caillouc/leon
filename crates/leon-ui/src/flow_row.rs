@@ -168,11 +168,15 @@ impl Workspace {
             })
             .flatten();
         // What it is doing, never how long ago: times since are noise. In
-        // the archive, since when it is there (NAV-8).
-        let archived = c
-            .flow
-            .archived
-            .map(|at| format!("Archived {}", crate::left::since(at)));
+        // the archive, since when it is there and when Leon deletes it
+        // (NAV-8).
+        let archived = c.flow.archived.map(|at| {
+            let left = match c.flow.archive_days_left(crate::left::now_ms()) {
+                Some(0) | None => "deleted today".to_owned(),
+                Some(days) => format!("deleted in {days}d"),
+            };
+            format!("Archived {} · {left}", crate::left::since(at))
+        });
         let what = match attention {
             Attention::Working => Some("Working…"),
             Attention::NeedsYou => Some("Waiting for your answer"),

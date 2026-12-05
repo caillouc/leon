@@ -242,6 +242,13 @@ impl Backends for Clis {
         models::read((self.path)(), backend)
     }
 
+    /// Claude Code's control response carries text: a question's answer,
+    /// or a denial's message (`claude_ask`). Codex app-server's approval
+    /// decision and ACP's permission outcome take an option only.
+    fn typed_answers(&self, backend: BackendKind) -> bool {
+        backend == BackendKind::ClaudeCode
+    }
+
     fn plan_usage(&self, backend: BackendKind) -> Option<leon_core::ports::PlanSaid> {
         match backend {
             BackendKind::ClaudeCode => plan::claude((self.path)()),

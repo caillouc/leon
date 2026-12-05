@@ -207,14 +207,18 @@ impl Workspace {
     }
 
     /// Closes what is open on top, the most recent kind first; `false` when
-    /// nothing was.
+    /// nothing was. A flow being renamed keeps its title.
     pub(crate) fn close_top(&mut self, cx: &mut Context<Self>) -> bool {
         let closed = if self.open_picker.take().is_some()
             || self.row_menu.take().is_some()
             || self.todos.editing.take().is_some()
             || self.members.editing.take().is_some()
             || self.members.folders_of.take().is_some()
+            || self.rename.take().is_some()
         {
+            true
+        } else if let Some(slash) = self.slash_open.take() {
+            self.slash_closed = Some(slash);
             true
         } else if self.right.drawer.is_some() {
             self.close_drawer(cx);

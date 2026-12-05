@@ -114,16 +114,25 @@ impl Workspace {
     }
 
     /// The `/` list while the input holds only `/` and a name prefix: click
-    /// an entry to put `/name ` in the input.
+    /// an entry to put `/name ` in the input. Esc closes it until the text
+    /// changes (QUAL-4).
     pub(crate) fn slash_list(
-        &self,
+        &mut self,
         input: &Entity<TextareaState>,
         project: Option<ProjectId>,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let typed = text_of(input, cx);
+        let shown = (input.entity_id(), typed);
+        match &self.slash_closed {
+            Some(closed) if *closed == shown => return None,
+            // The text changed since Esc: the list may show again.
+            Some((on, _)) if *on == shown.0 => self.slash_closed = None,
+            _ => {}
+        }
         let commands = self.snapshot.commands.get(&project?)?;
-        let matches = slash_matches(&typed, commands)?;
+        let matches = slash_matches(&shown.1, commands)?;
+        self.slash_open = Some(shown);
         let rows = matches.into_iter().enumerate().map(|(ix, c)| {
             let input = input.clone();
             let name = c.name.clone();
@@ -266,6 +275,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> bool {
         let typed = text_of(input, cx);
+        if self.slash_closed.as_ref() == Some(&(input.entity_id(), typed.clone())) {
+            return false;
+        }
         let completion = project
             .and_then(|p| self.snapshot.commands.get(&p))
             .and_then(|commands| slash_completion(&typed, commands));
@@ -334,17 +346,20 @@ impl Workspace {
     }
 
     /// The agent's suggested next message (CONV-10) shows as the message
-    /// box's placeholder while the box is empty; Tab writes it in.
+    /// box's placeholder while the box is empty; Tab writes it in. While a
+    /// card waits (`asked`), the box answers it (CONV-9).
     pub(crate) fn show_suggestion(
         &mut self,
         suggestion: Option<&str>,
+        asked: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let placeholder = suggestion.map_or_else(
-            || SharedString::from(PLACEHOLDER),
-            |text| SharedString::from(format!("{text}    ⇥ Tab")),
-        );
+        let placeholder = match suggestion {
+            _ if asked => SharedString::from(ANSWER_PLACEHOLDER),
+            Some(text) => SharedString::from(format!("{text}    ⇥ Tab")),
+            None => SharedString::from(PLACEHOLDER),
+        };
         // Set only when it changes: setting it redraws the box.
         if self.composer_placeholder != placeholder {
             self.composer_placeholder = placeholder.clone();
@@ -386,6 +401,8 @@ pub(crate) fn write_in(
 
 /// The message box's placeholder without a suggestion.
 pub(crate) const PLACEHOLDER: &str = "Message the agent";
+/// Its placeholder while a question or permission card waits.
+const ANSWER_PLACEHOLDER: &str = "Or type your answer";
 
 #[cfg(test)]
 mod tests {

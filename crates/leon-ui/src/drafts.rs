@@ -106,10 +106,15 @@ impl Workspace {
                 }
             }
             // Not saved: sent again, it is the same edit.
-            Pending::Message { rewind, queued, .. } => {
+            Pending::Message {
+                conversation,
+                rewind,
+                queued,
+                ..
+            } => {
                 self.rewind = self.rewind.or(rewind);
-                if self.queued_edit.is_none() {
-                    self.queued_edit = queued;
+                if let Some(edit) = queued {
+                    self.queued_edit.entry(conversation).or_insert(edit);
                 }
             }
         }

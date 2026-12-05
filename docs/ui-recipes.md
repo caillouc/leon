@@ -4,8 +4,9 @@ GPUI changes often and coding agents know it poorly (P1). Copy these patterns
 from Leon's own code instead of guessing the API. Pinned versions:
 `gpui-pre =0.3.15`, `gpui-pre-platform =0.3.15`, `gpui-component =0.12.0`
 (workspace `Cargo.toml`). Upgrading them is a change of its own.
-`gpui-pre` is built from Leon's vendored copy, `vendor/gpui-pre/` (I37):
-upgrading it follows `vendor/gpui-pre/LEON.md`.
+`gpui-pre` and `gpui-pre-macos` are built from Leon's vendored copies,
+`vendor/gpui-pre/` (I37) and `vendor/gpui-pre-macos/`: upgrading them
+follows each one's `LEON.md`.
 
 | Pattern | Where to copy it from |
 |---|---|

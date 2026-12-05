@@ -43,6 +43,9 @@ pub(crate) struct ConversationState {
     /// The user's messages written while it answered, each with its
     /// images: sent as one when the answer ends, before the inbox (CONV-19).
     pub queued: Vec<(String, Vec<PathBuf>)>,
+    /// Its settings changed in a turn: its CLI restarts when the turn ends,
+    /// so the next message runs on them.
+    pub restart: bool,
 }
 
 impl ConversationState {
@@ -66,6 +69,7 @@ impl ConversationState {
             reply_to: None,
             inbox: VecDeque::new(),
             queued: Vec::new(),
+            restart: false,
         }
     }
 
@@ -293,14 +297,16 @@ impl State {
 
     /// The conversations that owe conversation `id` an answer: working on
     /// its request, or with the request queued until they finish (FLOW-1).
+    /// One the user stopped owes nothing until the user writes to it.
     pub(crate) fn waiting_for(&self, id: ConversationId) -> Vec<ConversationId> {
         self.conversations
             .values()
             .filter(|s| {
                 s.reply_to == Some(id)
-                    || s.inbox
-                        .iter()
-                        .any(|w| w.from == id && w.sent == Sent::Request)
+                    || (!s.conversation.stopped
+                        && s.inbox
+                            .iter()
+                            .any(|w| w.from == id && w.sent == Sent::Request))
             })
             .map(|s| s.conversation.id)
             .collect()

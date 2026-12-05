@@ -49,8 +49,8 @@ pub use diff::{
 };
 pub use doctor::{DoctorCheck, DoctorSection, Health, version_check, version_in};
 pub use flow::{
-    ARCHIVE_KEPT_MS, Attention, Conversation, ConversationId, ConversationSettings, Flow, FlowId,
-    Status,
+    ARCHIVE_KEPT_DAYS, ARCHIVE_KEPT_MS, Attention, Conversation, ConversationId,
+    ConversationSettings, Flow, FlowId, Status,
 };
 pub use frontmatter::frontmatter;
 pub use github::{

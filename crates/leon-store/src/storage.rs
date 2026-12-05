@@ -123,7 +123,7 @@ fn flow_row(row: &Row<'_>) -> rusqlite::Result<Flow> {
     })
 }
 
-const CONVERSATION_COLUMNS: &str = "id, flow_id, started_by, backend, agent, model, effort, permission, working_dir, cli_session, unread, folder, tab_closed, failed, continues";
+const CONVERSATION_COLUMNS: &str = "id, flow_id, started_by, backend, agent, model, effort, permission, working_dir, cli_session, unread, folder, tab_closed, failed, continues, stopped";
 
 fn conversation_row(row: &Row<'_>) -> rusqlite::Result<Conversation> {
     let backend: String = row.get(3)?;
@@ -145,6 +145,7 @@ fn conversation_row(row: &Row<'_>) -> rusqlite::Result<Conversation> {
         tab_closed: row.get(12)?,
         failed: row.get(13)?,
         continues: row.get::<_, Option<i64>>(14)?.map(ConversationId),
+        stopped: row.get(15)?,
     })
 }
 
@@ -552,6 +553,7 @@ impl Storage for Store {
             folder: None,
             tab_closed: false,
             failed: false,
+            stopped: false,
         })
     }
 
@@ -568,7 +570,7 @@ impl Storage for Store {
             .execute(
                 "UPDATE conversations SET backend = ?2, agent = ?3, model = ?4, effort = ?5, permission = ?6,
                  working_dir = ?7, cli_session = ?8, unread = ?9, folder = ?10, tab_closed = ?11,
-                 failed = ?12
+                 failed = ?12, stopped = ?13
                  WHERE id = ?1",
                 params![
                     a.id.0,
@@ -582,7 +584,8 @@ impl Storage for Store {
                     a.unread,
                     a.folder.as_deref().map(path_text),
                     a.tab_closed,
-                    a.failed
+                    a.failed,
+                    a.stopped
                 ],
             )
             .map(drop)
@@ -766,6 +769,7 @@ mod tests {
         conversation.folder = Some(PathBuf::from("/code/api/.worktrees/fix"));
         conversation.tab_closed = true;
         conversation.failed = true;
+        conversation.stopped = true;
         store.update_conversation(&conversation).unwrap();
         conv.pinned = true;
         conv.map = true;

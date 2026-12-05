@@ -115,7 +115,10 @@ pub struct Flow {
 
 /// How long a flow stays in the archive before Leon deletes it: a month
 /// (NAV-8).
-pub const ARCHIVE_KEPT_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+pub const ARCHIVE_KEPT_DAYS: i64 = 30;
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+/// [`ARCHIVE_KEPT_DAYS`], in milliseconds.
+pub const ARCHIVE_KEPT_MS: i64 = ARCHIVE_KEPT_DAYS * DAY_MS;
 
 impl Flow {
     /// Whether it has been in the archive longer than [`ARCHIVE_KEPT_MS`] at
@@ -123,6 +126,18 @@ impl Flow {
     pub fn archive_expired(&self, now: i64) -> bool {
         self.archived
             .is_some_and(|at| now.saturating_sub(at) > ARCHIVE_KEPT_MS)
+    }
+
+    /// The days, a part of one counted whole, left at `now` before Leon
+    /// deletes it from the archive: 0 once due; `None` when not archived.
+    pub fn archive_days_left(&self, now: i64) -> Option<i64> {
+        self.archived.map(|at| {
+            let left = at
+                .saturating_add(ARCHIVE_KEPT_MS)
+                .saturating_sub(now)
+                .max(0);
+            ((left + DAY_MS - 1) / DAY_MS).min(ARCHIVE_KEPT_DAYS)
+        })
     }
 }
 
@@ -143,6 +158,10 @@ pub struct ConversationSettings {
 
 /// One agent's own CLI flow inside a flow.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent marks, one saved column each"
+)]
 pub struct Conversation {
     /// Store id.
     pub id: ConversationId,
@@ -170,6 +189,9 @@ pub struct Conversation {
     /// Its last turn failed: it shows its error until the next message, also
     /// after a restart.
     pub failed: bool,
+    /// The user stopped its turn: what waits for it stays held until the
+    /// user writes to it again, also after a restart (CONV-6).
+    pub stopped: bool,
 }
 
 #[cfg(test)]
@@ -177,13 +199,11 @@ mod tests {
     use super::Status;
     use super::Status::{Error, Idle, NeedsInput, Running};
 
-    #[test]
-    fn a_flow_leaves_the_archive_after_a_month() {
-        use super::{ARCHIVE_KEPT_MS, Flow, FlowId};
-        use crate::ProjectId;
-        let flow = |archived| Flow {
-            id: FlowId(1),
-            project: ProjectId(1),
+    /// A flow archived at `archived`, the rest empty.
+    fn flow(archived: Option<i64>) -> super::Flow {
+        super::Flow {
+            id: super::FlowId(1),
+            project: crate::ProjectId(1),
             title: String::new(),
             pinned: false,
             archived,
@@ -194,7 +214,12 @@ mod tests {
             after: Vec::new(),
             todo_position: 0,
             map: false,
-        };
+        }
+    }
+
+    #[test]
+    fn a_flow_leaves_the_archive_after_a_month() {
+        use super::ARCHIVE_KEPT_MS;
         let now = 100 * ARCHIVE_KEPT_MS;
         let cases = [
             (None, false),
@@ -206,6 +231,26 @@ mod tests {
         ];
         for (archived, expired) in cases {
             assert_eq!(flow(archived).archive_expired(now), expired, "{archived:?}");
+        }
+    }
+
+    #[test]
+    fn an_archived_flow_counts_the_days_before_it_is_deleted() {
+        use super::{ARCHIVE_KEPT_MS, DAY_MS};
+        let now = 100 * ARCHIVE_KEPT_MS;
+        let cases = [
+            (None, None),
+            (Some(now), Some(30)),
+            (Some(now - 3 * DAY_MS), Some(27)),
+            (Some(now - 3 * DAY_MS - 2 * 60 * 60 * 1000), Some(27)),
+            (Some(now - ARCHIVE_KEPT_MS + 1), Some(1)),
+            (Some(now - ARCHIVE_KEPT_MS), Some(0)),
+            (Some(now - ARCHIVE_KEPT_MS - DAY_MS), Some(0)),
+            // A time ahead of the clock (a clock set back): the whole month.
+            (Some(now + 1_000), Some(30)),
+        ];
+        for (archived, left) in cases {
+            assert_eq!(flow(archived).archive_days_left(now), left, "{archived:?}");
         }
     }
 

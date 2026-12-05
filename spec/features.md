@@ -83,10 +83,11 @@ subscription: Claude Code, Codex and Copilot CLI (D7).
 - **NAV-8** Rename, pin, mark as unread, archive and delete a flow from its
   right-click menu in the left pane; search flows. Rename edits the title in
   place, its text selected: typing replaces it, a click places the caret or
-  selects text; Enter or a click elsewhere saves it. A message the user
+  selects text; Enter or a click elsewhere saves it, Esc cancels it. A message the user
   sends in an archived flow takes it out of the archive. The archive lists
-  the flow archived last first, each saying since when it is there
-  ("Archived 3d ago"). A flow in the
+  the flow archived last first, each saying since when it is there and
+  when Leon deletes it ("Archived 3d ago · deleted in 27d"); the menu's
+  Archive says it too ("Archive (deleted after 30 days)"). A flow in the
   archive for more than a month (30 days) is deleted by Leon, looked for at
   launch and once a day while it runs; one archived before this rule counts
   from the update that brought it. A deleted flow leaves nothing of Leon's:
@@ -131,9 +132,16 @@ subscription: Claude Code, Codex and Copilot CLI (D7).
   use.
 - **CONV-5** Change CLI, model, effort or permission mid-conversation. When the
   CLI can't switch live, a new CLI session starts with the previous context.
+  A change made while the agent answers applies from the next message: the
+  answer goes on with what it began with.
 - **CONV-6** Stop a running answer. A tool call left without a result when
   its turn ends (stopped, or the CLI never said) no longer shows as running:
-  it reads "No result: its turn ended first".
+  it reads "No result: its turn ended first". Stopping holds what waits
+  for that agent: its queued messages (CONV-19) and other agents' messages
+  stay, still shown, until the user writes to it again. "Stopped by you"
+  names the agents it started that still work; their answers wait too. An
+  agent writing to a stopped one is told so and does not wait for its
+  answer.
 - **CONV-7** Go back to an earlier message: everything after it is dropped from
   the conversation, and the agent restarts in a new CLI session given only
   a text summary of the conversation before it (messages and answers, not
@@ -151,6 +159,11 @@ subscription: Claude Code, Codex and Copilot CLI (D7).
   reaches (e.g. Copilot CLI asking to access paths outside its trusted
   folders for a command it is about to run). Several asked at once (tools
   run side by side) are each asked, one card after the other, none lost.
+  A message the user types while a card waits answers it, on every CLI: an
+  option's exact label is that option; other text is the answer, or for a
+  permission a denial with that text. A CLI that takes only its options
+  (Codex, Copilot CLI) gets the denial, then the text as the next message.
+  The message box then reads "Or type your answer".
 - **CONV-10** The agent's suggested next message shows greyed in the empty
   message box; Tab writes it in.
 - **CONV-11** Slash commands and skills from the message box: typing `/`
@@ -197,7 +210,8 @@ subscription: Claude Code, Codex and Copilot CLI (D7).
   message alone in the message box, what was written there put aside; sent
   again, it goes back to its place among the others and what was written
   comes back. When the answer ends, all of them go as one
-  message, before any other agent's. They survive a restart of Leon (I30).
+  message, before any other agent's, unless the user stopped it (CONV-6).
+  They survive a restart of Leon (I30).
 - **CONV-20** The tool calls of an answer (commands, reads, edits…), wherever
   they came in it, gather at its top, above its text: one alone keeps its
   row, more fold into one grey line saying what they did ("Ran ×6 · Read
@@ -373,7 +387,9 @@ flow**: one item in the left pane (D5).
   and side by side the comment box sits under their side. Comments pile up
   as one pending review; "Send" posts them all
   as a single message to the conversation (file, lines, quoted code, comment)
-  and closes the diff drawer.
+  and closes the diff drawer. It goes by default to the conversation working
+  in the diff's folder, when exactly one does, else the one shown; the first
+  comment sets it, and "Send to" changes it.
 - **GIT-7** Open in the user's editor: a diff's file header ("Open in Zed")
   opens its worktree in the editor with that file open; "Open in Zed" at the
   end of the right pane's worktree line (its icon alone when the pane is

@@ -100,8 +100,13 @@ pub struct Workspace {
     pub(crate) put: crate::attach::Put,
     /// What was being written in the conversations not shown (CONV-1).
     pub(crate) drafts: crate::drafts::Drafts,
-    /// A queued message being edited in the message box (CONV-19).
-    pub(crate) queued_edit: Option<crate::queued::QueuedEdit>,
+    /// The queued message being edited in each conversation's message box
+    /// (CONV-19).
+    pub(crate) queued_edit: HashMap<ConversationId, crate::queued::QueuedEdit>,
+    /// The `/` list drawn last, by message box and the text it was drawn
+    /// for; and the one Esc closed (QUAL-4).
+    pub(crate) slash_open: Option<(gpui::EntityId, String)>,
+    pub(crate) slash_closed: Option<(gpui::EntityId, String)>,
     /// The user's message being edited: sending goes back to before it
     /// (CONV-7, CONV-8).
     pub(crate) rewind: Option<(ConversationId, usize)>,
@@ -276,7 +281,9 @@ impl Workspace {
             open_runs: HashSet::new(),
             put: crate::attach::Put::default(),
             drafts: crate::drafts::Drafts::default(),
-            queued_edit: None,
+            queued_edit: HashMap::new(),
+            slash_open: None,
+            slash_closed: None,
             rewind: None,
             lists: HashMap::new(),
             right,
@@ -382,6 +389,16 @@ impl Workspace {
 
     /// Shows a flow on its Flow tab (NAV-7, FLOW-4).
     pub(crate) fn select(&mut self, id: FlowId, cx: &mut Context<Self>) {
+        // A flow's own diff stays with it; a pull request's, opened from
+        // its drawer, keeps its own rule.
+        if self
+            .right
+            .drawer
+            .as_ref()
+            .is_some_and(|d| d.flow.is_some_and(|f| f != id))
+        {
+            self.right.drawer = None;
+        }
         self.screen = Screen::Flow(id);
         // On its Flow tab, or on the conversation the user started it with
         // (SETTINGS-3, FLOW-4); its other tabs stay.
@@ -537,6 +554,7 @@ impl Render for Workspace {
         // Drawn again: the views shown say again what is solid (GAME-1).
         *self.game_kept.objects.borrow_mut() = crate::game::Shapes::default();
         self.flow.shown = None;
+        self.slash_open = None;
         if let Some(started) = self.started.take() {
             window.on_next_frame(move |_window, _cx| {
                 tracing::info!(startup_ms = started.elapsed().as_millis(), "first frame");
