@@ -22,8 +22,9 @@ fn noted_row(row: &Row<'_>) -> rusqlite::Result<Option<Noted>> {
         line: row.get(3)?,
         file: row.get(4)?,
         written: row.get(5)?,
-        at: row.get(6)?,
-        undone: row.get(7)?,
+        text: row.get(6)?,
+        at: row.get(7)?,
+        undone: row.get(8)?,
     }))
 }
 
@@ -32,7 +33,8 @@ pub(crate) fn noted(conn: &Connection) -> Result<Vec<Noted>, PortError> {
     const C: &str = "reading what flows noted";
     let rows = conn
         .prepare_cached(
-            "SELECT id, flow_id, kind, line, file, written, noted_at, undone FROM noted ORDER BY id",
+            "SELECT id, flow_id, kind, line, file, written, text, noted_at, undone FROM noted \
+             ORDER BY id",
         )
         .map_err(err(C))?
         .query_map([], noted_row)
@@ -45,14 +47,15 @@ pub(crate) fn noted(conn: &Connection) -> Result<Vec<Noted>, PortError> {
 /// Keeps what a flow noted; returns it with its id.
 pub(crate) fn add(conn: &Connection, noted: Noted) -> Result<Noted, PortError> {
     conn.execute(
-        "INSERT INTO noted (flow_id, kind, line, file, written, noted_at, undone)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT INTO noted (flow_id, kind, line, file, written, text, noted_at, undone)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             noted.flow.0,
             noted.kind.word(),
             noted.line,
             noted.file,
             noted.written,
+            noted.text,
             noted.at,
             noted.undone
         ],
@@ -97,6 +100,9 @@ mod tests {
             line: "Start the database first.".into(),
             file: file.into(),
             written: written.map(Into::into),
+            text: written
+                .is_none()
+                .then(|| "---\nkind: lesson\n---\nStart the database first.\n".into()),
             at: 5,
             undone: false,
         };

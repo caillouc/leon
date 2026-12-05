@@ -2,6 +2,8 @@
 //! (PW-13), how Leon keeps it at once (PW-14), and what each flow noted
 //! and the user undid.
 
+use std::borrow::Cow;
+
 use crate::{Day, FlowId, Item, ItemKind, ProjectWorkspace, Section, item_file};
 
 /// What an agent can note.
@@ -83,15 +85,11 @@ pub struct Note {
 pub enum Keep {
     /// A file of its own, new.
     New(Item),
-    /// The member's profile, `line` added under "Learned".
-    Profile {
-        /// The profile with it.
-        item: Item,
-        /// The line added.
-        line: String,
-    },
-    /// A skill's file, from the folder, `line` added under "Learned".
-    Skill {
+    /// A file the Project workspace has, from the folder, `line` added
+    /// under "Learned": the member's profile for a fact, the skill's file
+    /// for a lesson about a skill. Its text is the file's as it was, byte
+    /// for byte, with that line.
+    Line {
         /// Its file.
         file: String,
         /// Its whole text with it.
@@ -107,8 +105,7 @@ impl Keep {
     pub fn place(&self) -> (&str, Option<&str>) {
         match self {
             Self::New(item) => (&item.file, None),
-            Self::Profile { item, line } => (&item.file, Some(line)),
-            Self::Skill { file, line, .. } => (file, Some(line)),
+            Self::Line { file, line, .. } => (file, Some(line)),
         }
     }
 }
@@ -132,6 +129,9 @@ pub struct Noted {
     pub file: String,
     /// The line added to `file`; `None` when the file is its own.
     pub written: Option<String>,
+    /// The whole file Leon wrote, when the file is its own: Undo removes
+    /// it only while it still is so.
+    pub text: Option<String>,
     /// When it was noted, in milliseconds since the epoch.
     pub at: i64,
     /// The user undid it: its file or line was removed.
@@ -150,20 +150,39 @@ impl Noted {
             line: one_line(&note.line),
             file: file.to_owned(),
             written: written.map(str::to_owned),
+            text: match keep {
+                Keep::New(item) => Some(item.render()),
+                Keep::Line { .. } => None,
+            },
             at,
             undone: false,
         }
     }
+
+    /// Whether Undo may remove `item`, the file it kept: it is still as
+    /// Leon wrote it (PW-14).
+    pub fn unchanged(&self, item: &Item) -> bool {
+        self.text.as_deref() == Some(item.render().as_str())
+    }
+}
+
+/// The profile a fact is about, when `note` is one and its member has one:
+/// the file its line is added to.
+pub fn fact_profile<'a>(note: &Note, w: &'a ProjectWorkspace) -> Option<&'a Item> {
+    (note.kind == NoteKind::Fact)
+        .then(|| w.profile(&one_line(note.about.as_deref()?)))
+        .flatten()
 }
 
 /// How `note`, from flow `flow` on day `day`, is kept in Project workspace
-/// `w`, or why it is not, for the agent. `skill` is the file, from the
-/// folder, and text of the skill it names, when the Project workspace has
-/// it.
+/// `w`, or why it is not, for the agent. `target` is the file, from the
+/// folder, and the raw text a line is added to: the skill the note names,
+/// when the Project workspace has it, or a fact's profile
+/// ([`fact_profile`]).
 pub fn keep(
     note: &Note,
     w: &ProjectWorkspace,
-    skill: Option<(&str, &str)>,
+    target: Option<(&str, &str)>,
     (flow, day): (&str, Day),
 ) -> Result<Keep, String> {
     let source = note
@@ -192,15 +211,15 @@ pub fn keep(
         if note.kind != NoteKind::Lesson {
             return Err("Not kept: only a lesson can be about a skill.".to_owned());
         }
-        let (file, text) = skill.ok_or_else(|| {
+        let (file, text) = target.ok_or_else(|| {
             format!("Not kept: {name} is not one of this Project workspace's skills.")
         })?;
-        if contains(text, &line) {
+        if said(text, &line) {
             return Err(format!(
                 "Not kept: it is already in the skill {name}, {file}."
             ));
         }
-        return Ok(Keep::Skill {
+        return Ok(Keep::Line {
             file: file.to_owned(),
             text: add_learned(text, &mark),
             line: mark,
@@ -208,21 +227,26 @@ pub fn keep(
     }
     let about = about(note, w)?;
     if note.kind == NoteKind::Fact {
-        let profile = w.profile(&about).ok_or_else(|| {
+        let no_profile = || {
             format!(
                 "Not kept: {about} has no profile yet: write projects/{about}.md first, or note \
                  a lesson about {about}."
             )
-        })?;
-        if contains(&profile.line, &line) || contains(&profile.detail, &line) {
+        };
+        let profile = w.profile(&about).ok_or_else(no_profile)?;
+        let (file, text) = target
+            .filter(|(file, _)| *file == profile.file)
+            .ok_or_else(no_profile)?;
+        if said(text, &line) {
             return Err(format!(
-                "Not kept: it is already in {about}'s profile, {}.",
-                profile.file
+                "Not kept: it is already in {about}'s profile, {file}."
             ));
         }
-        let mut item = profile.clone();
-        item.detail = add_learned(&item.detail, &mark);
-        return Ok(Keep::Profile { item, line: mark });
+        return Ok(Keep::Line {
+            file: file.to_owned(),
+            text: add_learned(text, &mark),
+            line: mark,
+        });
     }
     let kind = note.kind.item();
     let file = item_file(kind, day, &line);
@@ -292,10 +316,12 @@ fn about(note: &Note, w: &ProjectWorkspace) -> Result<String, String> {
 }
 
 /// `text` with `line` last in its "Learned" section, which is added at its
-/// end when it has none.
+/// end when it has none. The rest stays byte for byte, its line breaks
+/// (`\n` or `\r\n`) given to the lines added.
 pub fn add_learned(text: &str, line: &str) -> String {
     let head = format!("## {}", Section::Learned.title());
-    let mut lines: Vec<&str> = text.lines().collect();
+    let (mut lines, eol) = lines_of(text);
+    let added = Cow::Owned(format!("{line}{eol}"));
     if let Some(at) = lines.iter().position(|l| l.trim() == head) {
         let end = lines[at + 1..]
             .iter()
@@ -305,23 +331,21 @@ pub fn add_learned(text: &str, line: &str) -> String {
         while put > at + 1 && lines[put - 1].trim().is_empty() {
             put -= 1;
         }
-        lines.insert(put, line);
+        lines.insert(put, added);
     } else {
-        while lines.last().is_some_and(|l| l.trim().is_empty()) {
-            lines.pop();
+        if lines.last().is_some_and(|l| !l.trim().is_empty()) {
+            lines.push(Cow::Borrowed(eol));
         }
-        if !lines.is_empty() {
-            lines.push("");
-        }
-        lines.extend([head.as_str(), line]);
+        lines.extend([Cow::Owned(format!("{head}{eol}")), added]);
     }
-    ended_like(text, lines.join("\n"))
+    joined(text, &lines)
 }
 
 /// `text` without its line `line`, and without its "Learned" section
-/// when that leaves it empty; `None` when it has no such line.
+/// when that leaves it empty, the rest byte for byte; `None` when it has
+/// no such line.
 pub fn remove_learned(text: &str, line: &str) -> Option<String> {
-    let mut lines: Vec<&str> = text.lines().collect();
+    let (mut lines, _) = lines_of(text);
     let at = lines.iter().position(|l| l.trim_end() == line)?;
     lines.remove(at);
     let head = lines[..at].iter().rposition(|l| l.starts_with("## "));
@@ -342,15 +366,28 @@ pub fn remove_learned(text: &str, line: &str) -> Option<String> {
             lines.drain(from..end);
         }
     }
-    Some(ended_like(text, lines.join("\n")))
+    Some(joined(text, &lines))
 }
 
-/// `joined`, ending with a line break when `text` did.
-fn ended_like(text: &str, mut joined: String) -> String {
-    if text.ends_with('\n') {
-        joined.push('\n');
+/// `text`'s lines, each with its line break, one given to the last when
+/// it has none; and the text's line break.
+fn lines_of(text: &str) -> (Vec<Cow<'_, str>>, &'static str) {
+    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut lines: Vec<Cow<'_, str>> = text.split_inclusive('\n').map(Cow::Borrowed).collect();
+    if let Some(last) = lines.last_mut().filter(|l| !l.ends_with('\n')) {
+        *last = Cow::Owned(format!("{last}{eol}"));
     }
-    joined
+    (lines, eol)
+}
+
+/// `lines` joined, ending with a line break only when `text` did.
+fn joined(text: &str, lines: &[Cow<'_, str>]) -> String {
+    let joined = lines.concat();
+    if text.ends_with('\n') {
+        return joined;
+    }
+    let cut = joined.strip_suffix('\n').unwrap_or(&joined);
+    cut.strip_suffix('\r').unwrap_or(cut).to_owned()
 }
 
 /// `text` on one line, its spaces single.
@@ -363,9 +400,33 @@ fn plain(text: &str) -> String {
     one_line(text).trim_end_matches('.').to_lowercase()
 }
 
-/// Whether `text` already says `line`.
-fn contains(text: &str, line: &str) -> bool {
-    plain(text).contains(&plain(line))
+/// Whether a whole line of `text` already says `line`: the same words,
+/// after a list's mark and a learned line's date, before its source.
+fn said(text: &str, line: &str) -> bool {
+    let wanted = plain(line);
+    text.lines().any(|l| {
+        let l = l.trim_start();
+        let l = ["- ", "* ", "+ "]
+            .iter()
+            .find_map(|mark| l.strip_prefix(mark))
+            .or_else(|| {
+                let digits = l.find(|c: char| !c.is_ascii_digit()).filter(|n| *n > 0)?;
+                l[digits..]
+                    .strip_prefix(". ")
+                    .or_else(|| l[digits..].strip_prefix(") "))
+            })
+            .unwrap_or(l);
+        let l = l
+            .split_once(' ')
+            .filter(|(day, _)| Day::parse(day).is_some())
+            .map_or(l, |(_, rest)| rest);
+        let l = plain(l);
+        l == wanted
+            || l.strip_prefix(wanted.as_str()).is_some_and(|rest| {
+                let rest = rest.strip_prefix('.').unwrap_or(rest);
+                rest.starts_with(" (") && rest.ends_with(')')
+            })
+    })
 }
 
 #[cfg(test)]

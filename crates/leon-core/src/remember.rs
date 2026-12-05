@@ -6,7 +6,9 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use leon_domain::{Day, FlowId, Keep, Note, NoteKind, Noted, NotedId, Project, remove_learned};
+use leon_domain::{
+    Day, FlowId, Keep, Note, NoteKind, Noted, NotedId, Project, fact_profile, remove_learned,
+};
 
 use crate::app::{Core, blocking};
 use crate::ports::PortError;
@@ -40,9 +42,19 @@ impl Core {
             .workspaces
             .get(&project.id)
             .ok_or("Not kept: the Project workspace's file cannot be read.")?;
-        let skill = match &note.skill {
+        // The file a line goes into, read byte for byte: the skill's, or a
+        // fact's profile.
+        let target = match &note.skill {
             Some(name) => self.skill(&project.path, name)?,
-            None => None,
+            None => match fact_profile(note, w) {
+                Some(profile) => {
+                    let files = Arc::clone(&self.ports.workspace_files);
+                    let text = blocking(|| files.read_text(&project.path, &profile.file))
+                        .map_err(|e| format!("Not kept: {e}"))?;
+                    Some((profile.file.clone(), text))
+                }
+                None => None,
+            },
         };
         let title = self
             .state
@@ -54,15 +66,15 @@ impl Core {
         let kept = leon_domain::keep(
             note,
             w,
-            skill
+            target
                 .as_ref()
                 .map(|(file, text)| (file.as_str(), text.as_str())),
             (&title, Day::from_unix_ms(now)),
         )?;
         let files = Arc::clone(&self.ports.workspace_files);
         blocking(|| match &kept {
-            Keep::New(item) | Keep::Profile { item, .. } => files.write_item(&project.path, item),
-            Keep::Skill { file, text, .. } => files.write_skill(&project.path, file, text),
+            Keep::New(item) => files.write_item(&project.path, item),
+            Keep::Line { file, text, .. } => files.write_text(&project.path, file, text),
         })
         .map_err(|e| format!("Not kept: {e}"))?;
         let storage = Arc::clone(&self.ports.storage);
@@ -114,12 +126,13 @@ impl Core {
             return Ok(None);
         };
         let text =
-            blocking(|| files.read_skill(folder, &file)).map_err(|e| format!("Not kept: {e}"))?;
+            blocking(|| files.read_text(folder, &file)).map_err(|e| format!("Not kept: {e}"))?;
         Ok(Some((file, text)))
     }
 
     /// The user undoes what a flow noted (PW-14): its file, or the line
-    /// added, is removed, and the store says it was undone.
+    /// added, is removed while still as Leon wrote it, and the store says
+    /// it was undone; changed since, it is left for the user to edit.
     pub(crate) fn undo_noted(&mut self, id: NotedId) {
         let Some(noted) = self
             .state
@@ -137,10 +150,19 @@ impl Core {
             ));
             return;
         };
-        self.read_workspaces(std::slice::from_ref(&project));
-        if let Err(error) = self.remove_noted(&project, &noted) {
-            self.flash(format!("Could not undo \"{}\": {error}", noted.line));
-            return;
+        match self.remove_noted(&project, &noted) {
+            Ok(true) => {}
+            Ok(false) => {
+                self.flash(format!(
+                    "Could not undo \"{}\": changed since it was noted: edit {} by hand",
+                    noted.line, noted.file
+                ));
+                return;
+            }
+            Err(error) => {
+                self.flash(format!("Could not undo \"{}\": {error}", noted.line));
+                return;
+            }
         }
         let storage = Arc::clone(&self.ports.storage);
         if Self::report(blocking(|| storage.set_undone(id))).is_none() {
@@ -155,34 +177,28 @@ impl Core {
         self.read_workspaces(std::slice::from_ref(&project));
     }
 
-    /// Removes what `noted` wrote in Project workspace `project`: its
-    /// file, or its line, when it is still there.
-    fn remove_noted(&self, project: &Project, noted: &Noted) -> Result<(), PortError> {
+    /// Removes what `noted` wrote in Project workspace `project`, read
+    /// again now: its file while it is as Leon wrote it, or its line while
+    /// the file has it. `false`: changed since, nothing removed.
+    fn remove_noted(&self, project: &Project, noted: &Noted) -> Result<bool, PortError> {
         let folder = project.path.as_path();
         let files = Arc::clone(&self.ports.workspace_files);
-        let Some(line) = &noted.written else {
-            return blocking(|| files.remove_item(folder, &noted.file));
-        };
-        if noted.kind == NoteKind::Fact {
-            let profile = self
-                .state
-                .workspaces
-                .get(&project.id)
-                .and_then(|w| w.items.iter().find(|i| i.file == noted.file));
-            let Some(mut item) = profile.cloned() else {
-                return Ok(());
-            };
-            let Some(detail) = remove_learned(&item.detail, line) else {
-                return Ok(());
-            };
-            item.detail = detail;
-            return blocking(|| files.write_item(folder, &item));
-        }
         blocking(|| {
-            let text = files.read_skill(folder, &noted.file)?;
+            let Some(line) = &noted.written else {
+                let unchanged = files
+                    .read(folder)
+                    .and_then(Result::ok)
+                    .and_then(|w| w.items.into_iter().find(|i| i.file == noted.file))
+                    .is_some_and(|item| noted.unchanged(&item));
+                if unchanged {
+                    files.remove_item(folder, &noted.file)?;
+                }
+                return Ok(unchanged);
+            };
+            let text = files.read_text(folder, &noted.file)?;
             match remove_learned(&text, line) {
-                Some(text) => files.write_skill(folder, &noted.file, &text),
-                None => Ok(()),
+                Some(text) => files.write_text(folder, &noted.file, &text).map(|()| true),
+                None => Ok(false),
             }
         })
     }

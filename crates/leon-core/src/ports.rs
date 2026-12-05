@@ -307,11 +307,14 @@ pub trait WorkspaceFiles: Send + Sync + 'static {
     /// Removes item `file` (`lessons/….md`) from `folder`, nothing when it
     /// is gone already (PW-14).
     fn remove_item(&self, folder: &Path, file: &str) -> Result<(), PortError>;
-    /// The text of skill file `file` of the Project workspace in `folder`,
-    /// `/`-separated from it, under `.agents/skills/` (PW-14).
-    fn read_skill(&self, folder: &Path, file: &str) -> Result<String, PortError>;
-    /// Writes `text` whole in skill file `file` of `folder`.
-    fn write_skill(&self, folder: &Path, file: &str, text: &str) -> Result<(), PortError>;
+    /// The text, byte for byte, of file `file` of the Project workspace in
+    /// `folder`, `/`-separated from it: a profile (`projects/<name>.md`) or
+    /// a skill's file under `.agents/skills/`; refused when it resolves
+    /// outside the folder (PW-14).
+    fn read_text(&self, folder: &Path, file: &str) -> Result<String, PortError>;
+    /// Writes `text` whole in that file, through a link to it, never in
+    /// its place.
+    fn write_text(&self, folder: &Path, file: &str, text: &str) -> Result<(), PortError>;
 }
 
 /// Where agent definitions come from (EXT-1, P3).

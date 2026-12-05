@@ -696,24 +696,34 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   (`crates/leon-core/src/remember.rs`). `leon_domain::keep`
   (`crates/leon-domain/src/noted.rs`) refuses, saying why, a lesson not
   said to hold beyond this change (`for_later_work`), a note without its
-  source, one already kept (the same line in its kind's items, the
-  member's profile or the skill), a member or group the Project workspace
-  does not have; else it says how it is kept: a lesson, decision, feature
-  note or record as a new item (`item_file`, `status: kept`, its source
-  naming the flow); a fact as one dated line, with its source, under
-  "Learned" in the member's profile (`add_learned`); a lesson about one of
-  the Project workspace's skills (the catalog's skills in its folder) as
-  such a line in the skill's file instead, so it is read with the skill
-  and not given in the map. Leon writes it at once through
-  `WorkspaceFiles` (`write_item`, `write_skill`), never git, reading the
-  folder before and after, so later conversations' map has a new lesson.
-  What a flow noted is a `leon_domain::Noted` (its kind, line, file, and
-  the line it added to a file the folder had), SQLite `noted` (store
-  migration 29, going with its flow), loaded at start, in
-  `Snapshot::noted`. `Intent::UndoNoted` removes the file
-  (`WorkspaceFiles::remove_item`) or that line, with its "Learned" section
-  when that leaves it empty (`remove_learned`), and marks it undone; both
-  stay in the store, which the stats count. The UI's "Learned"
+  source, one already kept (a whole line of its kind's items, the
+  member's profile or the skill saying it, after a list's mark and a
+  learned line's date, before its source), a member or group the Project
+  workspace does not have; else it says how it is kept: a lesson,
+  decision, feature note or record as a new item (`item_file`, `status:
+  kept`, its source naming the flow); a fact as one dated line, with its
+  source, under "Learned" in the member's profile (`add_learned`); a
+  lesson about one of the Project workspace's skills (the catalog's skills
+  in its folder) as such a line in the skill's file instead, so it is read
+  with the skill and not given in the map. A line goes into the file's
+  raw text (`WorkspaceFiles::read_text`, `write_text`, only for
+  `projects/<name>.md` and files under `.agents/skills/`): the rest stays
+  byte for byte, its line breaks included; the file is resolved through
+  its links, written through them, never replacing one, and refused,
+  with the reason given to the agent, when it resolves outside the
+  folder. A new item is written whole (`write_item`). Leon writes at once,
+  never git, reading the folder before and after, so later conversations'
+  map has a new lesson. What a flow noted is a `leon_domain::Noted` (its
+  kind, line, file, the line it added to a file the folder had, or the
+  whole file it wrote), SQLite `noted` (store migration 29, going with its
+  flow), loaded at start, in `Snapshot::noted`. `Intent::UndoNoted`
+  removes the file only while it is as Leon wrote it (`Noted::unchanged`,
+  read again then), or that line while the file still has it, with its
+  "Learned" section when that leaves it empty (`remove_learned`), and
+  marks it undone; changed since (edited, retired, merged away, the line
+  folded into the profile), it removes nothing, stays not undone, and says
+  to edit it by hand. Both stay in the store, which the stats count. The
+  UI's "Learned"
   (`crates/leon-ui/src/learned_info.rs`: `flow_learned`,
   `workspace_learned`, its view-models) shows what was not undone, newest
   first, in a flow's Info under its to-dos and in the page's "What is

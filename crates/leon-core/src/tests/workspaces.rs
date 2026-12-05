@@ -66,15 +66,27 @@ impl WorkspaceFiles for FakeFiles {
         }
         Ok(())
     }
-    fn read_skill(&self, folder: &Path, file: &str) -> Result<String, PortError> {
+    /// A profile as its item renders, else a skill's file.
+    fn read_text(&self, folder: &Path, file: &str) -> Result<String, PortError> {
+        if let Some(Ok(w)) = self.files.lock().unwrap().get(folder)
+            && let Some(item) = w.items.iter().find(|i| i.file == file)
+        {
+            return Ok(item.render());
+        }
         self.skills
             .lock()
             .unwrap()
             .get(&(folder.to_owned(), file.to_owned()))
             .cloned()
-            .ok_or_else(|| PortError::new("reading a skill", file))
+            .ok_or_else(|| PortError::new("reading a file", file))
     }
-    fn write_skill(&self, folder: &Path, file: &str, text: &str) -> Result<(), PortError> {
+    /// A profile read back as its item, else a skill's file.
+    fn write_text(&self, folder: &Path, file: &str, text: &str) -> Result<(), PortError> {
+        if file.starts_with("projects/") {
+            let item = leon_domain::Item::parse(file, text)
+                .map_err(|e| PortError::new("writing a file", e))?;
+            return self.write_item(folder, &item);
+        }
         self.skills
             .lock()
             .unwrap()

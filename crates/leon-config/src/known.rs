@@ -75,17 +75,28 @@ pub(crate) fn remove_item(folder: &Path, file: &str) -> Result<(), PortError> {
     }
 }
 
-/// Skill file `file` of `folder`: a Markdown file under `.agents/skills/`.
-pub(crate) fn skill_path(folder: &Path, file: &str) -> Result<PathBuf, PortError> {
+/// The file on disk of `file` of `folder` whose text Leon edits a line of:
+/// a profile (`projects/<name>.md`) or a Markdown file under
+/// `.agents/skills/`. Links are followed, so a linked file is written
+/// through, never replaced; one that resolves outside the folder is
+/// refused (PW-14).
+pub(crate) fn text_path(folder: &Path, file: &str) -> Result<PathBuf, PortError> {
+    let fail = |why: String| PortError::new("a Project workspace's file", format!("{file}: {why}"));
     let skill = file
         .strip_prefix(SKILLS)
         .is_some_and(|rest| is_markdown(Path::new(rest)) && !is_machine_path(rest));
-    if skill {
-        Ok(path(folder, file))
+    if !skill && !in_folder(file, ItemKind::Profile.folder()) {
+        return Err(fail(format!("not a profile nor a file of {SKILLS}")));
+    }
+    let root = folder.canonicalize().map_err(|e| fail(e.to_string()))?;
+    let real = path(folder, file)
+        .canonicalize()
+        .map_err(|e| fail(e.to_string()))?;
+    if real.starts_with(&root) {
+        Ok(real)
     } else {
-        Err(PortError::new(
-            "a Project workspace's skill",
-            format!("{file}: not a file of {SKILLS}"),
+        Err(fail(
+            "it resolves outside the Project workspace's folder; Leon writes only in it".to_owned(),
         ))
     }
 }
@@ -281,23 +292,82 @@ mod tests {
 
         let skill = ".agents/skills/release/SKILL.md";
         std::fs::create_dir_all(dir.path().join(".agents/skills/release")).unwrap();
+        std::fs::write(dir.path().join(skill), "Tag it.\r\n").unwrap();
         WorkspaceToml
-            .write_skill(dir.path(), skill, "Tag it.\n")
+            .write_text(dir.path(), skill, "Tag it.\r\nOnce.\r\n")
             .unwrap();
         assert_eq!(
-            WorkspaceToml.read_skill(dir.path(), skill).unwrap(),
-            "Tag it.\n"
+            WorkspaceToml.read_text(dir.path(), skill).unwrap(),
+            "Tag it.\r\nOnce.\r\n"
+        );
+        std::fs::create_dir_all(dir.path().join("projects")).unwrap();
+        std::fs::write(dir.path().join("projects/atlas.md"), "x").unwrap();
+        assert_eq!(
+            WorkspaceToml
+                .read_text(dir.path(), "projects/atlas.md")
+                .unwrap(),
+            "x"
         );
         for bad in [
             "AGENTS.md",
             ".agents/skills/../../AGENTS.md",
             ".agents/skills/a.txt",
+            "lessons/a.md",
+            "projects/../AGENTS.md",
         ] {
             assert!(
-                WorkspaceToml.write_skill(dir.path(), bad, "x").is_err(),
+                WorkspaceToml.write_text(dir.path(), bad, "x").is_err(),
                 "{bad}"
             );
-            assert!(WorkspaceToml.read_skill(dir.path(), bad).is_err(), "{bad}");
+            assert!(WorkspaceToml.read_text(dir.path(), bad).is_err(), "{bad}");
         }
+    }
+
+    /// A link to a file, made where the system lets this run make one:
+    /// `false` when it does not (Windows without the right).
+    fn link(target: &Path, at: &Path) -> bool {
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(target, at);
+        #[cfg(windows)]
+        let made = std::os::windows::fs::symlink_file(target, at);
+        made.is_ok()
+    }
+
+    /// A skill linked from outside the folder is refused, the file outside
+    /// left as it was; one linked from inside is written through its link,
+    /// which stays a link (PW-14).
+    #[test]
+    fn a_linked_skill_is_written_through_and_only_inside() {
+        let dir = tempfile::tempdir().unwrap();
+        let (folder, outside) = (dir.path().join("league"), dir.path().join("shared.md"));
+        std::fs::create_dir_all(folder.join(".agents/skills/release")).unwrap();
+        std::fs::create_dir_all(folder.join("notes")).unwrap();
+        std::fs::write(&outside, "Shared.\n").unwrap();
+        let inside = folder.join("notes/release.md");
+        std::fs::write(&inside, "Tag it.\n").unwrap();
+        let (out_link, in_link) = (
+            ".agents/skills/release/SKILL.md",
+            ".agents/skills/release/more.md",
+        );
+        if !link(&outside, &folder.join(out_link)) || !link(&inside, &folder.join(in_link)) {
+            // This system does not let the test make a link.
+            return;
+        }
+        let refused = WorkspaceToml
+            .write_text(&folder, out_link, "x")
+            .unwrap_err();
+        assert!(refused.to_string().contains("outside"), "{refused}");
+        assert!(WorkspaceToml.read_text(&folder, out_link).is_err());
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "Shared.\n");
+
+        WorkspaceToml
+            .write_text(&folder, in_link, "Tag it.\nOnce.\n")
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&inside).unwrap(),
+            "Tag it.\nOnce.\n"
+        );
+        let kept = std::fs::symlink_metadata(folder.join(in_link)).unwrap();
+        assert!(kept.file_type().is_symlink());
     }
 }

@@ -235,6 +235,61 @@ async fn undo_removes_exactly_what_was_written() {
     assert!(line.ends_with("\t3\t3"), "{line}");
 }
 
+/// "Undo" leaves what changed since it was noted: a lesson whose detail
+/// was edited, one retired, one merged away by Tidy, a fact's line folded
+/// into its profile; none is marked undone, and the user is told (PW-14).
+#[tokio::test(flavor = "multi_thread")]
+async fn undo_leaves_what_changed_since() {
+    let (h, league, files) = league().await;
+    flow_in(&h, league, BackendKind::ClaudeCode, 1).await;
+    let folder = Path::new("/docs/league");
+    for n in [
+        note(NoteKind::Lesson, "Run make sync first.", Some("atlas")),
+        note(NoteKind::Decision, "Results are final.", Some("atlas")),
+        note(NoteKind::Record, "Released 2.1.", Some("atlas")),
+        note(NoteKind::Fact, "It listens on 8080.", Some("atlas")),
+    ] {
+        call(&h, caller(&h, 0), AppToolCall::Remember(n))
+            .await
+            .unwrap();
+    }
+    let s = until(&h.core, "four noted", |s| s.noted.len() == 4).await;
+    let item = |file: &str| {
+        league_files(&files)
+            .items
+            .into_iter()
+            .find(|i| i.file == file)
+            .unwrap()
+    };
+    let (lesson, decision, record, fact) = (&s.noted[0], &s.noted[1], &s.noted[2], &s.noted[3]);
+    let mut edited = item(&lesson.file);
+    edited.detail = "Why: the schema.".into();
+    files.write_item(folder, &edited).unwrap();
+    let mut retired = item(&decision.file);
+    retired.status = Some("retired".into());
+    files.write_item(folder, &retired).unwrap();
+    files.remove_item(folder, &record.file).unwrap();
+    let profile = files.read_text(folder, &fact.file).unwrap();
+    let without = leon_domain::remove_learned(&profile, fact.written.as_deref().unwrap()).unwrap();
+    files.write_text(folder, &fact.file, &without).unwrap();
+    let before = league_files(&files);
+
+    for n in s.noted.iter() {
+        h.core.send(Intent::UndoNoted(n.id));
+        let s = until(&h.core, "told", |s| {
+            s.flash
+                .as_ref()
+                .is_some_and(|(_, f)| f.contains(n.line.as_str()))
+        })
+        .await;
+        let (_, said) = s.flash.clone().unwrap();
+        assert!(said.contains("changed since it was noted"), "{said}");
+    }
+    assert_eq!(league_files(&files), before);
+    assert!(h.core.snapshot().noted.iter().all(|n| !n.undone));
+    assert!(h.storage.noted.lock().unwrap().iter().all(|n| !n.undone));
+}
+
 /// A refusal reaches the agent and keeps nothing.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refused_note_keeps_nothing() {

@@ -136,6 +136,7 @@ mod tests {
             line: format!("Line {id}."),
             file: format!("{}s/{id}.md", kind.word()),
             written: None,
+            text: None,
             at,
             undone,
         }

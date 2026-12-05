@@ -1,7 +1,9 @@
-use super::{Keep, Note, NoteKind, add_learned, keep, remove_learned};
+use super::{Keep, Note, NoteKind, add_learned, fact_profile, keep, remove_learned};
 use crate::{Day, Item, ItemKind, Member, ProjectWorkspace};
 
 const SKILL: &str = "---\nname: release\n---\nRelease a member.\n\n1. Tag it.\n";
+
+const ATLAS: &str = "---\nkind: profile\n---\nMatch results API.\n\nOwns: matches.\n\n## Runs\nproduction from main\n";
 
 /// League: atlas (group core, with a profile) and hermes (no profile), one
 /// lesson kept.
@@ -21,10 +23,7 @@ fn league() -> ProjectWorkspace {
             },
         ],
         items: vec![
-            parse(
-                "projects/atlas.md",
-                "---\nkind: profile\n---\nMatch results API.\n\nOwns: matches.\n\n## Runs\nproduction from main\n",
-            ),
+            parse("projects/atlas.md", ATLAS),
             parse(
                 "lessons/2026-12-01-check-every-consumer.md",
                 "---\nkind: lesson\nstatus: kept\n---\nCheck every consumer.\n",
@@ -46,15 +45,17 @@ fn note(kind: NoteKind, line: &str) -> Note {
     }
 }
 
+/// `note` kept in League, the skill's or the profile's raw text given as
+/// the core reads it.
 fn kept(note: &Note) -> Result<Keep, String> {
     let day = Day::parse("2026-12-05").unwrap();
-    keep(
-        note,
-        &league(),
-        (note.skill.as_deref() == Some("release"))
-            .then_some((".agents/skills/release/SKILL.md", SKILL)),
-        ("Retry time", day),
-    )
+    let w = league();
+    let target = if note.skill.as_deref() == Some("release") {
+        Some((".agents/skills/release/SKILL.md", SKILL))
+    } else {
+        fact_profile(note, &w).map(|p| (p.file.as_str(), ATLAS))
+    };
+    keep(note, &w, target, ("Retry time", day))
 }
 
 /// Each kind but a fact is a file of its own, in its kind's folder, named
@@ -120,14 +121,13 @@ fn a_fact_and_a_skill_s_lesson_are_a_line_added() {
     fact.source = Some("services/match.go".into());
     let line =
         "- 2026-12-05 The event is built in services/match.go. (services/match.go)".to_owned();
-    let Ok(Keep::Profile { item, line: added }) = kept(&fact) else {
-        panic!("{:?}", kept(&fact));
-    };
-    assert_eq!(added, line);
-    assert_eq!(item.file, "projects/atlas.md");
     assert_eq!(
-        item.detail,
-        format!("Owns: matches.\n\n## Runs\nproduction from main\n\n## Learned\n{line}")
+        kept(&fact),
+        Ok(Keep::Line {
+            file: "projects/atlas.md".into(),
+            text: format!("{ATLAS}\n## Learned\n{line}\n"),
+            line: line.clone(),
+        })
     );
 
     let mut lesson = note(NoteKind::Lesson, "Tag from main only.");
@@ -138,7 +138,7 @@ fn a_fact_and_a_skill_s_lesson_are_a_line_added() {
     let line = "- 2026-12-05 Tag from main only. (the user: \"start it first\")";
     assert_eq!(
         keep,
-        Keep::Skill {
+        Keep::Line {
             file: ".agents/skills/release/SKILL.md".into(),
             text: format!("{SKILL}\n## Learned\n{line}\n"),
             line: line.into(),
@@ -266,4 +266,43 @@ fn a_learned_line_is_added_and_removed() {
         remove_learned(&format!("A\n\n## Learned\n{line}\n\n## Runs\nmain"), line).as_deref(),
         Some("A\n\n## Runs\nmain")
     );
+}
+
+/// The rest of the text stays byte for byte, its CRLF line breaks, an
+/// indented header value and quoted values included; Undo gives it back
+/// whole (PW-14).
+#[test]
+fn a_learned_line_keeps_the_rest_byte_for_byte() {
+    let text = "---\r\nkind: profile\r\nabout:\r\n  atlas\r\nsource: \"the user\"\r\n---\r\n\
+                Match results API.\r\n\r\n## Runs\r\nproduction from main\r\n";
+    let line = "- 2026-12-05 It runs. (a.go)";
+    let added = add_learned(text, line);
+    assert_eq!(added, format!("{text}\r\n## Learned\r\n{line}\r\n"));
+    assert_eq!(remove_learned(&added, line).as_deref(), Some(text));
+}
+
+/// A fact is already kept only when a whole line says it, not when a
+/// longer line holds its words (PW-13).
+#[test]
+fn a_fact_already_kept_is_a_whole_line() {
+    let fact = |line: &str| Note {
+        about: Some("atlas".into()),
+        ..note(NoteKind::Fact, line)
+    };
+    assert!(matches!(kept(&fact("Owns: match")), Ok(Keep::Line { .. })));
+    assert!(matches!(kept(&fact("matches")), Ok(Keep::Line { .. })));
+    assert!(kept(&fact("owns:  matches")).is_err());
+    let Ok(Keep::Line { text, .. }) = kept(&fact("It runs on Postgres")) else {
+        panic!()
+    };
+    // A learned line, with its date and source, says it too.
+    let mut w = league();
+    w.items[0] = Item::parse("projects/atlas.md", &text).unwrap();
+    let again = keep(
+        &fact("It runs on Postgres."),
+        &w,
+        Some(("projects/atlas.md", &text)),
+        ("Retry time", Day::parse("2026-12-06").unwrap()),
+    );
+    assert!(again.unwrap_err().contains("already in atlas's profile"));
 }
