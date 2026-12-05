@@ -74,6 +74,17 @@ Only one Leon runs at a time: quit the other one first.
 Linux also needs the windowing and font libraries listed in
 `.github/workflows/ci.yml`.
 
+## Flow stats
+
+`leon stats`, run in a project's folder, prints one tab-separated line per
+flow of that project, the same text as "Copy stats" in the project's menu.
+On Windows the release build is a windowed program and prints nothing in a
+terminal: redirect its output to a file.
+
+```bash
+leon stats > stats.tsv
+```
+
 ## Release
 
 Pushing a version tag publishes a GitHub release

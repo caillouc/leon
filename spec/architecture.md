@@ -72,9 +72,10 @@ How the code is organised. Owned by agents; must follow
   copies. It opens the database beside a running Leon: in WAL mode SQLite
   lets it read while Leon writes, and rusqlite waits up to 5 s on a lock
   (`sqlite3_busy_timeout(db, 5000)` in rusqlite 0.43's
-  `inner_connection.rs`, read 2026-12-05). ⚠️ On a Windows release, a GUI
-  program, its output may show only when redirected (`leon stats >
-  stats.tsv`): not verified.
+  `inner_connection.rs`, read 2026-12-05). On Windows the release build
+  is a windowed program (`windows_subsystem = "windows"`) and prints
+  nothing in a terminal: its output is redirected to a file (`leon stats >
+  stats.tsv`), as the README says (I50).
 - `git`, `gh` and `glab` spawned per query (P6, P7, I47). GitHub goes
   through the `gh` CLI and GitLab through `glab`, not direct HTTPS calls
   (P7, D6).
