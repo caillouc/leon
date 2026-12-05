@@ -58,6 +58,7 @@ impl Core {
                 tracing::debug!(%repo, "no folder to clone into");
                 continue;
             };
+            self.keep_clone_parent(parent);
             let into = clone_folder(parent, &repo);
             Arc::make_mut(&mut self.state.cloning).insert(repo.clone(), Cloning::Running);
             let (git, hosts) = (Arc::clone(&self.ports.git), self.hosts());
@@ -81,7 +82,20 @@ impl Core {
         }
     }
 
-    /// A clone ended: the folder becomes a project, or the failure shows.
+    /// Keeps `parent` as the folder last cloned into, offered again.
+    fn keep_clone_parent(&mut self, parent: &std::path::Path) {
+        if self.state.clone_parent.as_deref() == Some(parent) {
+            return;
+        }
+        let storage = Arc::clone(&self.ports.storage);
+        if Self::report(crate::app::blocking(|| storage.save_clone_parent(parent))).is_some() {
+            self.state.clone_parent = Some(parent.to_owned());
+        }
+    }
+
+    /// A clone ended: the folder becomes a project — a member of a Project
+    /// workspace whose repository it is gets bound to it (PW-3) — or the
+    /// failure shows.
     pub(crate) fn cloned(&mut self, repo: String, cloned: Result<PathBuf, String>) {
         match cloned {
             Ok(folder) => {

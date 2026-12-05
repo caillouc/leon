@@ -5,7 +5,10 @@
 //! member's folder of a Project workspace, whose `origin` is that
 //! repository, never by its name. Those picked are added as projects,
 //! each cloned first, into a folder the user picks, when it is not here;
-//! a clone shows running, then the project, or why it failed.
+//! a clone shows running, then the project, or why it failed. A member of
+//! a Project workspace not on this machine whose repository is known offers
+//! the same "Clone" (PW-3), its clone shown the same way. The folder last
+//! cloned into is offered again (HOST-3).
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -14,7 +17,7 @@ use gpui::{
 };
 use gpui_component::input::{Input, InputState};
 use leon_core::{Cloning, Intent};
-use leon_domain::{Host, Repository, address_of, repo_path};
+use leon_domain::{Host, Repository, address_of, repo_of_address, repo_path};
 
 use crate::icons::{Icon, icon};
 use crate::theme::{self, rem};
@@ -27,6 +30,8 @@ pub(crate) struct RepoState {
     search: Entity<InputState>,
     /// The repositories picked, as Leon writes them.
     picked: BTreeSet<String>,
+    /// The repositories whose clone waits for its folder to be chosen.
+    to_clone: Vec<String>,
 }
 
 impl RepoState {
@@ -34,6 +39,7 @@ impl RepoState {
         Self {
             search: cx.new(|cx| InputState::new(window, cx).placeholder("Find a repository")),
             picked: BTreeSet::new(),
+            to_clone: Vec::new(),
         }
     }
 }
@@ -116,6 +122,39 @@ pub(crate) fn rows<'a>(
     groups
 }
 
+/// A member's clone (PW-3): `None` when it is on this machine
+/// (`here`) or its repository is not known; else its repository as Leon
+/// writes it and where its clone stands, as on the Repositories page.
+pub(crate) fn member_clone<'a>(
+    here: bool,
+    address: Option<&str>,
+    cloning: &'a HashMap<String, Cloning>,
+) -> Option<(String, Stand<'a>)> {
+    if here {
+        return None;
+    }
+    let repo = repo_of_address(address?);
+    let stand = match cloning.get(&repo) {
+        Some(Cloning::Running) => Stand::Cloning,
+        Some(Cloning::Failed(why)) => Stand::Failed(why),
+        None => Stand::Away { picked: false },
+    };
+    Some((repo, stand))
+}
+
+/// "Cloning…" muted, or why a clone failed in `err`, 12.
+fn stand_text(stand: &Stand<'_>) -> Option<gpui::Div> {
+    let text = match stand {
+        Stand::Here => div().text_color(theme::fg_muted()).child("Here"),
+        Stand::Cloning => div().text_color(theme::fg_muted()).child("Cloning…"),
+        Stand::Failed(why) => div()
+            .text_color(theme::err())
+            .child(format!("Could not clone it: {why}")),
+        Stand::Away { .. } => return None,
+    };
+    Some(text.text_size(rem(12.)))
+}
+
 /// The picked repositories that need a clone: not here, not cloning.
 pub(crate) fn to_clone<'a>(groups: &[(Host, Vec<Row<'a>>)]) -> Vec<&'a str> {
     groups
@@ -154,21 +193,8 @@ impl Workspace {
             primary(
                 "repositories-add",
                 format!("Clone and add {count}"),
-                cx.listener(move |_, _, _, cx| {
-                    let picked = picked.clone();
-                    Self::pick_folder(
-                        "Clone into",
-                        move |this, parent| {
-                            for repo in &picked {
-                                this.repos.picked.remove(repo);
-                            }
-                            this.core.send(Intent::AddRepositories {
-                                repos: picked.clone(),
-                                parent: Some(parent),
-                            });
-                        },
-                        cx,
-                    );
+                cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
+                    this.ask_clone(picked.clone(), e.position(), cx);
                 }),
             )
         });
@@ -249,6 +275,103 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// Asks where to clone `repos`: a menu at `at` with the folder last
+    /// cloned into and "Another folder…", or the folder picker when none
+    /// was kept yet (HOST-3).
+    pub(crate) fn ask_clone(
+        &mut self,
+        repos: Vec<String>,
+        at: gpui::Point<gpui::Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.snapshot.clone_parent.is_some() {
+            self.repos.to_clone = repos;
+            self.row_menu = Some((crate::row_menu::MenuFor::CloneInto, at));
+            cx.notify();
+        } else {
+            Self::pick_clone_parent(repos, cx);
+        }
+    }
+
+    /// The menu `ask_clone` opens.
+    pub(crate) fn clone_into_items(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(last) = self.snapshot.clone_parent.clone() else {
+            return Vec::new();
+        };
+        let repos = self.repos.to_clone.clone();
+        vec![
+            crate::row_menu::menu_item(
+                "clone-into-last",
+                format!("Into {}", last.display()),
+                false,
+                cx,
+                move |this, _, _| this.clone_into(repos.clone(), last.clone()),
+            ),
+            crate::row_menu::menu_item(
+                "clone-into-other",
+                "Another folder…",
+                false,
+                cx,
+                |this, _, cx| Self::pick_clone_parent(std::mem::take(&mut this.repos.to_clone), cx),
+            ),
+        ]
+    }
+
+    /// Asks for the folder to clone `repos` into with the system's picker.
+    fn pick_clone_parent(repos: Vec<String>, cx: &mut Context<Self>) {
+        Self::pick_folder(
+            "Clone into",
+            move |this, parent| this.clone_into(repos.clone(), parent),
+            cx,
+        );
+    }
+
+    /// Clones `repos` into `parent`, then adds them as projects; they are
+    /// no longer picked.
+    fn clone_into(&mut self, repos: Vec<String>, parent: std::path::PathBuf) {
+        for repo in &repos {
+            self.repos.picked.remove(repo);
+        }
+        self.repos.to_clone.clear();
+        self.core.send(Intent::AddRepositories {
+            repos,
+            parent: Some(parent),
+        });
+    }
+
+    /// "Clone" on a member not on this machine whose repository is known
+    /// (PW-3): its clone running, or why it failed, and "Clone" again.
+    pub(crate) fn member_clone(
+        &self,
+        id: leon_domain::ProjectId,
+        m: &crate::workspace_page::MemberRow,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let (repo, stand) = member_clone(
+            m.folder.is_some(),
+            m.member.repository.as_deref(),
+            &self.snapshot.cloning,
+        )?;
+        let action = (stand != Stand::Cloning).then(|| {
+            crate::widgets::text_action(
+                SharedString::from(format!("member-clone-{}-{}", id.0, m.member.name)),
+                "Clone",
+                cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
+                    this.ask_clone(vec![repo.clone()], e.position(), cx);
+                }),
+            )
+        });
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .children(stand_text(&stand))
+                .children(action)
+                .into_any_element(),
+        )
+    }
+
     /// The repositories' addresses of the members bound to a folder here.
     fn bound_members(&self) -> Vec<String> {
         let s = &self.snapshot;
@@ -273,16 +396,7 @@ impl Workspace {
             }
             Stand::Here | Stand::Cloning => (None, theme::fg_muted()),
         };
-        let stand = match row.stand {
-            Stand::Here => Some(div().text_color(theme::fg_muted()).child("Here")),
-            Stand::Cloning => Some(div().text_color(theme::fg_muted()).child("Cloning…")),
-            Stand::Failed(why) => Some(
-                div()
-                    .text_color(theme::err())
-                    .child(format!("Could not clone it: {why}")),
-            ),
-            Stand::Away { .. } => None,
-        };
+        let stand = stand_text(&row.stand);
         let pickable = matches!(row.stand, Stand::Away { .. } | Stand::Failed(_));
         div()
             .id(SharedString::from(format!("repo-{repo}")))
@@ -330,7 +444,7 @@ impl Workspace {
                                 .child(row.description.to_owned()),
                         )
                     })
-                    .children(stand.map(|s| s.text_size(rem(12.)))),
+                    .children(stand),
             )
             .into_any_element()
     }
@@ -343,7 +457,7 @@ mod tests {
     use leon_core::Cloning;
     use leon_domain::{Host, Repository, named_gitlab, repo_of_remote};
 
-    use super::{Row, Stand, rows, to_clone};
+    use super::{Row, Stand, member_clone, rows, to_clone};
 
     fn repo(repo: &str) -> Repository {
         Repository {
@@ -455,6 +569,42 @@ mod tests {
             .map(|(_, p, _)| p)
             .collect();
         assert_eq!(here, ["acme/api", "team/infra"]);
+    }
+
+    /// PW-3: "Clone" only for a member not here whose repository is known,
+    /// its clone running or failed as on the Repositories page.
+    #[test]
+    fn a_member_offers_clone_when_not_here_and_its_repository_known() {
+        let cloning = HashMap::from([
+            ("gitlab.com/acme/api".to_owned(), Cloning::Running),
+            ("acme/web".to_owned(), Cloning::Failed("no access".into())),
+        ]);
+        let cases = [
+            (true, Some("gitlab.com/acme/new"), None),
+            (false, None, None),
+            (
+                false,
+                Some("gitlab.com/acme/new"),
+                Some(("gitlab.com/acme/new", Stand::Away { picked: false })),
+            ),
+            (
+                false,
+                Some("gitlab.com/acme/api"),
+                Some(("gitlab.com/acme/api", Stand::Cloning)),
+            ),
+            (
+                false,
+                Some("github.com/acme/web"),
+                Some(("acme/web", Stand::Failed("no access"))),
+            ),
+        ];
+        for (here, address, expected) in cases {
+            let got = member_clone(here, address, &cloning);
+            let got = got
+                .as_ref()
+                .map(|(repo, stand)| (repo.as_str(), stand.clone()));
+            assert_eq!(got, expected, "{address:?}");
+        }
     }
 
     /// A host whose CLI is logged out gave nothing: it has no section.

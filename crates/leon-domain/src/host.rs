@@ -148,6 +148,16 @@ pub fn address_of(repo: &str) -> String {
     }
 }
 
+/// A repository as Leon writes it from its address (`host/path`): the
+/// inverse of [`address_of`]. Any host but github.com is taken as a
+/// GitLab's: its clone runs with `glab`, which says when it is none.
+pub fn repo_of_address(address: &str) -> String {
+    address
+        .strip_prefix("github.com/")
+        .filter(|path| path.matches('/').count() == 1)
+        .map_or_else(|| address.to_owned(), str::to_owned)
+}
+
 /// The folder a repository is cloned into, in `parent`: its name (HOST-3).
 pub fn clone_folder(parent: &std::path::Path, repo: &str) -> std::path::PathBuf {
     parent.join(crate::repo_name(repo))
@@ -307,6 +317,7 @@ mod tests {
         for origin in ["git@github.com:acme/api.git", "https://gitlab.com/acme/api"] {
             let repo = repo_of_remote(origin, named_gitlab).unwrap();
             assert_eq!(Some(super::address_of(&repo)), repo_address(origin));
+            assert_eq!(super::repo_of_address(&super::address_of(&repo)), repo);
         }
         assert_eq!(
             repo_path("gitlab.com/acme/platform/api"),

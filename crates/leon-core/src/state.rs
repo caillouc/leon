@@ -95,6 +95,8 @@ pub(crate) struct State {
     pub folded_groups: Arc<std::collections::HashSet<String>>,
     /// The game's best streak of flags (GAME-1).
     pub game_best: u32,
+    /// The folder repositories were last cloned into (HOST-3).
+    pub clone_parent: Option<std::path::PathBuf>,
     /// Every flow's to-dos (TODO-1).
     pub todos: Arc<Vec<leon_domain::Todo>>,
     /// The files marked reviewed in a diff (GIT-8).
@@ -404,6 +406,7 @@ impl State {
             folders: Arc::clone(&self.folders),
             folded_groups: Arc::clone(&self.folded_groups),
             game_best: self.game_best,
+            clone_parent: self.clone_parent.clone(),
             todos: Arc::clone(&self.todos),
             reviewed: Arc::clone(&self.reviewed),
             options: Arc::clone(&self.options),

@@ -120,6 +120,10 @@ pub trait Storage: Send + Sync + 'static {
     fn game_best(&self) -> Result<u32, PortError>;
     /// Keeps `best` as the game's best streak.
     fn save_game_best(&self, best: u32) -> Result<(), PortError>;
+    /// The folder repositories were last cloned into (HOST-3).
+    fn clone_parent(&self) -> Result<Option<PathBuf>, PortError>;
+    /// Keeps `parent` as the folder repositories were last cloned into.
+    fn save_clone_parent(&self, parent: &Path) -> Result<(), PortError>;
     /// Folds or unfolds a GitHub list's group.
     fn set_folded_group(&self, key: &str, folded: bool) -> Result<(), PortError>;
     /// Removes a project from Leon with its flows, their conversations

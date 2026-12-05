@@ -15,7 +15,7 @@ pub(super) struct FakeGit {
     /// `(folder, branch)` of each fetch, in order.
     pub fetches: Mutex<Vec<(PathBuf, String)>>,
     /// Folders' `origin` set by a test, `None` for none.
-    pub origins: HashMap<PathBuf, Option<String>>,
+    pub origins: Mutex<HashMap<PathBuf, Option<String>>>,
 }
 
 impl FakeGit {
@@ -28,10 +28,12 @@ impl FakeGit {
             ("/docs/league", None),
         ];
         Self {
-            origins: origins
-                .into_iter()
-                .map(|(dir, origin)| (PathBuf::from(dir), origin.map(str::to_owned)))
-                .collect(),
+            origins: Mutex::new(
+                origins
+                    .into_iter()
+                    .map(|(dir, origin)| (PathBuf::from(dir), origin.map(str::to_owned)))
+                    .collect(),
+            ),
             ..Self::default()
         }
     }
@@ -48,7 +50,7 @@ impl Git for FakeGit {
     /// The folder's own `origin` when a test gave one; else `/code/lab` and
     /// `/code/lab-main` are on gitlab.com, every other folder on GitHub.
     fn origin(&self, dir: &Path) -> Option<String> {
-        if let Some(origin) = self.origins.get(dir) {
+        if let Some(origin) = self.origins.lock().unwrap().get(dir) {
             return origin.clone();
         }
         Some(

@@ -408,6 +408,28 @@ impl Storage for Store {
             .map_err(err("saving the game's best"))
     }
 
+    fn clone_parent(&self) -> Result<Option<PathBuf>, PortError> {
+        let path: Option<String> = self
+            .lock()
+            .query_row("SELECT path FROM clone_parent WHERE id = 1", [], |row| {
+                row.get(0)
+            })
+            .optional()
+            .map_err(err("reading the folder last cloned into"))?;
+        Ok(path.map(PathBuf::from))
+    }
+
+    fn save_clone_parent(&self, parent: &Path) -> Result<(), PortError> {
+        self.lock()
+            .execute(
+                "INSERT INTO clone_parent (id, path) VALUES (1, ?1)
+                 ON CONFLICT (id) DO UPDATE SET path = excluded.path",
+                [parent.to_string_lossy()],
+            )
+            .map(drop)
+            .map_err(err("keeping the folder last cloned into"))
+    }
+
     fn set_folded_group(&self, key: &str, folded: bool) -> Result<(), PortError> {
         let sql = if folded {
             "INSERT OR IGNORE INTO folded_groups (key) VALUES (?1)"
@@ -848,6 +870,19 @@ mod tests {
         store.save_game_best(14).unwrap();
         store.save_game_best(17).unwrap();
         assert_eq!(store.game_best().unwrap(), 17);
+    }
+
+    /// Migration 27: the folder last cloned into, one row (HOST-3).
+    #[test]
+    fn the_folder_last_cloned_into_is_kept() {
+        let store = Store::open_in_memory().unwrap();
+        assert_eq!(store.clone_parent().unwrap(), None);
+        store.save_clone_parent(Path::new("/src")).unwrap();
+        store.save_clone_parent(Path::new("/work/repos")).unwrap();
+        assert_eq!(
+            store.clone_parent().unwrap(),
+            Some(PathBuf::from("/work/repos"))
+        );
     }
 
     #[test]

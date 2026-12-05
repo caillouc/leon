@@ -55,8 +55,8 @@ pub use github::{
     ReviewThread, by_repo, issues_by_status, prs_by_repo, repo_name,
 };
 pub use host::{
-    Host, Repository, address_of, clone_folder, named_gitlab, repo_address, repo_of_remote,
-    repo_path,
+    Host, Repository, address_of, clone_folder, named_gitlab, repo_address, repo_of_address,
+    repo_of_remote, repo_path,
 };
 pub use known::{Item, ItemKind, item_file, profile_file};
 pub use limits::{LimitWindow, PlanUsage, window_name, with_model_windows};

@@ -38,6 +38,9 @@ pub struct Snapshot {
     pub folded_groups: Arc<std::collections::HashSet<String>>,
     /// The game's best streak of flags, kept across restarts (GAME-1).
     pub game_best: u32,
+    /// The folder repositories were last cloned into, offered again
+    /// (HOST-3).
+    pub clone_parent: Option<std::path::PathBuf>,
     /// Every flow's to-dos, in the order added (TODO-1).
     pub todos: Arc<Vec<leon_domain::Todo>>,
     /// The files marked reviewed in a diff, each with its diff's

@@ -98,6 +98,8 @@ struct FakeGitLab {
     approved: Mutex<Vec<(String, u64)>>,
     /// `(repository, folder)` of each clone, in order.
     cloned: Mutex<Vec<(String, PathBuf)>>,
+    /// The git a clone leaves its folder's `origin` in, when a test reads it.
+    git: Option<Arc<repo::FakeGit>>,
 }
 
 const LAB: &str = "gitlab.com/acme/lab";
@@ -230,6 +232,13 @@ impl GitHub for FakeGitLab {
             .lock()
             .unwrap()
             .push((repo.into(), into.to_owned()));
+        if let Some(git) = &self.git {
+            let origin = format!("git@gitlab.com:{}.git", leon_domain::repo_path(repo));
+            git.origins
+                .lock()
+                .unwrap()
+                .insert(into.to_owned(), Some(origin));
+        }
         Ok(into.to_owned())
     }
 }
@@ -461,4 +470,132 @@ async fn picked_repositories_are_cloned_when_not_here_then_added() {
         ))
     );
     assert!(!s.cloning.contains_key(NEW));
+}
+
+/// A core with GitLab cloning into `git`'s folders, the GitHub CLI missing,
+/// over `storage` and Project workspace League at `/docs/league` whose
+/// members `new` (the root of `gitlab.com/acme/new`), `worker` (its folder
+/// `services/worker`) and `broken` are not on this machine.
+async fn league_core(
+    storage: &Arc<FakeStorage>,
+    gitlab: &Arc<FakeGitLab>,
+    git: &Arc<repo::FakeGit>,
+) -> CoreHandle {
+    use leon_domain::{Member, ProjectWorkspace};
+    let files = Arc::new(super::workspaces::FakeFiles::default());
+    let member = |name: &str, repository: &str, folder: Option<&str>| Member {
+        name: name.into(),
+        repository: Some(repository.into()),
+        folder: folder.map(str::to_owned),
+        ..Member::default()
+    };
+    files.put(
+        "/docs/league",
+        ProjectWorkspace {
+            name: "League".into(),
+            members: vec![
+                member("new", NEW, None),
+                member("worker", NEW, Some("services/worker")),
+                member("broken", BROKEN, None),
+            ],
+            ..ProjectWorkspace::default()
+        },
+    );
+    let core = start(
+        &tokio::runtime::Handle::current(),
+        Ports {
+            github: Arc::new(MissingHost(Host::GitHub)),
+            gitlab: Arc::clone(gitlab) as Arc<dyn GitHub>,
+            git: Arc::clone(git) as Arc<dyn crate::ports::Git>,
+            workspace_files: files,
+            ..ports(
+                Arc::clone(storage) as Arc<dyn Storage>,
+                Arc::new(FakeBackends::default()),
+            )
+        },
+        Settings::default(),
+    );
+    until(&core, "loaded", |s| s.loaded && s.workspaces.len() == 1).await;
+    core
+}
+
+fn new_gitlab(git: &Arc<repo::FakeGit>) -> Arc<FakeGitLab> {
+    Arc::new(FakeGitLab {
+        git: Some(Arc::clone(git)),
+        ..FakeGitLab::default()
+    })
+}
+
+/// PW-3, HOST-3: "Clone" on a member not on this machine clones its
+/// repository; the clone, a project, binds every member of that repository
+/// without asking, at its root or its folder inside; a clone that fails
+/// says why and binds nothing. The folder cloned into is kept and offered
+/// again after a restart.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_members_clone_binds_it_and_the_folder_is_offered_again() {
+    let storage = Arc::new(FakeStorage::default());
+    storage
+        .add_project("league", Path::new("/docs/league"), 0)
+        .unwrap();
+    let git = Arc::new(repo::FakeGit::on_gitlab());
+    let gitlab = new_gitlab(&git);
+    let core = league_core(&storage, &gitlab, &git).await;
+    assert_eq!(core.snapshot().clone_parent, None);
+    core.send(Intent::AddRepositories {
+        repos: [NEW, BROKEN].map(leon_domain::repo_of_address).to_vec(),
+        parent: Some(PathBuf::from("/code")),
+    });
+    let s = until(&core, "bound", |s| {
+        s.bindings.len() == 2
+            && s.cloning
+                .get(BROKEN)
+                .is_some_and(|c| c != &Cloning::Running)
+    })
+    .await;
+    let mut bound: Vec<(&str, &Path)> = s
+        .bindings
+        .iter()
+        .map(|b| (b.member.as_str(), b.folder.as_path()))
+        .collect();
+    bound.sort();
+    let worker = Path::new("/code/new").join("services").join("worker");
+    assert_eq!(
+        bound,
+        [
+            ("new", Path::new("/code/new")),
+            ("worker", worker.as_path())
+        ]
+    );
+    assert!(matches!(s.cloning.get(BROKEN), Some(Cloning::Failed(_))));
+    assert_eq!(s.clone_parent.as_deref(), Some(Path::new("/code")));
+    drop(core);
+
+    // Started again over the same store: the folder is offered again.
+    let core = league_core(&storage, &new_gitlab(&git), &git).await;
+    assert_eq!(
+        core.snapshot().clone_parent.as_deref(),
+        Some(Path::new("/code"))
+    );
+}
+
+/// HOST-2: a repository added from Repositories by cloning binds the
+/// members whose repository it is, as any project added does.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repository_cloned_from_repositories_binds_its_members() {
+    let storage = Arc::new(FakeStorage::default());
+    storage
+        .add_project("league", Path::new("/docs/league"), 0)
+        .unwrap();
+    let git = Arc::new(repo::FakeGit::on_gitlab());
+    let gitlab = new_gitlab(&git);
+    let core = league_core(&storage, &gitlab, &git).await;
+    core.send(Intent::RefreshRepositories);
+    until(&core, "listed", |s| s.repositories.is_some()).await;
+    core.send(Intent::AddRepositories {
+        repos: vec![NEW.into()],
+        parent: Some(PathBuf::from("/code")),
+    });
+    let s = until(&core, "bound", |s| s.bindings.len() == 2).await;
+    assert!(s.projects.iter().any(|p| p.path == Path::new("/code/new")));
+    assert_eq!(gitlab.cloned.lock().unwrap().len(), 1);
 }

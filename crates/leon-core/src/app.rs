@@ -294,6 +294,7 @@ impl Core {
         );
         self.state.flows = Self::report(flows).unwrap_or_default();
         self.state.game_best = Self::report(blocking(|| storage.game_best())).unwrap_or_default();
+        self.state.clone_parent = Self::report(blocking(|| storage.clone_parent())).flatten();
         self.load_todos();
         self.load_reviewed();
         self.load_plan_usage();

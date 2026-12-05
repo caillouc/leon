@@ -473,9 +473,18 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   for real), each on its own blocking thread, not a slot of the short jobs,
   shown in `Snapshot::cloning` (running, or why it failed) until its
   folder is added as a project. `clone_repository(repo, folder)` returns
-  the folder, for the Project workspace's "Clone" too. The parent folder is
-  asked each time: Leon keeps no remembered folder of this kind yet (a
-  question for the maintainer).
+  the folder. A member of a Project workspace not on this machine whose
+  repository is known gets the same clone (PW-3): its address becomes
+  Leon's repository (`leon_domain::repo_of_address`, the inverse of
+  `address_of`), the clone becomes a project, and binding by origin binds
+  every member of that repository to it, at its root or its folder inside
+  (`bind_by_origin`), as for any project added. The folder last cloned
+  into is kept in the store (`clone_parent`, migration 27, one row like
+  the game's best) and offered again, `Snapshot::clone_parent`: GPUI's
+  folder picker takes no starting folder (`PathPromptOptions`, gpui-pre
+  0.3.15), so it is offered in a menu at the click, "Into <folder>" or
+  "Another folder…" (`Workspace::ask_clone`), for the Repositories page and
+  a member's "Clone" alike.
 - Words: one concept in code (`PullRequest`), each host's own on screen
   (`leon_domain::Host::request`, `request_sign`; `GhRef::number_text`:
   `#12`, `!12`; `crates/leon-ui/src/host_words.rs` for lists, labels and

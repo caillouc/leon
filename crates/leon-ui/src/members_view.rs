@@ -54,6 +54,7 @@ impl Workspace {
                     .child(profile_text(m)),
             )
             .child(folder_text(m.folder.as_deref()))
+            .children(self.member_clone(id, m, cx))
             .children(m.folder.is_some().then(|| {
                 let member = name.clone();
                 text_action(
@@ -217,6 +218,7 @@ impl Workspace {
                             .child(name.clone()),
                     )
                     .child(folder_text(m.folder.as_deref()))
+                    .children(self.member_clone(id, m, cx))
                     .child(text_action(
                         SharedString::from(format!("member-folder-{name}")),
                         "Choose folder…",

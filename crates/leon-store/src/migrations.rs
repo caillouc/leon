@@ -195,6 +195,12 @@ const MIGRATIONS: &[&str] = &[
         folder TEXT NOT NULL,
         PRIMARY KEY (workspace_id, member)
     ) STRICT;",
+    // 27: the folder repositories were last cloned into, offered again
+    // (HOST-3), one row.
+    "CREATE TABLE clone_parent (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        path TEXT NOT NULL
+    ) STRICT;",
 ];
 
 /// Latest schema version this build knows.
