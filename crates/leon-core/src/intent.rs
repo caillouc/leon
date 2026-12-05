@@ -191,6 +191,19 @@ pub enum Intent {
     RefreshGitHub,
     /// Read again the repositories the user is a member of (HOST-2).
     RefreshRepositories,
+    /// Log a host's CLI in to `server` with its own login in the browser
+    /// (I51), in place of one running.
+    LogIn {
+        /// The host whose CLI logs in.
+        host: leon_domain::Host,
+        /// As the user typed it.
+        server: String,
+    },
+    /// End the login running, or forget the one that failed.
+    CancelLogIn,
+    /// Read again who each host's CLI is logged in as (I51): a login made
+    /// in a terminal shows by itself.
+    ReadAccounts,
     /// Add these repositories (as Leon writes them) as projects, each
     /// cloned first into `parent` when it is not there yet (HOST-2,
     /// HOST-3).

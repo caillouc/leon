@@ -11,9 +11,10 @@
 //! async workers.
 //!
 //! Must not: read, store or log a token (authentication stays inside
-//! `glab`; `glab auth status` is read without `--show-token`); change
-//! anything on GitLab beyond the port's approval, comment, draft state and
-//! thread answer or resolution; depend on another adapter or on the UI.
+//! `glab`; `glab auth status` is read without `--show-token`, and its own
+//! login in the browser keeps the token it gets); change anything on
+//! GitLab beyond the port's approval, comment, draft state and thread
+//! answer or resolution; depend on another adapter or on the UI.
 
 mod hosts;
 mod parse;
@@ -26,20 +27,23 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 use leon_core::ports::{GitHub, PortError, SearchPath, inherited_path};
-use leon_domain::{Check, FileDiff, GhKind, GhRef, Issue, PullRequest, Repository, parse_diff};
+use leon_core::programs::run_login;
+use leon_domain::{
+    Account, Check, FileDiff, GhKind, GhRef, Issue, LoginSaid, Logins, PullRequest, Repository,
+    parse_diff,
+};
 
 use crate::hosts::HostCache;
-use crate::parse::LoggedIn;
 use crate::query::host_and_path;
-use crate::run::{GlabError, glab, glab_on};
+use crate::run::{GlabError, glab, glab_json, glab_on, spawn_error};
 
 /// [`GitHub`] for GitLab, through the `glab` command line and the login the
 /// user gave it.
 #[derive(Debug)]
 pub struct GlabCli {
     path: SearchPath,
-    /// The hosts `glab` has a login for, kept a few minutes, read again
-    /// each time Doctor runs.
+    /// The logins `glab` has, kept a few minutes, read again each time
+    /// Doctor runs or the Repositories page shows.
     hosts: Mutex<HostCache>,
 }
 
@@ -52,7 +56,7 @@ impl GlabCli {
         }
     }
 
-    /// The cache of logged-in hosts.
+    /// The cache of logins.
     fn cache(&self) -> std::sync::MutexGuard<'_, HostCache> {
         self.hosts
             .lock()
@@ -63,15 +67,15 @@ impl GlabCli {
         glab((self.path)(), args)
     }
 
-    /// The hosts `glab` has a login for; none when it cannot tell.
-    fn hosts(&self) -> Vec<LoggedIn> {
+    /// The logins `glab` has; none when it cannot tell.
+    fn hosts(&self) -> Vec<Account> {
         self.cache().get(Instant::now(), || self.read_hosts())
     }
 
-    /// Asks `glab` for its hosts.
-    fn read_hosts(&self) -> Result<Vec<LoggedIn>, GlabError> {
-        let json = self.run(&query::auth_status())?;
-        parse::hosts(&json).map_err(|e| GlabError::Failed(e.to_string()))
+    /// Asks `glab` for its logins.
+    fn read_hosts(&self) -> Result<Vec<Account>, GlabError> {
+        let json = glab_json((self.path)(), &query::auth_status())?;
+        parse::accounts(&json).map_err(|e| GlabError::Failed(e.to_string()))
     }
 
     /// The hosts to list the user's items on: those logged in.
@@ -79,8 +83,8 @@ impl GlabCli {
         let hosts: Vec<String> = self
             .hosts()
             .into_iter()
-            .filter(|h| h.ok)
-            .map(|h| h.host)
+            .filter(|h| h.refused.is_none())
+            .map(|h| h.server)
             .collect();
         if hosts.is_empty() {
             return Err(PortError::new(
@@ -160,48 +164,49 @@ impl GitHub for GlabCli {
     fn is_host(&self, host: &str) -> bool {
         self.hosts()
             .iter()
-            .any(|h| h.ok && h.host.eq_ignore_ascii_case(host))
-    }
-
-    fn logged_in_hosts(&self) -> Vec<String> {
-        self.logged_in().unwrap_or_default()
+            .any(|h| h.refused.is_none() && h.server.eq_ignore_ascii_case(host))
     }
 
     fn doctor(&self, needed: bool) -> leon_domain::DoctorSection {
         use leon_domain::{DoctorCheck, Health, Host, version_check};
-        let mut checks = Vec::new();
-        match self.run(&["--version".to_owned()]) {
-            Err(GlabError::Missing) => checks.push(Host::GitLab.not_installed(
-                needed,
-                "Install the GitLab CLI (`glab`, https://gitlab.com/gitlab-org/cli), \
-                 then run `glab auth login`",
-            )),
-            Err(error) => checks.push(DoctorCheck::new(
-                Health::Problem,
-                "Installed",
-                error.to_string(),
-            )),
+        let check = match self.run(&["--version".to_owned()]) {
+            Err(GlabError::Missing) => Host::GitLab.not_installed(needed),
+            Err(error) => DoctorCheck::new(Health::Problem, "Installed", error.to_string()),
             Ok(out) => {
                 let found = out.lines().next().unwrap_or_default().trim();
-                checks.push(version_check("Version", found, "1.131.0"));
-                // ⚠️ not verified: what `glab auth status` gives logged
-                // out; read as no host logged in.
-                let hosts = self.cache().refresh(Instant::now(), || self.read_hosts());
-                let ok: Vec<&str> = hosts
-                    .iter()
-                    .filter(|h| h.ok)
-                    .map(|h| h.host.as_str())
-                    .collect();
-                checks.push(if ok.is_empty() {
-                    Host::GitLab.logged_out(needed)
-                } else {
-                    DoctorCheck::new(Health::Ok, "Logged in", ok.join(", "))
-                });
+                version_check("Version", found, "1.131.0")
             }
-        }
+        };
         leon_domain::DoctorSection {
-            title: "GitLab CLI".to_owned(),
-            checks,
+            title: Host::GitLab.doctor_title().to_owned(),
+            checks: vec![check],
+        }
+    }
+
+    fn accounts(&self) -> Logins {
+        match self.cache().refresh(Instant::now(), || self.read_hosts()) {
+            Ok(accounts) => Logins::Read(accounts),
+            Err(GlabError::Missing) => Logins::Missing,
+            Err(GlabError::Failed(why)) => Logins::Unknown(why),
+        }
+    }
+
+    fn log_in(
+        &self,
+        server: &str,
+        cancel: &std::sync::atomic::AtomicBool,
+        said: &mut dyn FnMut(LoginSaid),
+    ) -> Result<(), PortError> {
+        let error = |cause: &dyn Display| PortError::new("logging in to GitLab", cause);
+        let command = run::login_command((self.path)(), &query::log_in(server));
+        match run_login(command, cancel, parse::login_said, said) {
+            Ok(Ok(())) => {
+                // Its new server is read again at the next call.
+                self.cache().clear();
+                Ok(())
+            }
+            Ok(Err(why)) => Err(error(&why)),
+            Err(e) => Err(error(&spawn_error(&e))),
         }
     }
 
@@ -416,6 +421,8 @@ mod tests {
         assert_eq!(optional.health(), Health::Info);
         assert_eq!(optional.checks[0].name, "Not installed");
         assert!(!glab.is_host("git.example.org"));
+        // The Repositories page says it is not installed, with how to.
+        assert_eq!(glab.accounts(), leon_domain::Logins::Missing);
         assert!(glab.my_issues().is_err());
         assert!(glab.my_pull_requests().is_err());
         let dir = Path::new("/nonexistent-leon-test");
@@ -437,11 +444,10 @@ mod host_tests {
     use std::time::Instant;
 
     use leon_core::ports::{GitHub, PortError, inherited_path};
-    use leon_domain::GhRef;
+    use leon_domain::{Account, GhRef};
 
     use super::GlabCli;
     use crate::hosts::HostCache;
-    use crate::parse::LoggedIn;
 
     /// `glab` logged in to gitlab.com only: never run for another host.
     #[test]
@@ -449,9 +455,12 @@ mod host_tests {
         let glab = GlabCli::new(inherited_path);
         *glab.cache() = HostCache::with(
             Instant::now(),
-            vec![LoggedIn {
-                host: "gitlab.com".into(),
-                ok: true,
+            vec![Account {
+                server: "gitlab.com".into(),
+                user: "dev-a".into(),
+                source: None,
+                refused: None,
+                active: true,
             }],
         );
         let other = "gitlab.example.com/acme/api";
@@ -473,6 +482,6 @@ mod host_tests {
                 .unwrap_err(),
         );
         assert!(!glab.is_host("gitlab.example.com"));
-        assert_eq!(glab.logged_in_hosts(), ["gitlab.com"]);
+        assert_eq!(glab.logged_in().unwrap(), ["gitlab.com"]);
     }
 }

@@ -9,11 +9,12 @@
 //! argument list, never through a shell; reads are one `gh api graphql`
 //! query each. Calls block: the core runs them off its async workers.
 //!
-//! Must not: read, store or log a token (authentication stays inside `gh`);
-//! change anything on GitHub beyond the port's review request, comment and
-//! draft state;
-//! depend on another adapter or on the UI.
+//! Must not: read, store or log a token (authentication stays inside `gh`,
+//! its own login in the browser keeping the token it gets); change
+//! anything on GitHub beyond the port's review request, comment and draft
+//! state; depend on another adapter or on the UI.
 
+mod auth;
 mod board;
 mod checks;
 mod parse;
@@ -26,7 +27,8 @@ use std::fmt::Display;
 use std::path::Path;
 
 use leon_core::ports::{GitHub, PortError, SearchPath, inherited_path};
-use leon_domain::{Check, FileDiff, Issue, PullRequest, parse_diff};
+use leon_core::programs::run_login;
+use leon_domain::{Check, FileDiff, Issue, LoginSaid, Logins, PullRequest, parse_diff};
 
 use crate::run::{GhError, gh};
 
@@ -120,33 +122,36 @@ impl GitHub for GhCli {
 
     fn doctor(&self, needed: bool) -> leon_domain::DoctorSection {
         use leon_domain::{DoctorCheck, Health, Host, version_check};
-        let path = (self.path)();
-        let args =
-            |list: &[&str]| -> Vec<String> { list.iter().map(|s| (*s).to_owned()).collect() };
-        let mut checks = Vec::new();
-        match gh(path, &args(&["--version"]), None) {
-            Err(GhError::Missing) => checks.push(Host::GitHub.not_installed(
-                needed,
-                "Install the GitHub CLI (`gh`, https://cli.github.com), then run `gh auth login`",
-            )),
-            Err(error) => checks.push(DoctorCheck::new(
-                Health::Problem,
-                "Installed",
-                error.to_string(),
-            )),
+        let check = match gh((self.path)(), &["--version".to_owned()], None) {
+            Err(GhError::Missing) => Host::GitHub.not_installed(needed),
+            Err(error) => DoctorCheck::new(Health::Problem, "Installed", error.to_string()),
             Ok(out) => {
                 let found = out.lines().next().unwrap_or_default().trim();
-                checks.push(version_check("Version", found, "2.101.0"));
-                // Exit status 0 when an account is logged in (gh 2.101.0).
-                checks.push(match gh(path, &args(&["auth", "status"]), None) {
-                    Ok(_) => DoctorCheck::new(Health::Ok, "Logged in", "yes"),
-                    Err(_) => Host::GitHub.logged_out(needed),
-                });
+                version_check("Version", found, "2.101.0")
             }
-        }
+        };
         leon_domain::DoctorSection {
-            title: "GitHub CLI".to_owned(),
-            checks,
+            title: Host::GitHub.doctor_title().to_owned(),
+            checks: vec![check],
+        }
+    }
+
+    fn accounts(&self) -> Logins {
+        auth::logins(gh((self.path)(), &auth::status(), None))
+    }
+
+    fn log_in(
+        &self,
+        server: &str,
+        cancel: &std::sync::atomic::AtomicBool,
+        said: &mut dyn FnMut(LoginSaid),
+    ) -> Result<(), PortError> {
+        let error = |cause: &dyn Display| PortError::new("logging in to GitHub", cause);
+        let command = run::login_command((self.path)(), &auth::log_in(server));
+        match run_login(command, cancel, auth::login_said, said) {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(why)) => Err(error(&why)),
+            Err(e) => Err(error(&run::spawn_error(&e, None))),
         }
     }
 

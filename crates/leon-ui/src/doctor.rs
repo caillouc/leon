@@ -84,7 +84,13 @@ impl Workspace {
                 .child(empty("Checking what Leon needs…"))
                 .into_any_element();
         };
-        let body = report(sections);
+        // Under each host's card, its "Log in" and its login (I51).
+        let body = report(sections, |section| {
+            leon_domain::Host::ALL
+                .into_iter()
+                .find(|host| host.doctor_title() == section.title)
+                .and_then(|host| self.doctor_login(host, cx))
+        });
         div()
             .size_full()
             .flex()
@@ -115,8 +121,11 @@ impl Workspace {
 
 /// A report's sections, each a card: its title with its worst mark, then
 /// one row per check — mark, name, detail — and under a problem, what to do
-/// in a tinted box.
-pub(crate) fn report(sections: &[DoctorSection]) -> Vec<AnyElement> {
+/// in a tinted box; then what `under` gives for it.
+pub(crate) fn report(
+    sections: &[DoctorSection],
+    mut under: impl FnMut(&DoctorSection) -> Option<AnyElement>,
+) -> Vec<AnyElement> {
     sections
         .iter()
         .map(|section| {
@@ -192,6 +201,7 @@ pub(crate) fn report(sections: &[DoctorSection]) -> Vec<AnyElement> {
                         ),
                 )
                 .children(rows)
+                .children(under(section))
                 .into_any_element()
         })
         .collect()

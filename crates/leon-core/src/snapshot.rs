@@ -81,6 +81,12 @@ pub struct Snapshot {
     /// The repositories being cloned, or whose clone failed, by repository
     /// as Leon writes it (HOST-3); one cloned is gone from here, a project.
     pub cloning: Arc<HashMap<String, Cloning>>,
+    /// What each host's CLI said of its logins, last read with Doctor or
+    /// the Repositories page; a host not read yet is absent (HOST-1).
+    pub accounts: Arc<Vec<(leon_domain::Host, leon_domain::Logins)>>,
+    /// A host CLI's login in the browser started from Leon, while it runs
+    /// or once it failed (I51).
+    pub login: Option<Login>,
     /// The issue or pull request whose details are shown (GH-2, GH-3).
     pub detail: Option<Detail>,
     /// A pull request's changes as GitHub shows them, for the diff drawer
@@ -205,6 +211,21 @@ impl Snapshot {
         }
         found
     }
+}
+
+/// A host CLI's login in the browser, started from Leon (I51).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Login {
+    /// The host whose CLI logs in.
+    pub host: leon_domain::Host,
+    /// The server logged in to.
+    pub server: String,
+    /// The one-time code to give the page, once the CLI said it.
+    pub code: Option<String>,
+    /// The page to log in on, once the CLI said it: the UI opens it.
+    pub page: Option<String>,
+    /// Why it failed; `None` while it runs.
+    pub failed: Option<String>,
 }
 
 /// A repository's clone (HOST-3).

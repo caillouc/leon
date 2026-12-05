@@ -153,8 +153,7 @@ pub(crate) fn run(
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
             Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                leon_core::programs::end(&mut child);
                 return Err(RunError::TimedOut);
             }
             Err(e) => return Err(RunError::Other(e.to_string())),

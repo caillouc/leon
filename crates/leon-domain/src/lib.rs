@@ -3,6 +3,7 @@
 //! Must not: do I/O, use async, or depend on a framework. Words follow the
 //! glossary in `AGENTS.md`.
 
+mod account;
 mod agent_file;
 mod backend;
 mod connectors;
@@ -35,6 +36,7 @@ mod unified_diff;
 mod update;
 mod workspace;
 
+pub use account::{Account, LoginSaid, Logins, TokenSource, hide_secrets, server_name};
 pub use agent_file::{Capability, capabilities, cli_for_model, full_cli_order};
 pub use backend::BackendKind;
 pub use connectors::{

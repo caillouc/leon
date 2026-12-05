@@ -4,7 +4,7 @@
 //! (I31).
 
 use std::ffi::OsString;
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
@@ -34,14 +34,7 @@ pub(crate) fn ask<T>(
         .ok()?;
     let mut input = child.stdin.take()?;
     let output = child.stdout.take()?;
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        for line in BufReader::new(output).lines().map_while(Result::ok) {
-            if tx.send(line).is_err() {
-                return;
-            }
-        }
-    });
+    let rx = leon_core::programs::read_lines([Box::new(output) as Box<dyn std::io::Read + Send>]);
     let mut send = |message: Value| writeln!(input, "{message}").is_ok();
     let answer = (|| {
         send(first.clone()).then_some(())?;
@@ -59,10 +52,7 @@ pub(crate) fn ask<T>(
     if answer.is_none() {
         tracing::debug!(program, "a CLI did not answer");
     }
-    if let Err(error) = child.kill() {
-        tracing::debug!(%error, program, "stopping a CLI");
-    }
-    let _ = child.wait();
+    leon_core::programs::end(&mut child);
     answer
 }
 

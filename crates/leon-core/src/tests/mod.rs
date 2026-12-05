@@ -8,6 +8,7 @@ mod folders;
 mod given;
 mod held;
 mod hosts;
+mod login;
 mod questions;
 mod remember;
 mod repo;

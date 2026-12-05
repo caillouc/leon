@@ -106,7 +106,7 @@ Ports and adapters: dependencies point inward, to the core and the domain.
 | Ring | Crate | Does | May depend on |
 |---|---|---|---|
 | 1 | `leon-domain` | Pure types and rules: ids, projects, settings; later conversation state, events, status/unread rules, PR badge, fold matching | nothing internal |
-| 2 | `leon-core` | Owns state, publishes snapshots, defines the ports (traits); later starts/resumes conversations and routes events. Also what every adapter shares with Leon's own processes: `ipc` (their local connections), `programs` (finding and starting a program) and `files` (`write_atomic`: a file written whole, through a temporary file then one rename) | domain |
+| 2 | `leon-core` | Owns state, publishes snapshots, defines the ports (traits); later starts/resumes conversations and routes events. Also what every adapter shares with Leon's own processes: `ipc` (their local connections), `programs` (finding and starting a program; `run_login`: a CLI's login in the browser, read line by line until it ends or is cancelled) and `files` (`write_atomic`: a file written whole, through a temporary file then one rename) | domain |
 | 3 | adapters: `leon-config` (TOML → settings; writes the user's file for Settings: `ConfigFile`; a Project workspace's shared file and what it knows: `WorkspaceFiles`), `leon-store` (SQLite: `Storage`), `leon-backends` (Claude Code stream-json; Codex app-server and ACP for Copilot CLI through one JSON-RPC runner: `Backends`), `leon-catalog` (agent files: `Catalog`), `leon-git` (`git` command: `Git`), `leon-github` (`gh` command: `GitHub`), `leon-gitlab` (`glab` command: the same `GitHub` port, for GitLab), `leon-app-tools` (MCP server for agents: `AppTools`, tool calls sent to the core as `AppToolRequest`s) | Implement one port each against the outside world | domain, core; never another adapter |
 | 3 | `leon-ui` | Views, input → intents. The only crate that uses GPUI | domain, core |
 | 4 | `leon` (bin) | Builds the adapters, starts the core, starts the UI; Leon's own facts for Doctor (`about.rs`) and updating itself (`update.rs`: `Updater`) | any |
@@ -449,17 +449,79 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   (`repo_address`, HOST-4) and its repository on its host
   (`leon_domain::known_repo`) come from that one reading, then the lists
   are read again. Doctor says why: its section is a problem only while a
-  project is on its host (`GitHub::doctor(needed)`, `Host::not_installed`,
-  `Host::logged_out`, DOCTOR-1); it reads the projects' `origin` itself,
-  since its first run may come before that job lands.
+  project is on its host (`GitHub::doctor(needed)`: installed and version,
+  `Host::not_installed`, DOCTOR-1), then its logins (`GitHub::accounts`,
+  `Host::login_checks` in `crates/leon-domain/src/account.rs`); it reads
+  the projects' `origin` itself, since its first run may come before that
+  job lands.
 - `glab` is run only for a host it is logged in to (`GlabCli::on_host`;
   else "glab is not logged in to <host>"). Those hosts come from `glab auth
   status --all --output json`, kept five minutes (`leon-gitlab`'s
   `HostCache`), a failed or empty read never kept, read again each time
-  Doctor runs; the core holds them (`Snapshot::gitlab_hosts`,
-  `GitHub::logged_in_hosts`). A link to a GitLab item on another host
-  opens in the browser like any other link (`links::shown_in_leon`), and
-  `link_github` refuses it, telling the agent the command to run.
+  Doctor runs or the Repositories page shows, forgotten once Leon logs
+  `glab` in; `glab` exits 1 when one server refuses its login, its JSON
+  printed all the same, so its stdout is read whatever the exit
+  (`run::glab_json`, recorded 2026-12-05). The core keeps the GitLab
+  servers whose login works (`Snapshot::gitlab_hosts`) from the logins it
+  reads (`Core::accounts_read`); the origins' job reads `glab`'s logins
+  too. A link to a
+  GitLab item on another host opens in the browser like any other link
+  (`links::shown_in_leon`), and `link_github` refuses it, telling the agent
+  the command to run.
+- Accounts and "Log in" (HOST-1, HOST-2, DOCTOR-1, I51,
+  `crates/leon-core/src/login.rs`). `GitHub::accounts` gives each host's
+  `leon_domain::Logins`: its CLI missing, not asked (why), or its accounts
+  (server, user, where the login comes from, refused or not, the one in
+  use); read for both hosts at once with Doctor, beside the Repositories
+  page's list, and when Leon's window comes back to the front on Doctor or
+  Repositories or with a failed login shown (`Intent::ReadAccounts`,
+  `host_login::reads_on_focus`), kept per host in `Snapshot::accounts`. A
+  reading that finds a server newly logged in (made in a terminal) reads
+  Doctor, my lists and my repositories again, as a login from Leon does.
+  `gh auth status --json hosts` (since gh 2.81.0, its release notes, read
+  2026-12-05; an older gh refuses the flag and is told to update, with no
+  "Log in": ⚠️ its message not seen in a run; exits 0 whatever the logins;
+  `{"hosts":{}}` logged out, recorded with gh 2.101.0 on 2026-12-05; ⚠️ a
+  logged-in answer only from cli/cli v2.101.0's source) names an
+  environment variable by its `_TOKEN` name; `glab auth status` says
+  `keyring`, `environment` or `config_file` (glab 1.131.0's source, read
+  2026-12-05). `Host::offers_login` says where "Log in" is offered (GitLab
+  while glab answers, GitHub while github.com has no working login), for
+  the UI and Doctor's fix lines alike. `Intent::LogIn { host, server }`
+  runs `GitHub::log_in` on a blocking thread of its own (as long as the
+  user takes, not a slot of the short jobs); one at a time, a second
+  refused (the UI offers none meanwhile). `programs::run_login` runs the
+  CLI with its stdout and stderr read line by line (`programs::read_lines`,
+  shared with `leon-backends`' `ask`), each adapter's parser finding the
+  one-time code and the page in them (`Internal::LoginSaid`,
+  `Snapshot::login`), and ends it when its flag is set (checked every
+  100 ms) with what it started (`programs::end`: on Windows
+  `programs::taskkill_tree`, shared with the holder, `ask` and the one-off
+  runner's timeout). The flag is set by `Intent::CancelLogIn`, a new
+  login, or the core being dropped (`login::CancelOnDrop`): Leon quitting
+  or restarting for an update ends the CLI and never waits for it. Both
+  login commands drop the CLIs' debug variables (`GH_DEBUG`, `DEBUG`,
+  `GH_TELEMETRY`; `DEBUG`, `GLAB_DEBUG_HTTP`, `GLAB_DEBUG`), and a failure
+  is kept with every token-like word hidden (`leon_domain::hide_secrets`).
+  `gh auth login
+  --hostname=github.com --web`, run without a terminal (stdin empty,
+  `GH_PROMPT_DISABLED`), asks nothing, prints the code and "Open this URL
+  to continue in your web browser: <url>" and leaves the browser to Leon;
+  `glab auth login --hostname=<server> --web` (`GLAB_NO_PROMPT`, stdin
+  empty) opens the browser itself and waits on localhost, saying the page
+  only when it could not open it; a company's GitLab needs glab's OAuth
+  application set there first, or glab fails saying so (cli/cli v2.101.0
+  and glab 1.131.0 sources, `--help` of both, read 2026-12-05; ⚠️ neither
+  run, as they log in). The UI opens a page once (`host_login::page_to_open`).
+  Logged in, the core forgets that host's logins until read again (its
+  line says "Checking…"), runs Doctor and reads the accounts, my lists and
+  my repositories again, also when the CLI ended well just as Cancel came;
+  a failure keeps why in `Snapshot::login` with the command for a terminal
+  (`Host::login_command`), until a reading of the accounts finds its
+  server logged in. A server is checked first (`leon_domain::server_name`:
+  an address is cut to its host; none, a space or a leading `-` refused,
+  and no command offered then) and passed as `--hostname=<server>`, never
+  as a flag of its own.
 - A folder's branch without a request gets its latest pipeline or checks
   (`GitHub::branch_checks`, HOST-5): GitHub's last commit's
   `statusCheckRollup`, GitLab's latest pipeline's jobs, kept in

@@ -1,0 +1,35 @@
+{
+  "hosts": {
+    "github.com": [
+      {
+        "state": "success",
+        "active": true,
+        "host": "github.com",
+        "login": "dev-a",
+        "tokenSource": "GH_TOKEN",
+        "scopes": "gist, read:org, repo",
+        "gitProtocol": "https"
+      },
+      {
+        "state": "success",
+        "active": false,
+        "host": "github.com",
+        "login": "dev-b",
+        "tokenSource": "keyring",
+        "scopes": "gist, read:org, repo",
+        "gitProtocol": "https"
+      }
+    ],
+    "github.example.com": [
+      {
+        "state": "error",
+        "error": "HTTP 401: Bad credentials",
+        "active": true,
+        "host": "github.example.com",
+        "login": "dev-c",
+        "tokenSource": "/home/dev/.config/gh/hosts.yml",
+        "gitProtocol": "ssh"
+      }
+    ]
+  }
+}

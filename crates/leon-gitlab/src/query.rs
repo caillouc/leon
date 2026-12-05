@@ -119,6 +119,19 @@ pub(crate) fn auth_status() -> Vec<String> {
     owned(["auth", "status", "--all", "--output", "json"])
 }
 
+/// `glab`'s own login on `server` in the browser (I51): `--web` skips the
+/// login type prompt and goes straight to OAuth, glab opening the browser
+/// itself and waiting for its answer on localhost; without a terminal
+/// (`GLAB_NO_PROMPT`, stdin empty) it asks nothing else, and the token is
+/// kept by glab (keyring, else its config file). From `glab auth login
+/// --help` (1.131.0, read 2026-12-05) and glab 1.131.0's
+/// `internal/commands/auth/login/login.go`; ⚠️ not run: it logs in. A
+/// company's GitLab needs glab's OAuth application set there first (`glab
+/// config set client_id`), else glab says so and fails.
+pub(crate) fn log_in(server: &str) -> Vec<String> {
+    owned(["auth", "login", &format!("--hostname={server}"), "--web"])
+}
+
 /// How many repositories a page of `glab repo list` holds.
 pub(crate) const PER_PAGE: usize = 100;
 

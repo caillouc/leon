@@ -115,6 +115,10 @@ pub struct Workspace {
     pub(crate) tools_form: crate::tools_view::ToolsForm,
     /// The Repositories page's search and picks (HOST-2).
     pub(crate) repos: crate::repositories_page::RepoState,
+    /// The server typed for a GitLab login, and the page of the login
+    /// running that was opened (I51).
+    pub(crate) login_server: Entity<InputState>,
+    pub(crate) login_page: Option<String>,
     pub(crate) settings_form: crate::settings_fold::SettingsForm,
     pub(crate) flash: crate::flash::Flash,
     /// The Project workspace pages' own state (PW-15).
@@ -200,6 +204,7 @@ impl Workspace {
         let (todos, todo_subscriptions) = crate::todos_view::TodoState::new(window, cx);
         let tools_form = crate::tools_view::ToolsForm::new(window, cx);
         let repos = crate::repositories_page::RepoState::new(window, cx);
+        let login_server = Self::new_login_server(window, cx);
         let settings_form = crate::settings_fold::SettingsForm::new(window, cx);
         let mut subscriptions = vec![
             cx.subscribe_in(
@@ -235,6 +240,12 @@ impl Workspace {
         subscriptions.push(cx.observe_window_activation(window, |this, window, _| {
             if !window.is_window_active() {
                 crate::presence::leave(&this.present, &this.core);
+                return;
+            }
+            // Back in front: a login made in a terminal shows (I51).
+            let on_their_page = matches!(this.screen, Screen::Doctor | Screen::Repositories);
+            if crate::host_login::reads_on_focus(on_their_page, this.snapshot.login.as_ref()) {
+                this.core.send(Intent::ReadAccounts);
             }
         }));
         let snapshot = core.snapshot();
@@ -277,6 +288,8 @@ impl Workspace {
             gh,
             tools_form,
             repos,
+            login_server,
+            login_page: None,
             settings_form,
             flash: crate::flash::Flash::default(),
             members: crate::workspace_page::PageState::default(),
@@ -340,6 +353,7 @@ impl Workspace {
             game.update(cx, |game, cx| game.set_alone_powers(powers, cx));
         }
         self.show_flash(cx);
+        self.open_login_page(cx);
         // A Project workspace just created opens on its page (PW-4).
         if let Some(created) = self.members.creating.as_ref()
             && let Some(p) = self

@@ -5,8 +5,12 @@
 //! Windows' process flags are Win32's (`WinBase.h`).
 
 use std::ffi::{OsStr, OsString};
+use std::io::{BufRead as _, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::time::Duration;
 
 /// `CREATE_NEW_PROCESS_GROUP`: Ctrl+C in Leon's console does not reach it.
 #[cfg(windows)]
@@ -114,11 +118,253 @@ pub fn detach(command: &mut Command) {
     );
 }
 
+/// The command that ends process `pid` with every process it started:
+/// Windows' own `taskkill`, never one found on `PATH`. An npm CLI is a
+/// `.cmd` whose `cmd.exe` runs `node`, which would outlive `cmd.exe`.
+#[cfg(windows)]
+pub fn taskkill_tree(pid: u32) -> Command {
+    let system = std::env::var_os("SystemRoot").map_or_else(|| r"C:\Windows".into(), PathBuf::from);
+    let mut taskkill = Command::new(system.join(r"System32\taskkill.exe"));
+    hide_console(&mut taskkill);
+    taskkill
+        .args(["/PID", &pid.to_string(), "/T", "/F"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    taskkill
+}
+
+/// Ends `child` and waits for it; on Windows with what it started
+/// ([`taskkill_tree`]). Blocks briefly.
+pub fn end(child: &mut Child) {
+    #[cfg(windows)]
+    if let Err(error) = taskkill_tree(child.id()).status() {
+        tracing::debug!(%error, "ending a program's processes");
+    }
+    if let Err(error) = child.kill() {
+        tracing::debug!(%error, "the program had already ended");
+    }
+    if let Err(error) = child.wait() {
+        tracing::debug!(%error, "waiting for an ended program");
+    }
+}
+
+/// Each line of `outputs` (a program's stdout, its stderr), as it comes,
+/// each read on a thread of its own; the channel closes once all are
+/// closed.
+pub fn read_lines(outputs: impl IntoIterator<Item = Box<dyn Read + Send>>) -> Receiver<String> {
+    let (tx, rx) = channel();
+    for output in outputs {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            for text in BufReader::new(output).lines().map_while(Result::ok) {
+                if tx.send(text).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+    rx
+}
+
+/// How often [`watch`] looks whether to stop.
+const TICK: Duration = Duration::from_millis(100);
+
+/// How a program run by [`watch`] ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ended {
+    /// It exited by itself: whether it succeeded.
+    Exited(bool),
+    /// `cancel` was set: it was ended.
+    Cancelled,
+}
+
+/// Runs a CLI's own login in the browser (I51), as long as the user takes:
+/// what `read` finds in a line it prints (a one-time code, the page to
+/// open) goes to `said`; it is ended once `cancel` is set. `Ok(Ok)` once it
+/// ended well; `Ok(Err)` with what else it printed, or "cancelled"; `Err`
+/// when it could not start. Blocks.
+pub fn run_login(
+    command: Command,
+    cancel: &AtomicBool,
+    read: fn(&str) -> Option<leon_domain::LoginSaid>,
+    said: &mut dyn FnMut(leon_domain::LoginSaid),
+) -> std::io::Result<Result<(), String>> {
+    let mut lines: Vec<String> = Vec::new();
+    let ended = watch(command, cancel, &mut |line| match read(line) {
+        Some(found) => said(found),
+        None if line.trim().is_empty() => {}
+        None => lines.push(line.trim().to_owned()),
+    })?;
+    Ok(match ended {
+        Ended::Exited(true) => Ok(()),
+        Ended::Exited(false) if lines.is_empty() => Err("it ended without saying why".to_owned()),
+        Ended::Exited(false) => Err(lines.join(" ")),
+        Ended::Cancelled => Err("cancelled".to_owned()),
+    })
+}
+
+/// Runs `command` to its end: each line it prints, on stdout or stderr,
+/// goes to `line` as it comes; it is killed once `cancel` is set, looked at
+/// every 100 ms. Its stdin is empty. Blocks.
+fn watch(
+    mut command: Command,
+    cancel: &AtomicBool,
+    line: &mut dyn FnMut(&str),
+) -> std::io::Result<Ended> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn()?;
+    let outputs: [Option<Box<dyn Read + Send>>; 2] = [
+        child.stdout.take().map(|o| Box::new(o) as _),
+        child.stderr.take().map(|e| Box::new(e) as _),
+    ];
+    let rx = read_lines(outputs.into_iter().flatten());
+    loop {
+        match rx.recv_timeout(TICK) {
+            Ok(text) => line(&text),
+            Err(RecvTimeoutError::Disconnected) => {
+                return Ok(Ended::Exited(child.wait()?.success()));
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        // Exited, its output maybe still held open by a program it started
+        // (a browser): what is already said is read, briefly. Exited before
+        // a cancel, how it exited counts: a login done as Cancel came.
+        if let Some(status) = child.try_wait()? {
+            while let Ok(text) = rx.recv_timeout(TICK) {
+                line(&text);
+            }
+            return Ok(Ended::Exited(status.success()));
+        }
+        if cancel.load(Ordering::SeqCst) {
+            end(&mut child);
+            return Ok(Ended::Cancelled);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
+    use std::process::Command;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
 
-    use super::{find, is_batch};
+    use super::{Ended, find, is_batch, run_login, watch};
+
+    /// A shell running `script`.
+    fn shell(script: &str) -> Command {
+        let (program, flag) = if cfg!(windows) {
+            ("cmd", "/C")
+        } else {
+            ("sh", "-c")
+        };
+        let mut command = Command::new(program);
+        command.args([flag, script]);
+        command
+    }
+
+    /// Every line, from stdout and stderr, as it comes; then how it ended.
+    #[test]
+    fn a_watched_program_says_each_line_then_how_it_ended() {
+        let mut lines = Vec::new();
+        let ended = watch(
+            shell("echo code ABCD-1234 && echo failed 1>&2 && exit 3"),
+            &AtomicBool::new(false),
+            &mut |line| lines.push(line.trim().to_owned()),
+        );
+        lines.sort();
+        assert_eq!(ended.unwrap(), Ended::Exited(false));
+        assert_eq!(lines, ["code ABCD-1234", "failed"]);
+        let ok = watch(shell("exit 0"), &AtomicBool::new(false), &mut |_| {});
+        assert_eq!(ok.unwrap(), Ended::Exited(true));
+    }
+
+    /// A login: what it tells goes to `said`; its other lines say why it
+    /// failed.
+    #[test]
+    fn a_login_says_its_code_then_why_it_failed() {
+        let mut said = Vec::new();
+        let ended = run_login(
+            shell("echo code ABCD-1234 && echo the code expired 1>&2 && exit 1"),
+            &AtomicBool::new(false),
+            |line| {
+                line.trim()
+                    .strip_prefix("code ")
+                    .map(|code| leon_domain::LoginSaid::Code(code.to_owned()))
+            },
+            &mut |s| said.push(s),
+        );
+        assert_eq!(ended.unwrap(), Err("the code expired".to_owned()));
+        assert_eq!(said, [leon_domain::LoginSaid::Code("ABCD-1234".into())]);
+    }
+
+    /// Cancelled: ended at once, with what it started (on Windows the CLI
+    /// may be a `cmd.exe` running the real one): the marker the started
+    /// program would write after 2 s never comes.
+    #[test]
+    fn a_cancelled_program_is_ended_with_what_it_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("marker");
+        #[cfg(windows)]
+        let program = {
+            let mut command = Command::new("cmd");
+            std::os::windows::process::CommandExt::raw_arg(
+                &mut command,
+                format!(
+                    "/C cmd /C \"ping -n 3 127.0.0.1 >NUL & type nul > {}\"",
+                    marker.display()
+                ),
+            );
+            command
+        };
+        #[cfg(not(windows))]
+        let program = shell(&format!("sleep 2; touch '{}'", marker.display()));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let setter = {
+            let cancel = Arc::clone(&cancel);
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                cancel.store(true, Ordering::SeqCst);
+            })
+        };
+        let started = Instant::now();
+        let ended = watch(program, &cancel, &mut |_| {});
+        setter.join().unwrap();
+        assert_eq!(ended.unwrap(), Ended::Cancelled);
+        assert!(started.elapsed() < Duration::from_secs(2));
+        std::thread::sleep(Duration::from_secs(4));
+        assert!(!marker.exists(), "what it started still ran");
+    }
+
+    /// Exited while a program it started holds its output open: ended by
+    /// its exit, not by the other's, what it said read. Cancelled once
+    /// exited, how it exited counts: a login done as Cancel was clicked
+    /// (finding 10).
+    #[test]
+    fn a_program_ends_when_it_exits_whatever_holds_its_output() {
+        let script = if cfg!(windows) {
+            "start /b ping -n 6 127.0.0.1 >NUL & echo done"
+        } else {
+            "sleep 5 & echo done"
+        };
+        let started = Instant::now();
+        let cancel = AtomicBool::new(false);
+        let mut lines = Vec::new();
+        let ended = watch(shell(script), &cancel, &mut |l| {
+            lines.push(l.trim().to_owned());
+            // "done" is its last word: it has exited by then.
+            std::thread::sleep(Duration::from_millis(300));
+            cancel.store(true, Ordering::SeqCst);
+        });
+        assert_eq!(ended.unwrap(), Ended::Exited(true));
+        assert_eq!(lines, ["done"]);
+        assert!(started.elapsed() < Duration::from_secs(3));
+    }
 
     /// npm's `.cmd` (and a `.bat`) whatever the case; never a program.
     #[test]

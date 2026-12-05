@@ -754,11 +754,6 @@ pub trait GitHub: Send + Sync + 'static {
         let _ = host;
         false
     }
-    /// The hosts of this service its CLI is logged in to, by name; for
-    /// GitHub, none: github.com is always it. May block once to ask.
-    fn logged_in_hosts(&self) -> Vec<String> {
-        Vec::new()
-    }
     /// The request whose head is `branch` in the repository at `dir`, `repo`
     /// when Leon read it from `origin` (NAV-6, GH-1), open ones first;
     /// `None` when there is none.
@@ -848,10 +843,25 @@ pub trait GitHub: Send + Sync + 'static {
     /// [`Git::fetch`], the only git command Leon runs that writes. Blocks
     /// as long as the clone runs.
     fn clone_repository(&self, repo: &str, into: &Path) -> Result<PathBuf, PortError>;
-    /// Doctor: its CLI installed, its version, logged in; missing or logged
-    /// out is a problem only while one of the user's projects is on this
-    /// host (`needed`, DOCTOR-1). Blocks.
+    /// Doctor: its CLI installed and its version; not installed is a
+    /// problem only while one of the user's projects is on this host
+    /// (`needed`, DOCTOR-1). Its logins are [`Self::accounts`]'. Blocks.
     fn doctor(&self, needed: bool) -> DoctorSection;
+    /// Who its CLI is logged in as, on each server, and where each login
+    /// comes from (HOST-1, DOCTOR-1); `Logins::Missing` without its CLI.
+    /// Blocks.
+    fn accounts(&self) -> leon_domain::Logins;
+    /// Logs its CLI in to `server` with the CLI's own login in the browser
+    /// (I51): the CLI keeps the login, Leon never sees a token. `said` gets
+    /// what the user needs as the CLI says it (a one-time code, the page to
+    /// open); `cancel` set ends the CLI. Blocks until the CLI ends, which
+    /// may take minutes.
+    fn log_in(
+        &self,
+        server: &str,
+        cancel: &std::sync::atomic::AtomicBool,
+        said: &mut dyn FnMut(leon_domain::LoginSaid),
+    ) -> Result<(), PortError>;
 }
 
 /// The user's editors, where files and worktrees open (GIT-7).

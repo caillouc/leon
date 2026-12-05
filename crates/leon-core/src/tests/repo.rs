@@ -183,6 +183,31 @@ pub(super) struct FakeGitHub {
     reviews: Mutex<Vec<u64>>,
     /// My issues are read: `acme/api#12`; else `gh` is not logged in.
     pub lists: std::sync::atomic::AtomicBool,
+    /// How many times its logins were read.
+    pub account_reads: std::sync::atomic::AtomicUsize,
+    /// How each login ends, in order, once the test gives it; a login
+    /// waits for its own meanwhile.
+    pub login_ends: Mutex<std::collections::VecDeque<Result<(), String>>>,
+    /// A login was cancelled.
+    pub login_cancelled: std::sync::atomic::AtomicBool,
+    /// `gh` logged out: no account.
+    pub logged_out: std::sync::atomic::AtomicBool,
+    /// Its logins are not answered while set.
+    pub hold_accounts: std::sync::atomic::AtomicBool,
+    /// A cancelled login ends well all the same: the CLI was done as the
+    /// Cancel came.
+    pub ends_well_when_cancelled: std::sync::atomic::AtomicBool,
+}
+
+/// `@dev-a`, logged in to github.com from the keyring.
+pub(super) fn github_account() -> leon_domain::Account {
+    leon_domain::Account {
+        server: "github.com".into(),
+        user: "dev-a".into(),
+        source: Some(leon_domain::TokenSource::Keyring),
+        refused: None,
+        active: true,
+    }
 }
 
 impl GitHub for FakeGitHub {
@@ -324,6 +349,45 @@ impl GitHub for FakeGitHub {
     }
     fn clone_repository(&self, repo: &str, _into: &Path) -> Result<PathBuf, PortError> {
         Err(PortError::new("cloning", format!("{repo}: not here")))
+    }
+    fn accounts(&self) -> leon_domain::Logins {
+        use std::sync::atomic::Ordering::SeqCst;
+        while self.hold_accounts.load(SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        self.account_reads.fetch_add(1, SeqCst);
+        if self.logged_out.load(SeqCst) {
+            return leon_domain::Logins::Read(Vec::new());
+        }
+        leon_domain::Logins::Read(vec![github_account()])
+    }
+    /// Says a code and the page as `gh` does, then waits for the test to
+    /// end it, or for a cancel.
+    fn log_in(
+        &self,
+        server: &str,
+        cancel: &std::sync::atomic::AtomicBool,
+        said: &mut dyn FnMut(leon_domain::LoginSaid),
+    ) -> Result<(), PortError> {
+        use std::sync::atomic::Ordering::SeqCst;
+        assert_eq!(server, "github.com");
+        said(leon_domain::LoginSaid::Code("ABCD-1234".into()));
+        said(leon_domain::LoginSaid::Page(
+            "https://github.com/login/device".into(),
+        ));
+        loop {
+            if let Some(end) = self.login_ends.lock().unwrap().pop_front() {
+                return end.map_err(|why| PortError::new("logging in", why));
+            }
+            if cancel.load(SeqCst) {
+                self.login_cancelled.store(true, SeqCst);
+                if self.ends_well_when_cancelled.load(SeqCst) {
+                    return Ok(());
+                }
+                return Err(PortError::new("logging in", "cancelled"));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
     fn latest_release(&self, repo: &str) -> Result<leon_domain::Release, PortError> {
         assert_eq!(repo, "acme/leon");

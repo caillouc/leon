@@ -7,8 +7,6 @@
 //! self-managed GitLab is told from gitlab.com and every saved link of a
 //! GitHub repository keeps its meaning.
 
-use crate::{DoctorCheck, Health};
-
 /// A service repositories live on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Host {
@@ -64,51 +62,6 @@ impl Host {
     /// Its requests can be approved from Leon (GL-2).
     pub fn has_approve(self) -> bool {
         self == Self::GitLab
-    }
-
-    /// Its CLI's section in Doctor, and the program run.
-    fn cli(self) -> (&'static str, &'static str) {
-        match self {
-            Self::GitHub => ("the GitHub CLI", "gh"),
-            Self::GitLab => ("the GitLab CLI", "glab"),
-        }
-    }
-
-    /// Doctor's check for its CLI not installed (DOCTOR-1): a problem while
-    /// one of the user's projects is on this host (`needed`), else only
-    /// optional; `fix` says how to install it.
-    pub fn not_installed(self, needed: bool, fix: &str) -> DoctorCheck {
-        let (cli, _) = self.cli();
-        if needed {
-            DoctorCheck::new(
-                Health::Problem,
-                "Not installed",
-                format!(
-                    "a project's origin is on {}: Leon reads it with {cli}",
-                    self.name()
-                ),
-            )
-        } else {
-            DoctorCheck::new(
-                Health::Info,
-                "Not installed",
-                format!("optional: needed only for projects on {}", self.name()),
-            )
-        }
-        .fix(fix)
-    }
-
-    /// Doctor's check for its CLI logged in to nothing (DOCTOR-1): a
-    /// problem while a project is on this host, else only said.
-    pub fn logged_out(self, needed: bool) -> DoctorCheck {
-        let (_, program) = self.cli();
-        let health = if needed {
-            Health::Problem
-        } else {
-            Health::Info
-        };
-        DoctorCheck::new(health, "Logged in", "no")
-            .fix(format!("Run `{program} auth login` in a terminal"))
     }
 }
 
@@ -217,7 +170,6 @@ pub fn repo_address(url: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{Host, named_gitlab, repo_address, repo_of_remote, repo_path};
-    use crate::Health;
 
     #[test]
     fn remotes_give_their_repository_on_a_known_host() {
@@ -335,26 +287,6 @@ mod tests {
     fn each_host_offers_its_own_actions() {
         assert!(Host::GitHub.has_copilot_review() && !Host::GitHub.has_approve());
         assert!(Host::GitLab.has_approve() && !Host::GitLab.has_copilot_review());
-    }
-
-    #[test]
-    fn a_host_cli_is_a_problem_only_while_a_project_is_on_its_host() {
-        for host in Host::ALL {
-            let used = host.not_installed(true, "install it");
-            let unused = host.not_installed(false, "install it");
-            assert_eq!(
-                (used.health, unused.health),
-                (Health::Problem, Health::Info)
-            );
-            assert_eq!(unused.name, "Not installed");
-            assert!(unused.detail.starts_with("optional"));
-            assert_eq!(host.logged_out(true).health, Health::Problem);
-            assert_eq!(host.logged_out(false).health, Health::Info);
-        }
-        assert_eq!(
-            Host::GitLab.logged_out(true).fix.as_deref(),
-            Some("Run `glab auth login` in a terminal")
-        );
     }
 
     /// The Project workspace track's cases for `repo_address` (HOST-4).

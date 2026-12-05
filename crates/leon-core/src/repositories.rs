@@ -15,13 +15,19 @@ use crate::repo::Internal;
 use crate::snapshot::Cloning;
 
 impl Core {
-    /// Reads the repositories the user is a member of on both hosts.
+    /// Reads who each host's CLI is logged in as (HOST-1) and the
+    /// repositories the user is a member of on both hosts, side by side.
     pub(crate) fn refresh_repositories(&mut self) {
         let hosts = self.hosts();
         let tx = self.internal_tx.clone();
         crate::jobs::spawn(move || {
-            let found = crate::hosts::on_both(&hosts, crate::ports::GitHub::my_repositories);
-            let _ = tx.send(Internal::Repositories(found));
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    let _ = tx.send(Internal::Accounts(crate::login::read_accounts(&hosts)));
+                });
+                let found = crate::hosts::on_both(&hosts, crate::ports::GitHub::my_repositories);
+                let _ = tx.send(Internal::Repositories(found));
+            });
         });
     }
 

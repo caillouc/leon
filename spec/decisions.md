@@ -645,3 +645,28 @@ keeps its Copilot review, and approving a GitHub pull request was not
 asked.
 
 **I50 — Answers after the first build of the Project workspace and GitLab (PW-3, PW-14, USE-2, HOST-3).** Asked on 2026-12-05, once both were built, the maintainer answered. Renaming a member renames its profile: "yes rename it". `leon stats` on Windows, where the release build is a windowed program and prints nothing in a terminal: "doc it", its output is redirected to a file. The two git calls on the core loop when a Project workspace conversation starts outside every member's folder: "leave it". The folder last cloned into, kept in Leon's store (migration 28) and offered as "Into <folder>" or "Another folder…" because GPUI's folder picker cannot open at a given folder: "ok". Adding to a feature note through `remember`: "no", the agent edits its file. The choices made while building: "all fine" (tests against expected values rather than snapshots; "+ Add project" as a menu of three entries; a member's "Clone" registering it as a project; "Remove" for a member; an unreadable shared file shown as a short notice; GitLab issues shown whatever the sprint filter; a GitLab thread not on a line of code kept a thread; `remember` refusing an unknown member, group or skill and a fact about a member with no profile; only the map counted against its 75 lines; the page's numbers read when it opens; at most 200 repositories listed before a search).
+
+**I51 — Which account each host's CLI is logged in as, and "Log in" from
+Leon (HOST-1, HOST-2, DOCTOR-1).** Amends I47's "Doctor shows its state and
+the command to run": Doctor and the Repositories page show the accounts, and
+Leon runs the CLI's own login. In the maintainer's words, on 2026-12-05:
+"The login gitlab works but is a bit misterious nothing on the app say which
+account iam logged onto and gitlab and github do not seems to mix I want to
+be able to login in both. Make this very clear and seemless for the user";
+"I did not see a clear Login into gitlab or login into github so only gitlab
+was logged in cause of some kind of magic token. So I need to have a
+possibility to login into github to have both working on my session".
+Chosen, where: "Doctor's GitHub and GitLab sections name each account and
+server ("@you on github.com"). The Repositories page shows the same for each
+host above its list, with "Log in" for a host you're not logged in to".
+Chosen, how: "A "Log in" button runs the host CLI's own browser login. Leon
+shows the one-time code, opens the browser, and shows the account once
+you're done. For GitLab it asks which server, gitlab.com by default. The CLI
+keeps the login and Leon never sees a token", checked first for a run
+without a terminal; for a host whose CLI cannot, "Keep the terminal: Leon
+shows the command with a Copy button, and updates the account by itself
+once you've logged in". Asked, once built, whether the "Host login" lines
+(design.md) look right, whether GitLab keeps `glab auth login --web` rather
+than `--device` (a code, GitLab 17.9+), whether no "Log out" or account
+switch is fine, and whether a whole Doctor run after a login is acceptable:
+"yes ok for all".

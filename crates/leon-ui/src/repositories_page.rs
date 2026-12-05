@@ -1,6 +1,8 @@
 //! "Repositories" (HOST-2, HOST-3, HOST-4): a page like the To do page,
 //! reached from "+ Add project", listing the repositories the user is a
-//! member of on each host whose CLI is logged in, with a search by name.
+//! member of on each host whose CLI is logged in, with a search by name;
+//! above them, who each host's CLI is logged in as, and "Log in"
+//! (`host_login`).
 //! Each says whether it is here: one of Leon's projects, or a bound
 //! member's folder of a Project workspace, whose `origin` is that
 //! repository, never by its name. Those picked are added as projects,
@@ -124,7 +126,7 @@ impl Workspace {
                 Some(empty("No repository of yours has this name."))
             }
             (Some(_), true) if self.snapshot.repositories_error.is_none() => Some(empty(
-                "No repository: is the GitHub or GitLab CLI logged in? Doctor says.",
+                "No repository yet on the hosts above: log in to one to list yours.",
             )),
             _ => None,
         };
@@ -163,6 +165,7 @@ impl Workspace {
                             .flex()
                             .flex_col()
                             .gap_5()
+                            .child(self.host_lines(cx))
                             .child(Input::new(&self.repos.search))
                             .children(
                                 self.snapshot

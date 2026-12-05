@@ -500,9 +500,24 @@ GL-1 to GL-4. A project stays a local folder that needs neither.
   GitLab that CLI is logged in to. Each CLI owns its login; Leon holds no
   token. A host whose CLI is missing or logged out shows nothing of its own
   (requests, issues, pipelines, repositories), and Doctor says why
-  (DOCTOR-1). Nothing changes for a GitHub repository.
+  (DOCTOR-1). Nothing changes for a GitHub repository. Leon says which
+  account each CLI is logged in as, on which server, and where that login
+  comes from when the CLI says it (an environment variable, the system
+  keyring, the CLI's config file). "Log in" runs the CLI's own login in the
+  browser: Leon shows the one-time code (with Copy) and opens the page,
+  waits, and can cancel; the CLI keeps the login. One login runs at a time.
+  On GitLab the user types the server, gitlab.com by default. Logged in,
+  Leon reads the accounts, Doctor and the hosts' lists again at once; a
+  login that fails says why, with the command to run in a terminal
+  instead (Copy), and Leon updates the account by itself once logged in
+  there: it reads the accounts again when its window comes back to the
+  front (I51).
 - **HOST-2** "Repositories": a page listing the repositories the user is a
   member of, on each host they are logged in to, with a search by name.
+  Above the list, one line per host: its accounts and servers, or that its
+  CLI is not installed and how to install it (Leon installs nothing), with
+  "Log in" for a host not logged in, and on GitLab for another server too
+  (HOST-1).
   GitLab calls them projects; in Leon a project is a registered folder, so
   the page says "repositories" for both hosts. Each shows whether it is
   here: a project of Leon's, or a member's folder, whose `origin` is that
@@ -588,8 +603,10 @@ GL-1 to GL-4. A project stays a local folder that needs neither.
   warning nor a problem; no coding CLI at all is a problem, and so is a
   missing git. The GitHub CLI and the GitLab CLI are each needed only for
   their host (HOST-1): one that is missing or logged out, while a project's
-  `origin` is on its host, is a problem, with the command to run; with no
-  such project it says "Not installed" and that it is optional. Doctor's icon in the left
+  `origin` is on its host, is a problem, with what to do; with no
+  such project it says "Not installed" and that it is optional. Each names
+  its accounts and servers ("@you on github.com") and where each login
+  comes from, with "Log in" under it (HOST-1). Doctor's icon in the left
   pane carries a dot only for a warning (amber) or a problem (red), none
   when all works. Its first check runs once
   Leon's own tools listen, so it is right at launch. Settings, Doctor and Connectors sit side by

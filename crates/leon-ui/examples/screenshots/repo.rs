@@ -517,11 +517,48 @@ pub fn doctor() -> (i64, Arc<Vec<leon_domain::DoctorSection>>) {
                     "Version",
                     "gh version 2.101.0 (2026-09-15) (Leon was checked with 2.101.0)",
                 ),
-                C::new(H::Ok, "Logged in", "yes"),
+                C::new(
+                    H::Ok,
+                    "Logged in",
+                    "@dev-a on github.com · kept in the system keyring",
+                ),
+            ],
+        },
+        S {
+            title: "GitLab CLI".into(),
+            checks: vec![
+                C::new(
+                    H::Ok,
+                    "Version",
+                    "glab 1.131.0 (206ebab) (Leon was checked with 1.131.0)",
+                ),
+                C::new(H::Info, "Logged in", "no").fix(
+                    "Log in below, or run `glab auth login --hostname gitlab.com` in a terminal",
+                ),
             ],
         },
     ];
     (crate::hours_ago(0), Arc::new(sections))
+}
+
+/// What each host's CLI said of its logins: GitHub's, none on GitLab.
+pub fn accounts() -> Arc<Vec<(leon_domain::Host, leon_domain::Logins)>> {
+    Arc::new(vec![
+        (
+            leon_domain::Host::GitHub,
+            leon_domain::Logins::Read(vec![leon_domain::Account {
+                server: "github.com".into(),
+                user: "dev-a".into(),
+                source: Some(leon_domain::TokenSource::Keyring),
+                refused: None,
+                active: true,
+            }]),
+        ),
+        (
+            leon_domain::Host::GitLab,
+            leon_domain::Logins::Read(Vec::new()),
+        ),
+    ])
 }
 
 pub fn shared_tools() -> Arc<Vec<leon_domain::McpServer>> {

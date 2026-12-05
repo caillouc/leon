@@ -91,7 +91,9 @@ impl Core {
         let host = item.repo.split('/').next().unwrap_or_default();
         Err(format!(
             "{url} is on {host}, which the GitLab CLI is not logged in to: Leon cannot read \
-             it. The user can run `glab auth login --hostname {host}`, then link it again."
+             it. The user can log in from Leon's Repositories page, or run `{}`, then link \
+             it again.",
+            leon_domain::Host::GitLab.login_command(host)
         ))
     }
 

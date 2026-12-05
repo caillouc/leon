@@ -26,9 +26,20 @@ impl MissingHost {
 impl GitHub for MissingHost {
     fn doctor(&self, needed: bool) -> leon_domain::DoctorSection {
         leon_domain::DoctorSection {
-            title: format!("{} CLI", self.0.name()),
-            checks: vec![self.0.not_installed(needed, "install it")],
+            title: self.0.doctor_title().to_owned(),
+            checks: vec![self.0.not_installed(needed)],
         }
+    }
+    fn accounts(&self) -> leon_domain::Logins {
+        leon_domain::Logins::Missing
+    }
+    fn log_in(
+        &self,
+        _server: &str,
+        _cancel: &std::sync::atomic::AtomicBool,
+        _said: &mut dyn FnMut(leon_domain::LoginSaid),
+    ) -> Result<(), PortError> {
+        self.missing()
     }
     fn pull_request(
         &self,
@@ -131,14 +142,25 @@ fn merge_request() -> PullRequest {
 }
 
 impl GitHub for FakeGitLab {
-    fn logged_in_hosts(&self) -> Vec<String> {
-        vec!["gitlab.com".into()]
-    }
     fn doctor(&self, _needed: bool) -> leon_domain::DoctorSection {
         leon_domain::DoctorSection {
             title: "GitLab CLI".into(),
             checks: vec![],
         }
+    }
+    fn accounts(&self) -> leon_domain::Logins {
+        leon_domain::Logins::Read(vec![leon_domain::Account {
+            server: "gitlab.com".into(),
+            ..repo::github_account()
+        }])
+    }
+    fn log_in(
+        &self,
+        _server: &str,
+        _cancel: &std::sync::atomic::AtomicBool,
+        _said: &mut dyn FnMut(leon_domain::LoginSaid),
+    ) -> Result<(), PortError> {
+        Err(PortError::new("logging in", "not in this test"))
     }
     fn pull_request(
         &self,

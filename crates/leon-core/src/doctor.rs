@@ -47,15 +47,18 @@ impl Core {
             sections.push(git.doctor());
             // A host's CLI is needed only while a project is on it
             // (DOCTOR-1): read from the projects' `origin` here, as the
-            // first run may come before the core read them.
+            // first run may come before the core read them. Its logins say
+            // who it is logged in as, on which server, from where.
             let repos = hosts.repos(git.as_ref(), &projects);
             let used = crate::hosts::used(repos.values());
-            for host in leon_domain::Host::ALL {
-                sections.push(hosts.get(host).doctor(used.contains(&host)));
+            let accounts = crate::login::read_accounts(&hosts);
+            for (host, logins) in &accounts {
+                let needed = used.contains(host);
+                let mut section = hosts.get(*host).doctor(needed);
+                section.checks.extend(host.login_checks(logins, needed));
+                sections.push(section);
             }
-            // Doctor read the hosts `glab` is logged in to again.
-            let logged_in = hosts.get(leon_domain::Host::GitLab).logged_in_hosts();
-            let _ = tx.send(Internal::LoggedIn(logged_in));
+            let _ = tx.send(Internal::Accounts(accounts));
             let _ = tx.send(Internal::Doctor(sections));
         });
     }

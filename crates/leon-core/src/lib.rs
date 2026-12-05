@@ -26,6 +26,7 @@ mod jobs;
 mod latest;
 mod link_list;
 mod links;
+mod login;
 mod model_pick;
 mod models;
 pub mod ports;
@@ -54,8 +55,8 @@ pub use intent::{Intent, MemberChange};
 pub use latest::latest_models;
 pub use model_pick::settings_for_agent;
 pub use snapshot::{
-    Acting, Cloning, ConversationView, Detail, FlowView, GitView, Leon, Notification, PrDiff,
-    Question, Snapshot, Subagents, TranscriptView,
+    Acting, Cloning, ConversationView, Detail, FlowView, GitView, Leon, Login, Notification,
+    PrDiff, Question, Snapshot, Subagents, TranscriptView,
 };
 pub use stats::project_stats;
 pub use touched::Touch;

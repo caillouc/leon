@@ -128,6 +128,9 @@ pub(crate) struct State {
     pub approved: Arc<std::collections::HashSet<GhRef>>,
     /// The repositories being cloned, or whose clone failed (HOST-3).
     pub cloning: Arc<HashMap<String, crate::snapshot::Cloning>>,
+    /// Each host CLI's logins (HOST-1) and the login running (I51).
+    pub accounts: Arc<Vec<(leon_domain::Host, leon_domain::Logins)>>,
+    pub login: Option<crate::snapshot::Login>,
     /// The issue or pull request whose details are shown.
     pub detail: Option<crate::Detail>,
     pub pr_diff: Option<crate::PrDiff>,
@@ -431,6 +434,8 @@ impl State {
             gitlab_hosts: Arc::clone(&self.gitlab_hosts),
             approved: Arc::clone(&self.approved),
             cloning: Arc::clone(&self.cloning),
+            accounts: Arc::clone(&self.accounts),
+            login: self.login.clone(),
             detail: self.detail.clone(),
             pr_diff: self.pr_diff.clone(),
             fold: Arc::clone(&self.fold),

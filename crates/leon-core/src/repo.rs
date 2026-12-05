@@ -31,8 +31,12 @@ pub(crate) enum Internal {
     BranchChecks(PathBuf, Vec<Check>),
     /// Some projects' `origin`, read (HOST-1, HOST-4).
     Origins(Vec<crate::hosts::Origin>),
-    /// The GitLab hosts `glab` is logged in to (HOST-1).
-    LoggedIn(Vec<String>),
+    /// Each host CLI's logins (HOST-1).
+    Accounts(crate::login::Accounts),
+    /// What the CLI of a login (its number) said the user needs (I51).
+    LoginSaid(u64, leon_domain::LoginSaid),
+    /// A login (its number) ended: logged in, or why not (I51).
+    LoginEnded(u64, Result<(), String>),
     /// The repositories the user is a member of (HOST-2).
     Repositories(crate::hosts::ByHost<Vec<leon_domain::Repository>>),
     /// A repository cloned into its folder, or why not (HOST-3).
@@ -464,7 +468,9 @@ impl Core {
             Internal::Pr(dir, pr) => self.folder_pr_read(dir, pr.map(|pr| *pr)),
             Internal::BranchChecks(dir, checks) => self.branch_checks_read(dir, checks),
             Internal::Repositories(read) => self.repositories_read(read),
-            Internal::LoggedIn(hosts) => self.state.gitlab_hosts = Arc::new(hosts),
+            Internal::Accounts(accounts) => self.accounts_read(accounts),
+            Internal::LoginSaid(id, said) => self.login_said(id, said),
+            Internal::LoginEnded(id, ended) => self.login_ended(id, ended),
             Internal::Cloned(repo, cloned) => self.cloned(repo, cloned),
             Internal::Origins(origins) => self.origins_read(origins),
             Internal::WorkingTree {

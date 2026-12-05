@@ -1,0 +1,40 @@
+{
+  "hosts": [
+    {
+      "host": "gitlab.com",
+      "state": "success",
+      "user": "dev-a",
+      "token_source": "keyring",
+      "git_protocol": "ssh",
+      "api_protocol": "https",
+      "api_endpoint": "https://gitlab.com/api/v4/",
+      "graphql_endpoint": "https://gitlab.com/api/graphql/"
+    },
+    {
+      "host": "gitlab.example.com",
+      "state": "error",
+      "error": "GET https://gitlab.example.com/api/v4/user: 401 {message: 401 Unauthorized}",
+      "token_source": "environment",
+      "git_protocol": "ssh",
+      "api_protocol": "https",
+      "api_endpoint": "https://gitlab.example.com/api/v4/",
+      "graphql_endpoint": "https://gitlab.example.com/api/graphql/"
+    },
+    {
+      "host": "git.example.org",
+      "state": "success",
+      "user": "dev-b",
+      "token_source": "config_file",
+      "api_endpoint": "https://git.example.org/api/v4/",
+      "graphql_endpoint": "https://git.example.org/api/graphql/"
+    },
+    {
+      "host": "gitlab.example.net",
+      "state": "error",
+      "error": "GET https://gitlab.example.net/api/v4/user: 401 {message: 401 Unauthorized}",
+      "token_source": "none",
+      "api_endpoint": "https://gitlab.example.net/api/v4/",
+      "graphql_endpoint": "https://gitlab.example.net/api/graphql/"
+    }
+  ]
+}

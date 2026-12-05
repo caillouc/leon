@@ -124,12 +124,7 @@ pub async fn hold(dir: &Path, cli: &[String]) -> std::io::Result<()> {
 async fn end(child: &mut tokio::process::Child) {
     #[cfg(windows)]
     if let Some(pid) = child.id() {
-        let mut taskkill = leon_core::programs::command(None, "taskkill");
-        taskkill
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
+        let taskkill = leon_core::programs::taskkill_tree(pid);
         if let Err(error) = tokio::process::Command::from(taskkill).status().await {
             tracing::debug!(%error, "ending a CLI's processes");
         }

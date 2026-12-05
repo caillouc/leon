@@ -65,7 +65,7 @@ pub(crate) fn gh(
 
 /// The `gh` command: no prompt, no colour, no update notice, and the
 /// repository taken from `dir`, never from `GH_REPO`.
-fn command(path: Option<&OsString>, args: &[String], dir: Option<&Path>) -> Command {
+pub(crate) fn command(path: Option<&OsString>, args: &[String], dir: Option<&Path>) -> Command {
     let mut cmd = leon_core::programs::command(path, "gh");
     cmd.args(args)
         .env("GH_PROMPT_DISABLED", "1")
@@ -79,8 +79,25 @@ fn command(path: Option<&OsString>, args: &[String], dir: Option<&Path>) -> Comm
     cmd
 }
 
+/// The variables that make `gh` print what it sends and gets, which a
+/// login's answer could carry a token in: `GH_DEBUG` (`api`: HTTP
+/// traffic), its older `DEBUG`, and `GH_TELEMETRY` (`log`: to stderr)
+/// (`gh help environment`, cli/cli v2.101.0's `help_topic.go` and
+/// `utils.go`, read 2026-12-05).
+const DEBUG_VARS: [&str; 3] = ["GH_DEBUG", "DEBUG", "GH_TELEMETRY"];
+
+/// [`command`] for `gh`'s own login (I51), whatever debug output the user
+/// asked of `gh`, never any: what it prints is shown when it fails.
+pub(crate) fn login_command(path: Option<&OsString>, args: &[String]) -> Command {
+    let mut cmd = command(path, args, None);
+    for var in DEBUG_VARS {
+        cmd.env_remove(var);
+    }
+    cmd
+}
+
 /// `gh` could not be started: a missing folder also reads as "not found".
-fn spawn_error(error: &io::Error, dir: Option<&Path>) -> GhError {
+pub(crate) fn spawn_error(error: &io::Error, dir: Option<&Path>) -> GhError {
     match dir {
         Some(dir) if !dir.is_dir() => GhError::Failed("the folder does not exist".into()),
         _ if error.kind() == io::ErrorKind::NotFound => GhError::Missing,
@@ -173,6 +190,16 @@ mod tests {
             spawn_error(&not_found, Some(Path::new("/leon-test-missing-folder"))),
             GhError::Failed("the folder does not exist".into())
         );
+    }
+
+    #[test]
+    fn a_login_never_prints_what_gh_sends_and_gets() {
+        let cmd = super::login_command(None, &["auth".into()]);
+        let envs: Vec<_> = cmd.get_envs().collect();
+        for var in ["GH_DEBUG", "DEBUG", "GH_TELEMETRY", "GH_REPO"] {
+            assert!(envs.contains(&(OsStr::new(var), None)), "{var}");
+        }
+        assert!(envs.contains(&(OsStr::new("GH_PROMPT_DISABLED"), Some(OsStr::new("1")))));
     }
 
     #[test]

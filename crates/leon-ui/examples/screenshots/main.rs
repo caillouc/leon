@@ -596,6 +596,7 @@ fn sample() -> Snapshot {
         todos: Arc::new(todos()),
         fold: repo::fold(),
         doctor: Some(repo::doctor()),
+        accounts: repo::accounts(),
         shared_tools: repo::shared_tools(),
         shared_tools_path: "~/.config/leon/mcp.json".into(),
         tools: Some(repo::tools()),

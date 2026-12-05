@@ -1,44 +1,58 @@
 //! `glab` answers into domain types: GitLab's GraphQL for merge requests,
 //! issues and pipelines, its REST for my issues and what a merge request
-//! closes, `glab auth status` for the hosts. A node missing a field Leon
+//! closes, `glab auth status` for its logins, `glab auth login` for what
+//! the user needs. A node missing a field Leon
 //! needs is skipped and unknown fields are ignored; only invalid JSON fails.
 //! A repository is read from an item's web address, so it carries its host
 //! (`leon_domain::GhRef::from_url`).
 
 use leon_domain::{
-    Check, CheckState, Comment, GhKind, GhRef, Issue, Label, PrState, PullRequest, Repository,
-    ReviewThread, repo_address, unix_ms,
+    Account, Check, CheckState, Comment, GhKind, GhRef, Issue, Label, LoginSaid, PrState,
+    PullRequest, Repository, ReviewThread, TokenSource, repo_address, unix_ms,
 };
 use serde_json::Value;
 
 #[cfg(test)]
 mod tests;
 
-/// A host `glab` has a login for, from `glab auth status --all --output
-/// json`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LoggedIn {
-    /// Its name, e.g. `gitlab.com`.
-    pub host: String,
-    /// The login works (`state: success`).
-    pub ok: bool,
-}
-
-/// The hosts of `glab auth status --all --output json` (recorded
-/// 2026-12-05); the token is never in it unless asked for.
-pub(crate) fn hosts(json: &str) -> Result<Vec<LoggedIn>, serde_json::Error> {
+/// The logins of `glab auth status --all --output json` (recorded
+/// 2026-12-05); the token is never in it unless asked for. A host with no
+/// token (`token_source: none`) is no login. `token_source` is
+/// `keyring`, `environment` or `config_file`, and the environment
+/// variable is not named (`tokenSourceKind`, glab 1.131.0's
+/// `internal/commands/auth/status/status.go`, read 2026-12-05).
+pub(crate) fn accounts(json: &str) -> Result<Vec<Account>, serde_json::Error> {
     let root: Value = serde_json::from_str(json)?;
     Ok(root["hosts"]
         .as_array()
         .into_iter()
         .flatten()
+        .filter(|h| h["token_source"].as_str() != Some("none"))
         .filter_map(|h| {
-            Some(LoggedIn {
-                host: text(&h["host"])?,
-                ok: h["state"].as_str() == Some("success"),
+            let refused = (h["state"].as_str() != Some("success"))
+                .then(|| text(&h["error"]).unwrap_or_else(|| "no answer".to_owned()));
+            Some(Account {
+                server: text(&h["host"])?,
+                user: text(&h["user"]).unwrap_or_default(),
+                source: match h["token_source"].as_str() {
+                    Some("keyring") => Some(TokenSource::Keyring),
+                    Some("environment") => Some(TokenSource::Environment(None)),
+                    Some("config_file") => Some(TokenSource::ConfigFile),
+                    _ => None,
+                },
+                refused,
+                active: true,
             })
         })
         .collect())
+}
+
+/// What a line of `glab auth login --web` tells the user: the page to open
+/// when glab could not open the browser itself ("Failed opening a browser
+/// at <url>", glab 1.131.0's `internal/oauth2/oauth2.go`, read 2026-12-05;
+/// ⚠️ not seen in a real run).
+pub(crate) fn login_said(line: &str) -> Option<LoginSaid> {
+    LoginSaid::page(line.split_once("Failed opening a browser at ")?.1)
 }
 
 /// The repositories of `glab repo list --member --output json` (recorded

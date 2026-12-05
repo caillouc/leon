@@ -2,13 +2,14 @@
 //! host, repository, branch, title and text scrubbed to invented values.
 
 use leon_domain::{
-    Check, CheckState, Comment, GhRef, Issue, Label, PrState, PullRequest, ReviewThread, unix_ms,
+    Account, Check, CheckState, Comment, GhRef, Issue, Label, LoginSaid, PrState, PullRequest,
+    ReviewThread, TokenSource, unix_ms,
 };
 use serde_json::json;
 
 use super::{
-    LoggedIn, branch_pipeline, closes_issues, hosts, issue, merge_request, merge_request_number,
-    my_issues, my_merge_requests, repositories,
+    accounts, branch_pipeline, closes_issues, issue, login_said, merge_request,
+    merge_request_number, my_issues, my_merge_requests, repositories,
 };
 
 macro_rules! fixture {
@@ -264,15 +265,66 @@ fn comments_and_job_states() {
     assert_eq!(mr.threads, []);
 }
 
+fn account(server: &str, user: &str, source: TokenSource) -> Account {
+    Account {
+        server: server.into(),
+        user: user.into(),
+        source: Some(source),
+        refused: None,
+        active: true,
+    }
+}
+
+/// Who `glab` is logged in as, on which server, from where (HOST-1).
 #[test]
 fn recorded_auth_status() {
     assert_eq!(
-        hosts(fixture!("auth-status.json")).unwrap(),
-        [LoggedIn {
-            host: HOST.into(),
-            ok: true,
+        accounts(fixture!("auth-status.json")).unwrap(),
+        [account(HOST, "dev-b", TokenSource::Keyring)]
+    );
+    // A token from `GITLAB_TOKEN` that GitLab refuses: `glab` exits 1 and
+    // prints its JSON all the same (recorded 2026-12-05).
+    let refused = "GET https://gitlab.com/api/v4/user: 401 {message: 401 Unauthorized}";
+    assert_eq!(
+        accounts(fixture!("auth-status-env-refused.json")).unwrap(),
+        [Account {
+            refused: Some(refused.into()),
+            ..account("gitlab.com", "", TokenSource::Environment(None))
         }]
     );
+}
+
+/// Several servers: one per entry recorded on 2026-12-05, `config_file`
+/// and `none` as glab 1.131.0's source names them; a server with no token
+/// is no login.
+#[test]
+fn several_servers_each_with_its_login() {
+    let found = accounts(fixture!("auth-status-several.json")).unwrap();
+    let summary: Vec<(&str, &str, bool)> = found
+        .iter()
+        .map(|a| (a.server.as_str(), a.user.as_str(), a.refused.is_none()))
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("gitlab.com", "dev-a", true),
+            ("gitlab.example.com", "", false),
+            ("git.example.org", "dev-b", true),
+        ]
+    );
+    assert_eq!(found[2].source, Some(TokenSource::ConfigFile));
+    assert_eq!(accounts(r#"{"hosts":[]}"#).unwrap(), []);
+}
+
+#[test]
+fn a_login_tells_the_page_only_when_glab_could_not_open_it() {
+    assert_eq!(
+        login_said("Failed opening a browser at https://gitlab.com/oauth/authorize?x=1"),
+        Some(LoginSaid::Page(
+            "https://gitlab.com/oauth/authorize?x=1".into()
+        ))
+    );
+    assert_eq!(login_said("- Signing into gitlab.com"), None);
 }
 
 /// HOST-2: my repositories, each as Leon writes it, its host first.

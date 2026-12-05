@@ -138,6 +138,8 @@ pub fn start(runtime: &Handle, ports: Ports, settings: Settings) -> CoreHandle {
         git_dirty: HashSet::new(),
         fetched: HashMap::new(),
         cloning_into: HashMap::new(),
+        logins: 0,
+        login_run: None,
         working_trees: HashMap::new(),
         lookups: 0,
         latest_lookup: HashMap::new(),
@@ -206,6 +208,9 @@ pub(crate) struct Core {
     pub(crate) fetched: HashMap<(std::path::PathBuf, String), i64>,
     /// The folder each running clone goes to, and its repository (HOST-3).
     pub(crate) cloning_into: HashMap<std::path::PathBuf, String>,
+    /// Logins started, and the one running with what ends it (I51).
+    pub(crate) logins: u64,
+    pub(crate) login_run: Option<(u64, crate::login::CancelOnDrop)>,
     /// The working tree holding each folder agents changed files in (CTX-2).
     pub(crate) working_trees: HashMap<std::path::PathBuf, std::path::PathBuf>,
     /// Folder lookups started, and each conversation's latest: a lookup
@@ -478,6 +483,9 @@ impl Core {
             } => self.reply_to_thread(pr, thread, body, resolve),
             Intent::ResolveThread { pr, thread } => self.resolve_thread(pr, thread),
             Intent::RefreshRepositories => self.refresh_repositories(),
+            Intent::LogIn { host, server } => self.log_in(host, &server),
+            Intent::CancelLogIn => self.cancel_login(),
+            Intent::ReadAccounts => self.refresh_accounts(),
             Intent::AddRepositories { repos, parent } => self.add_repositories(repos, &parent),
             Intent::ShowDetail(item) => self.show_detail(item),
             Intent::ShowPrDiff(item) => self.show_pr_diff(item),

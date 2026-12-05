@@ -158,7 +158,7 @@ impl Core {
 
     /// Reads the `origin` of `projects` in the background, once each: its
     /// repository address (HOST-4) and its repository on its host (HOST-1);
-    /// then the hosts `glab` is logged in to.
+    /// then who `glab` is logged in as, the hosts it reads among them.
     pub(crate) fn read_origins(&self, projects: Vec<Project>) {
         let (git, hosts, tx) = (
             Arc::clone(&self.ports.git),
@@ -175,8 +175,8 @@ impl Core {
                 })
                 .collect();
             let _ = tx.send(crate::repo::Internal::Origins(origins));
-            let logged_in = hosts.get(Host::GitLab).logged_in_hosts();
-            let _ = tx.send(crate::repo::Internal::LoggedIn(logged_in));
+            let gitlab = vec![(Host::GitLab, hosts.get(Host::GitLab).accounts())];
+            let _ = tx.send(crate::repo::Internal::Accounts(gitlab));
         });
     }
 
