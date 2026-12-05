@@ -1,0 +1,355 @@
+//! Two hosts (HOST-1, HOST-5, GL-1 to GL-4): each folder, item and action
+//! goes to its own host; a host whose CLI is missing takes nothing from the
+//! other.
+
+use std::sync::Mutex;
+
+use leon_domain::{Check, CheckState, GhRef, Health, Host, Issue, PrState, PullRequest};
+
+use super::*;
+use crate::ports::{GitHub, Storage};
+
+/// A host whose CLI is not installed: every call fails.
+pub(super) struct MissingHost(pub Host);
+
+impl MissingHost {
+    fn missing<T>(&self) -> Result<T, PortError> {
+        Err(PortError::new(
+            "reading the host",
+            format!("{} CLI not installed", self.0.name()),
+        ))
+    }
+}
+
+impl GitHub for MissingHost {
+    fn doctor(&self, needed: bool) -> leon_domain::DoctorSection {
+        leon_domain::DoctorSection {
+            title: format!("{} CLI", self.0.name()),
+            checks: vec![self.0.not_installed(needed, "install it")],
+        }
+    }
+    fn pull_request(
+        &self,
+        _dir: &Path,
+        _repo: Option<&str>,
+        _branch: &str,
+    ) -> Result<Option<PullRequest>, PortError> {
+        self.missing()
+    }
+    fn branch_checks(
+        &self,
+        _dir: &Path,
+        _repo: Option<&str>,
+        _branch: &str,
+    ) -> Result<Vec<Check>, PortError> {
+        self.missing()
+    }
+    fn my_issues(&self) -> Result<Vec<Issue>, PortError> {
+        self.missing()
+    }
+    fn my_pull_requests(&self) -> Result<Vec<PullRequest>, PortError> {
+        self.missing()
+    }
+    fn pull_request_by_number(&self, _repo: &str, _number: u64) -> Result<PullRequest, PortError> {
+        self.missing()
+    }
+    fn pull_request_diff(
+        &self,
+        _repo: &str,
+        _number: u64,
+    ) -> Result<Vec<leon_domain::FileDiff>, PortError> {
+        self.missing()
+    }
+    fn issue(&self, _repo: &str, _number: u64) -> Result<Issue, PortError> {
+        self.missing()
+    }
+    fn comment(&self, _item: &GhRef, _body: &str) -> Result<(), PortError> {
+        self.missing()
+    }
+    fn set_draft(&self, _repo: &str, _number: u64, _draft: bool) -> Result<(), PortError> {
+        self.missing()
+    }
+    fn reply_to_thread(
+        &self,
+        _repo: &str,
+        _number: u64,
+        _thread: &str,
+        _body: &str,
+    ) -> Result<(), PortError> {
+        self.missing()
+    }
+    fn resolve_thread(&self, _repo: &str, _number: u64, _thread: &str) -> Result<(), PortError> {
+        self.missing()
+    }
+}
+
+/// gitlab.com, where `/code/lab` is `acme/lab`: its branch `lab-fix` has
+/// merge request `!3`, its branch `main` none but a running pipeline.
+#[derive(Default)]
+struct FakeGitLab {
+    approved: Mutex<Vec<(String, u64)>>,
+}
+
+const LAB: &str = "gitlab.com/acme/lab";
+
+fn merge_request() -> PullRequest {
+    PullRequest {
+        repo: LAB.into(),
+        number: 3,
+        title: "Retry the upload".into(),
+        url: format!("https://{LAB}/-/merge_requests/3"),
+        state: PrState::Draft,
+        branch: "lab-fix".into(),
+        base: "main".into(),
+        labels: vec![],
+        checks: vec![],
+        rollup: Some(CheckState::Pass),
+        reviewers: vec![],
+        approved_by: vec![],
+        comments: vec![],
+        body: String::new(),
+        threads: vec![],
+        author: "dev-a".into(),
+        closes: vec![],
+        lines: None,
+        conflicts: false,
+    }
+}
+
+impl GitHub for FakeGitLab {
+    fn doctor(&self, _needed: bool) -> leon_domain::DoctorSection {
+        leon_domain::DoctorSection {
+            title: "GitLab CLI".into(),
+            checks: vec![],
+        }
+    }
+    fn pull_request(
+        &self,
+        _dir: &Path,
+        repo: Option<&str>,
+        branch: &str,
+    ) -> Result<Option<PullRequest>, PortError> {
+        assert_eq!(repo, Some(LAB));
+        Ok((branch == "lab-fix").then(merge_request))
+    }
+    fn branch_checks(
+        &self,
+        _dir: &Path,
+        repo: Option<&str>,
+        branch: &str,
+    ) -> Result<Vec<Check>, PortError> {
+        assert_eq!((repo, branch), (Some(LAB), "main"));
+        Ok(vec![Check {
+            name: "test".into(),
+            state: CheckState::Pending,
+            url: None,
+        }])
+    }
+    fn my_issues(&self) -> Result<Vec<Issue>, PortError> {
+        Ok(vec![Issue {
+            repo: LAB.into(),
+            number: 8,
+            title: "Uploads time out".into(),
+            url: String::new(),
+            closed: false,
+            labels: vec![],
+            updated_at: 0,
+            status: None,
+            priority: None,
+            milestone: Some("v2".into()),
+            iterations: vec![],
+            assignees: vec![],
+            body: String::new(),
+            comments: vec![],
+        }])
+    }
+    fn my_pull_requests(&self) -> Result<Vec<PullRequest>, PortError> {
+        Ok(vec![merge_request()])
+    }
+    fn pull_request_by_number(&self, repo: &str, number: u64) -> Result<PullRequest, PortError> {
+        assert_eq!((repo, number), (LAB, 3));
+        Ok(merge_request())
+    }
+    fn pull_request_diff(
+        &self,
+        _repo: &str,
+        _number: u64,
+    ) -> Result<Vec<leon_domain::FileDiff>, PortError> {
+        Ok(vec![])
+    }
+    fn issue(&self, _repo: &str, _number: u64) -> Result<Issue, PortError> {
+        Ok(self.my_issues()?.remove(0))
+    }
+    fn approve(&self, repo: &str, number: u64) -> Result<(), PortError> {
+        self.approved.lock().unwrap().push((repo.into(), number));
+        Ok(())
+    }
+    fn comment(&self, _item: &GhRef, _body: &str) -> Result<(), PortError> {
+        Ok(())
+    }
+    fn set_draft(&self, _repo: &str, _number: u64, _draft: bool) -> Result<(), PortError> {
+        Ok(())
+    }
+    fn reply_to_thread(
+        &self,
+        _repo: &str,
+        _number: u64,
+        _thread: &str,
+        _body: &str,
+    ) -> Result<(), PortError> {
+        Ok(())
+    }
+    fn resolve_thread(&self, _repo: &str, _number: u64, _thread: &str) -> Result<(), PortError> {
+        Ok(())
+    }
+}
+
+/// A core whose projects, `/code/lab` and `/code/lab-main`, are on GitLab,
+/// the GitHub CLI missing.
+fn lab() -> (Harness, Arc<FakeGitLab>) {
+    let storage = Arc::new(FakeStorage::default());
+    for (name, path) in [("lab", "/code/lab"), ("lab-main", "/code/lab-main")] {
+        storage.add_project(name, Path::new(path), 0).unwrap();
+    }
+    let (backends, gitlab, git) = (
+        Arc::new(FakeBackends::default()),
+        Arc::new(FakeGitLab::default()),
+        Arc::new(repo::FakeGit::default()),
+    );
+    let core = start(
+        &tokio::runtime::Handle::current(),
+        Ports {
+            github: Arc::new(MissingHost(Host::GitHub)),
+            gitlab: Arc::clone(&gitlab) as Arc<dyn GitHub>,
+            ..ports(
+                Arc::clone(&storage) as Arc<dyn Storage>,
+                Arc::clone(&backends) as Arc<dyn Backends>,
+            )
+        },
+        Settings::default(),
+    );
+    let h = Harness {
+        core,
+        storage,
+        backends,
+        git,
+    };
+    (h, gitlab)
+}
+
+/// A flow started in project `project`, looked at.
+async fn flow_in(h: &Harness, project: i64) -> ConversationId {
+    until(&h.core, "loaded", |s| s.loaded).await;
+    h.core.send(Intent::NewFlow {
+        project: ProjectId(project),
+        settings: settings(BackendKind::Codex),
+        text: "Fix the upload".into(),
+        images: Vec::new(),
+        issue: None,
+    });
+    let s = until(&h.core, "flow", |s| !s.flows.is_empty()).await;
+    h.core.send(Intent::View(Some(s.flows[0].flow.id)));
+    started(h, 1).await;
+    s.flows[0].conversations[0]
+}
+
+/// GitLab works with `gh` missing: my lists, an approval; GitHub's failure
+/// says nothing, no project being on it (HOST-1, GL-2, GL-3).
+#[tokio::test(flavor = "multi_thread")]
+async fn gitlab_works_without_the_github_cli() {
+    let (h, gitlab) = lab();
+    let core = &h.core;
+    let s = until(core, "my lists", |s| !s.my_prs.is_empty()).await;
+    assert_eq!(s.my_issues[0].milestone.as_deref(), Some("v2"));
+    assert_eq!(s.my_prs[0].item().text(), "gitlab.com/acme/lab!3");
+    assert_eq!(s.github_error, None);
+    assert_eq!(
+        s.project_repos.get(&ProjectId(1)).map(String::as_str),
+        Some(LAB)
+    );
+
+    let item = GhRef::pull_request(LAB, 3);
+    core.send(Intent::Approve(item.clone()));
+    until(core, "approved", |s| {
+        s.flash.as_ref().is_some_and(|(_, m)| m == "!3 approved")
+    })
+    .await;
+    assert_eq!(*gitlab.approved.lock().unwrap(), [(LAB.to_owned(), 3)]);
+
+    // A Copilot review is GitHub's alone: GitLab is never asked.
+    core.send(Intent::RequestCopilotReview(item));
+    let s = until(core, "refused", |s| {
+        s.flash
+            .as_ref()
+            .is_some_and(|(_, m)| m.starts_with("Could not request a Copilot review"))
+    })
+    .await;
+    assert!(s.flash.as_ref().unwrap().1.contains("only on GitHub"));
+}
+
+/// Doctor: the missing GitHub CLI is optional, no project being on GitHub
+/// (DOCTOR-1).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_cli_no_project_needs_is_optional() {
+    let (h, _gitlab) = lab();
+    until(&h.core, "loaded", |s| s.loaded).await;
+    h.core.send(Intent::RunDoctor);
+    let s = until(&h.core, "doctor", |s| s.doctor.is_some()).await;
+    let (_, sections) = s.doctor.clone().unwrap();
+    let github = sections.iter().find(|s| s.title == "GitHub CLI").unwrap();
+    assert_eq!(github.health(), Health::Info);
+    assert!(sections.iter().any(|s| s.title == "GitLab CLI"));
+}
+
+/// With `glab` missing (the usual ports), GitHub works as before and the
+/// GitLab CLI stays optional (DOCTOR-1).
+#[tokio::test(flavor = "multi_thread")]
+async fn github_works_without_the_gitlab_cli() {
+    let h = harness();
+    until(&h.core, "loaded", |s| s.loaded).await;
+    h.core.send(Intent::RunDoctor);
+    let s = until(&h.core, "doctor", |s| s.doctor.is_some()).await;
+    let (_, sections) = s.doctor.clone().unwrap();
+    let gitlab = sections.iter().find(|s| s.title == "GitLab CLI").unwrap();
+    assert_eq!(gitlab.health(), Health::Info);
+    // GitHub's own failure still shows: a project is on GitHub.
+    let s = until(&h.core, "github error", |s| s.github_error.is_some()).await;
+    assert!(!s.github_error.as_deref().unwrap().contains("GitLab"));
+}
+
+/// A folder's branch on GitLab brings its merge request (GL-1); an agent
+/// links it by GitLab's own reference (GL-4).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_gitlab_folder_shows_its_merge_request() {
+    let (h, _gitlab) = lab();
+    let agent = flow_in(&h, 1).await;
+    let lab = Path::new("/code/lab");
+    let s = until(&h.core, "merge request", |s| s.prs.contains_key(lab)).await;
+    assert_eq!(s.prs[lab].item(), GhRef::pull_request(LAB, 3));
+    assert_eq!(s.git[lab].repo.as_deref(), Some(LAB));
+    assert!(s.branch_checks.is_empty());
+    let linked = super::agents::call(
+        &h,
+        agent,
+        crate::ports::AppToolCall::LinkGithub {
+            url: "acme/lab!3".into(),
+            after: None,
+        },
+    )
+    .await;
+    assert_eq!(
+        linked,
+        Ok("Linked gitlab.com/acme/lab!3 to the flow: Leon shows it in Info.".to_owned())
+    );
+}
+
+/// A branch with no merge request shows its latest pipeline (HOST-5).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_branch_without_a_request_shows_its_pipeline() {
+    let (h, _gitlab) = lab();
+    flow_in(&h, 2).await;
+    let dir = Path::new("/code/lab-main");
+    let s = until(&h.core, "pipeline", |s| s.branch_checks.contains_key(dir)).await;
+    assert_eq!(s.branch_checks[dir][0].state, CheckState::Pending);
+    assert!(!s.prs.contains_key(dir));
+}

@@ -1,13 +1,14 @@
-//! Git and GitHub state of flows (GIT-*, GH-*, NAV-6, CONV-14).
+//! Git and host state of flows (GIT-*, GH-*, GL-*, NAV-6, CONV-14).
 //!
-//! Every git or gh call runs on the blocking pool; its result comes back to
-//! the core actor as an [`Internal`] message, so the actor never waits.
+//! Every git, gh or glab call runs on the blocking pool; its result comes
+//! back to the core actor as an [`Internal`] message, so the actor never
+//! waits.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use leon_domain::{FlowId, GhKind, GhRef, Issue, PullRequest};
+use leon_domain::{Check, FlowId, GhKind, GhRef, Host, Issue, ProjectId, PullRequest};
 
 use crate::app::Core;
 use crate::ports::{GitHub, PortError};
@@ -25,6 +26,11 @@ pub(crate) enum Internal {
     Fetched(PathBuf),
     /// The pull request of a folder's branch, or none.
     Pr(PathBuf, Option<Box<PullRequest>>),
+    /// The latest pipeline or checks of a folder's branch that has no
+    /// request (HOST-5).
+    BranchChecks(PathBuf, Vec<Check>),
+    /// Each project's repository, from its `origin` (HOST-1).
+    ProjectRepos(HashMap<ProjectId, String>),
     /// The working tree holding a folder of a flow, `None` outside a
     /// repository, whether it is a repository's own checkout, and how the
     /// conversation came there (CTX-2).
@@ -38,8 +44,9 @@ pub(crate) enum Internal {
         main: bool,
         came: crate::folders::Came,
     },
-    /// My issues and pull requests (GH-2, GH-3), or why they failed.
-    Lists(Result<(Vec<Issue>, Vec<PullRequest>), String>),
+    /// My issues and requests on each host that gave them, with why a host
+    /// in use did not (GH-2, GH-3, GL-3); why, when none gave them.
+    Lists(Result<Lists, String>),
     /// A GitHub action on an item finished: say so, and read the item again
     /// where it shows.
     Done(GhRef, Acting, String),
@@ -89,7 +96,7 @@ impl Core {
             self.git_dirty.insert(dir);
             return;
         }
-        let git = Arc::clone(&self.ports.git);
+        let (git, hosts) = (Arc::clone(&self.ports.git), self.hosts());
         let tx = self.internal_tx.clone();
         let pr_base = self.pr_base(&dir);
         crate::jobs::spawn(move || {
@@ -112,7 +119,7 @@ impl Core {
             let changes = git.changes(&dir);
             let error = changes.as_ref().err().map(ToString::to_string);
             let view = GitView {
-                repo: git.github_repo(&dir),
+                repo: hosts.repo_of(git.as_ref(), &dir),
                 branch,
                 main,
                 base,
@@ -181,30 +188,68 @@ impl Core {
         }
     }
 
-    /// Re-reads the pull request of a folder's branch.
+    /// Re-reads the pull request of a folder's branch, on its host; without
+    /// one, the branch's latest checks (HOST-5).
     fn refresh_folder_pr(&self, dir: PathBuf) {
-        let Some(branch) = self.state.git.get(&dir).and_then(|g| g.branch.clone()) else {
+        let Some(git) = self.state.git.get(&dir) else {
             return;
         };
-        let github = Arc::clone(&self.ports.github);
+        let (Some(branch), repo) = (git.branch.clone(), git.repo.clone()) else {
+            return;
+        };
+        let hosts = self.hosts();
         let tx = self.internal_tx.clone();
-        crate::jobs::spawn(move || match github.pull_request(&dir, &branch) {
-            Ok(pr) => {
-                let _ = tx.send(Internal::Pr(dir, pr.map(Box::new)));
+        crate::jobs::spawn(move || {
+            let host = hosts.of_folder(repo.as_deref());
+            match host.pull_request(&dir, repo.as_deref(), &branch) {
+                Ok(None) => {
+                    let checks = host.branch_checks(&dir, repo.as_deref(), &branch);
+                    let _ = tx.send(Internal::Pr(dir.clone(), None));
+                    match checks {
+                        Ok(checks) => {
+                            let _ = tx.send(Internal::BranchChecks(dir, checks));
+                        }
+                        Err(error) => tracing::debug!(%error, "branch checks refresh"),
+                    }
+                }
+                Ok(pr) => {
+                    let _ = tx.send(Internal::Pr(dir, pr.map(Box::new)));
+                }
+                Err(error) => tracing::debug!(%error, "pull request refresh"),
             }
-            Err(error) => tracing::debug!(%error, "pull request refresh"),
         });
     }
 
-    /// Re-reads my issues and pull requests.
+    /// Re-reads my issues and requests on both hosts. A host no project is
+    /// on and that cannot be read (its CLI missing or logged out) shows
+    /// nothing and says nothing; Doctor says why (HOST-1).
     pub(crate) fn refresh_lists(&mut self) {
-        let github = Arc::clone(&self.ports.github);
+        let hosts = self.hosts();
+        let used = crate::hosts::used(self.state.project_repos.values());
         let tx = self.internal_tx.clone();
         crate::jobs::spawn(move || {
-            let lists = github
-                .my_issues()
-                .and_then(|issues| github.my_pull_requests().map(|prs| (issues, prs)))
-                .map_err(|e| e.to_string());
+            let (mut issues, mut prs) = (Vec::new(), Vec::new());
+            let (mut read, mut errors) = (false, Vec::new());
+            for host in Host::ALL {
+                let port = hosts.get(host);
+                match port
+                    .my_issues()
+                    .and_then(|i| port.my_pull_requests().map(|p| (i, p)))
+                {
+                    Ok((i, p)) => {
+                        read = true;
+                        issues.extend(i);
+                        prs.extend(p);
+                    }
+                    Err(error) if used.contains(&host) => errors.push(error.to_string()),
+                    Err(error) => tracing::debug!(%error, "my lists on a host not in use"),
+                }
+            }
+            let error = (!errors.is_empty()).then(|| errors.join("\n"));
+            let lists = match error {
+                Some(error) if !read => Err(error),
+                error => Ok((issues, prs, error)),
+            };
             let _ = tx.send(Internal::Lists(lists));
         });
     }
@@ -218,7 +263,20 @@ impl Core {
             |github, item| {
                 github
                     .request_copilot_review(&item.repo, item.number)
-                    .map(|()| format!("Copilot review requested on #{}", item.number))
+                    .map(|()| format!("Copilot review requested on {}", item.number_text()))
+            },
+        );
+    }
+
+    /// Approves a merge request (GL-2).
+    pub(crate) fn approve(&mut self, item: GhRef) {
+        self.act(
+            Acting::Approve(item.clone()),
+            item,
+            "Could not approve",
+            |host, item| {
+                host.approve(&item.repo, item.number)
+                    .map(|()| format!("{} approved", item.number_text()))
             },
         );
     }
@@ -232,8 +290,8 @@ impl Core {
             "Could not post the comment",
             move |github, item| {
                 github
-                    .comment(&item.repo, item.number, &body)
-                    .map(|()| format!("Comment posted on #{}", item.number))
+                    .comment(item, &body)
+                    .map(|()| format!("Comment posted on {}", item.number_text()))
             },
         );
     }
@@ -251,7 +309,7 @@ impl Core {
                     } else {
                         "ready for review"
                     };
-                    format!("#{} is {now}", item.number)
+                    format!("{} is {now}", item.number_text())
                 })
             },
         );
@@ -271,13 +329,13 @@ impl Core {
             acting,
             pr,
             "Could not answer the thread",
-            move |github, _| {
-                github.reply_to_thread(&thread, &body)?;
+            move |github, pr| {
+                github.reply_to_thread(&pr.repo, pr.number, &thread, &body)?;
                 if !resolve {
                     return Ok("Answer posted".to_owned());
                 }
                 github
-                    .resolve_thread(&thread)
+                    .resolve_thread(&pr.repo, pr.number, &thread)
                     .map(|()| "Answered and resolved".to_owned())
             },
         );
@@ -291,19 +349,19 @@ impl Core {
             acting,
             pr,
             "Could not resolve the thread",
-            move |github, _| {
-                github.reply_to_thread(&thread, "Fixed")?;
+            move |github, pr| {
+                github.reply_to_thread(&pr.repo, pr.number, &thread, "Fixed")?;
                 github
-                    .resolve_thread(&thread)
+                    .resolve_thread(&pr.repo, pr.number, &thread)
                     .map(|()| "Resolved as fixed".to_owned())
             },
         );
     }
 
-    /// Runs a GitHub action on `item` in the background — its button shows
-    /// it under way (`acting`) at once — then says how it went (`run`'s
-    /// message, or `failed` and why) and reads the item again where it
-    /// shows.
+    /// Runs an action on `item` on its host in the background — its button
+    /// shows it under way (`acting`) at once — then says how it went
+    /// (`run`'s message, or `failed` and why) and reads the item again
+    /// where it shows.
     fn act(
         &mut self,
         acting: Acting,
@@ -312,11 +370,11 @@ impl Core {
         run: impl FnOnce(&dyn GitHub, &GhRef) -> Result<String, PortError> + Send + 'static,
     ) {
         Arc::make_mut(&mut self.state.acting).insert(acting.clone());
-        let github = Arc::clone(&self.ports.github);
+        let hosts = self.hosts();
         let tx = self.internal_tx.clone();
         crate::jobs::spawn(move || {
-            let message =
-                run(github.as_ref(), &item).unwrap_or_else(|error| format!("{failed}: {error}"));
+            let message = run(hosts.of(&item.repo), &item)
+                .unwrap_or_else(|error| format!("{failed}: {error}"));
             let _ = tx.send(Internal::Done(item, acting, message));
         });
     }
@@ -331,7 +389,7 @@ impl Core {
         self.load_detail(item);
     }
 
-    /// Reads a pull request's changes from GitHub, as its "Files changed"
+    /// Reads a request's changes from its host, as its "Files changed"
     /// shows them (GH-3); `None` closes them.
     pub(crate) fn show_pr_diff(&mut self, item: Option<GhRef>) {
         let Some(item) = item else {
@@ -342,10 +400,11 @@ impl Core {
             pr: item.clone(),
             files: None,
         });
-        let github = Arc::clone(&self.ports.github);
+        let hosts = self.hosts();
         let tx = self.internal_tx.clone();
         crate::jobs::spawn(move || {
-            let files = github
+            let files = hosts
+                .of(&item.repo)
                 .pull_request_diff(&item.repo, item.number)
                 .map(Arc::new)
                 .map_err(|e| e.to_string());
@@ -354,14 +413,15 @@ impl Core {
     }
 
     fn load_detail(&self, item: GhRef) {
-        let github = Arc::clone(&self.ports.github);
+        let hosts = self.hosts();
         let tx = self.internal_tx.clone();
         crate::jobs::spawn(move || {
+            let host = hosts.of(&item.repo);
             let detail = match item.kind {
-                GhKind::Issue => github
+                GhKind::Issue => host
                     .issue(&item.repo, item.number)
                     .map(|i| Detail::Issue(Box::new(i))),
-                GhKind::PullRequest => github
+                GhKind::PullRequest => host
                     .pull_request_by_number(&item.repo, item.number)
                     .map(|pr| Detail::PullRequest(Box::new(pr))),
             };
@@ -386,6 +446,11 @@ impl Core {
             }
             Internal::Fetched(dir) => self.refresh_folder(dir),
             Internal::Pr(dir, pr) => self.folder_pr_read(dir, pr.map(|pr| *pr)),
+            Internal::BranchChecks(dir, checks) => self.branch_checks_read(dir, checks),
+            Internal::ProjectRepos(repos) => {
+                self.state.project_repos = Arc::new(repos);
+                self.refresh_lists();
+            }
             Internal::WorkingTree {
                 conversation,
                 seq,
@@ -395,7 +460,7 @@ impl Core {
                 main,
                 came,
             } => self.working_tree_found((conversation, seq), flow, dir, (root, main), came),
-            Internal::Lists(Ok((issues, prs))) => self.lists_read(issues, prs),
+            Internal::Lists(Ok((issues, prs, error))) => self.lists_read(issues, prs, error),
             Internal::Lists(Err(error)) => self.state.github_error = Some(error),
             Internal::Done(item, acting, message) => {
                 Arc::make_mut(&mut self.state.acting).remove(&acting);
@@ -486,6 +551,9 @@ impl Core {
             .collect()
     }
 }
+
+/// My issues and requests, with why a host in use could not give its own.
+pub(crate) type Lists = (Vec<Issue>, Vec<PullRequest>, Option<String>);
 
 /// Git state kept per folder.
 pub(crate) type GitMap = Arc<HashMap<PathBuf, GitView>>;

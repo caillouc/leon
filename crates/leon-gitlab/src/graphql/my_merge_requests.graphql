@@ -1,0 +1,3 @@
+query {
+  currentUser { authoredMergeRequests(state: opened, first: 100, sort: UPDATED_DESC) { nodes { ...mr } } }
+}

@@ -28,11 +28,12 @@ impl Core {
             Arc::clone(&self.ports.catalog),
             self.ports.app_tools.clone(),
         );
-        let (backends, git, github) = (
+        let (backends, git, hosts) = (
             Arc::clone(&self.ports.backends),
             Arc::clone(&self.ports.git),
-            Arc::clone(&self.ports.github),
+            self.hosts(),
         );
+        let projects = Arc::clone(&self.state.projects);
         let tx = self.internal_tx.clone();
         crate::jobs::spawn(move || {
             let mut leon = about();
@@ -44,7 +45,14 @@ impl Core {
             }];
             sections.extend(backends.doctor());
             sections.push(git.doctor());
-            sections.push(github.doctor());
+            // A host's CLI is needed only while a project is on it
+            // (DOCTOR-1): read from the projects' `origin` here, as the
+            // first run may come before the core read them.
+            let repos = hosts.repos(git.as_ref(), &projects);
+            let used = crate::hosts::used(repos.values());
+            for host in leon_domain::Host::ALL {
+                sections.push(hosts.get(host).doctor(used.contains(&host)));
+            }
             let _ = tx.send(Internal::Doctor(sections));
         });
     }

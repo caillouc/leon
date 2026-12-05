@@ -1,0 +1,5 @@
+query($path: ID!, $branch: String!) {
+  project(fullPath: $path) { pipelines(ref: $branch, first: 1) { nodes {
+    jobs(retried: false) { nodes { name status allowFailure webPath } }
+  } } }
+}

@@ -1,0 +1,9 @@
+fragment mr on MergeRequest {
+  iid title webUrl state draft conflicts sourceBranch targetBranch
+  author { username }
+  labels { nodes { title color } }
+  headPipeline { status }
+  approvedBy { nodes { username } }
+  reviewers { nodes { username } }
+  diffStatsSummary { additions deletions }
+}

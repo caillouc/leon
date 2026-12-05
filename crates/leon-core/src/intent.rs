@@ -189,6 +189,8 @@ pub enum Intent {
     SaveSettings(leon_domain::Settings),
     /// Ask Copilot to review a pull request (GH-5).
     RequestCopilotReview(leon_domain::GhRef),
+    /// Approve a merge request (GL-2).
+    Approve(leon_domain::GhRef),
     /// Comment on a pull request or an issue (GH-6).
     Comment(leon_domain::GhRef, String),
     /// Mark a pull request as a draft (`true`) or ready for review (GH-7).

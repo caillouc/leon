@@ -43,6 +43,7 @@ fn recorded_open_pull_request() {
             },
         ],
         reviewers: vec!["reviewer-a".into(), "copilot-pull-request-reviewer".into()],
+        approved_by: vec![],
         comments: vec![],
         rollup: None,
         body: String::new(),
@@ -264,6 +265,7 @@ fn recorded_issue_on_three_boards() {
         labels: vec![],
         updated_at: 1_794_237_768_000,
         status: Some(option("Backlog", 0, "GREEN")),
+        milestone: None,
         priority: Some(option("P1", 1, "RED")),
         iterations: vec![Iteration {
             field: "Sprint".into(),
@@ -412,6 +414,7 @@ fn recorded_search_issues() {
                 .to_vec(),
             updated_at: 1_794_941_023_000,
             status: None,
+            milestone: None,
             priority: None,
             iterations: vec![],
             assignees: vec![],

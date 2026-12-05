@@ -160,6 +160,7 @@ fn pr(number: u64, title: &str, state: PrState) -> PullRequest {
             },
         ],
         reviewers: vec!["copilot-pull-request-reviewer".into()],
+        approved_by: vec![],
         comments: vec![Comment {
             author: "copilot-pull-request-reviewer".into(),
             body: "The new `MAX_DELAY` cap looks right. Consider a test for attempt 0.".into(),
@@ -248,6 +249,7 @@ pub fn linked_issues() -> Arc<HashMap<leon_domain::GhRef, Issue>> {
         title: "Retry delays are not logged".into(),
         closed: true,
         status: None,
+        milestone: None,
         priority: None,
         iterations: Vec::new(),
         labels: vec![label("bug", "d73a4a")],
@@ -368,6 +370,7 @@ pub fn my_issues() -> Arc<Vec<Issue>> {
         labels,
         updated_at: crate::hours_ago(hours),
         status,
+        milestone: None,
         priority: None,
         iterations: Vec::new(),
         assignees: vec!["octocat".into()],

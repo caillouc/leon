@@ -25,8 +25,9 @@ another repository), call `set_working_directory` with its absolute path, before
 there.
 - Once the subject of the flow is clear, and when it changes, call `rename_flow` \
 with a short title.
-- Each time you create a GitHub issue or pull request, or start working on one, call \
-`link_github` with its link; when a pull request must wait for others to be merged first \
+- Each time you create a GitHub or GitLab issue, pull request or merge request, or start \
+working on one, call `link_github` with its link (or, on GitLab, `group/repo#12` for an issue, \
+`group/repo!12` for a merge request); when a pull request must wait for others to be merged first \
 (stacked pull requests, an order to merge in), or an issue for others to be closed, name them \
 in its `after` (a pull request only after pull requests, an issue only after issues); \
 `list_github` shows what is linked and the orders Leon shows, to read before changing them.
@@ -106,8 +107,8 @@ pub(crate) fn list() -> Value {
         }),
         json!({
             "name": LINK_GITHUB,
-            "description": "Link a GitHub issue or pull request to this flow: Leon then shows \
-                it in the flow's Info, with its state, labels and checks. Call it each time \
+            "description": "Link a GitHub issue or pull request, or a GitLab issue or merge \
+                request, to this flow: Leon then shows it in the flow's Info, with its state, labels and checks. Call it each time \
                 you create an issue or a pull request, or start working on one. When a pull \
                 request must wait for others to be merged first (stacked pull requests, an \
                 order to merge in), or an issue for others to be closed, give them in \
@@ -118,12 +119,13 @@ pub(crate) fn list() -> Value {
                     "url": {
                         "type": "string",
                         "description": "Its link: https://github.com/<owner>/<repo>/issues/<n> \
-                            or …/pull/<n>.",
+                            or …/pull/<n>; on GitLab its link, or <group>/<repo>#<n> for \
+                            an issue and <group>/<repo>!<n> for a merge request.",
                     },
                     "after": {
                         "type": "array",
                         "items": { "type": "string" },
-                        "description": "For a pull request, the links of the pull requests \
+                        "description": "For a pull request, the links (or GitLab references) of the pull requests \
                             to merge before it, e.g. the one a stacked pull request builds on; \
                             for an issue, the links of the issues to close before it. Never \
                             the other kind. Replaces the list given before for this one; [] \

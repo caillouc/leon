@@ -1,6 +1,8 @@
-//! GitHub objects Leon shows (NAV-6, GH-*), independent of the API.
+//! Pull requests and issues Leon shows (NAV-6, GH-*, GL-1), independent of
+//! the API and of their host: a GitLab merge request is a `PullRequest`
+//! too, named with GitLab's own words on screen (I49).
 
-use crate::Iteration;
+use crate::{Host, Iteration};
 
 /// State of a pull request (NAV-6), ordered from the most active: open,
 /// draft, merged, closed.
@@ -68,7 +70,7 @@ pub enum GhKind {
 pub struct GhRef {
     /// Issue or pull request.
     pub kind: GhKind,
-    /// `owner/name`.
+    /// `owner/name` on GitHub, `<host>/<group>/…/<name>` on GitLab.
     pub repo: String,
     /// Number.
     pub number: u64,
@@ -93,14 +95,28 @@ impl GhRef {
         }
     }
 
-    /// `owner/name#12`.
+    /// The host its repository is on (HOST-1).
+    pub fn host(&self) -> Host {
+        Host::of(&self.repo)
+    }
+
+    /// `#12`, or `!12` for a GitLab merge request.
+    pub fn number_text(&self) -> String {
+        let sign = match self.kind {
+            GhKind::Issue => '#',
+            GhKind::PullRequest => self.host().request_sign(),
+        };
+        format!("{sign}{}", self.number)
+    }
+
+    /// `owner/name#12`; `gitlab.com/group/name!12` for a merge request.
     pub fn text(&self) -> String {
-        format!("{}#{}", self.repo, self.number)
+        format!("{}{}", self.repo, self.number_text())
     }
 
     /// `name#12`, as the UI shows it: the repository without its owner.
     pub fn short(&self) -> String {
-        format!("{}#{}", repo_name(&self.repo), self.number)
+        format!("{}{}", repo_name(&self.repo), self.number_text())
     }
 
     /// The issue `owner/name#12` names.
@@ -110,14 +126,97 @@ impl GhRef {
         Some(Self::issue(repo, number.parse().ok()?))
     }
 
-    /// The issue or pull request a GitHub page's address names:
-    /// `https://github.com/owner/name/issues/12` or `…/pull/12`, with or
-    /// without a tab, a query or an anchor after it.
+    /// Its page on its host.
+    pub fn url(&self) -> String {
+        match (self.host(), self.kind) {
+            (Host::GitHub, GhKind::PullRequest) => {
+                format!("https://github.com/{}/pull/{}", self.repo, self.number)
+            }
+            (Host::GitHub, GhKind::Issue) => {
+                format!("https://github.com/{}/issues/{}", self.repo, self.number)
+            }
+            (Host::GitLab, GhKind::PullRequest) => {
+                format!("https://{}/-/merge_requests/{}", self.repo, self.number)
+            }
+            (Host::GitLab, GhKind::Issue) => {
+                format!("https://{}/-/issues/{}", self.repo, self.number)
+            }
+        }
+    }
+
+    /// What an agent names (GL-4): a link to an issue or a request, see
+    /// [`Self::from_url`], or a GitLab reference, `group/repo!12` for a merge
+    /// request and `group/repo#12` for an issue. Its repository is written
+    /// as Leon does (`gitlab.com/group/repo`) or as GitLab does
+    /// (`group/repo`), then looked for among `gitlab`, the GitLab
+    /// repositories Leon knows, else taken on gitlab.com for a merge request
+    /// or a subgroup's. `owner/name#12` alone does not say whether it is a
+    /// GitHub issue or pull request: `None`.
+    pub fn from_reference(text: &str, gitlab: &[&str]) -> Option<Self> {
+        let text = text.trim();
+        if let Some(found) = Self::from_url(text) {
+            return Some(found);
+        }
+        let (repo, kind, number) = if let Some((repo, number)) = text.rsplit_once('!') {
+            (repo, GhKind::PullRequest, number)
+        } else {
+            let (repo, number) = text.rsplit_once('#')?;
+            (repo, GhKind::Issue, number)
+        };
+        let number = number.parse().ok()?;
+        let parts = repo.split('/').count();
+        if parts < 2
+            || repo
+                .split('/')
+                .any(|p| p.is_empty() || p.contains(char::is_whitespace))
+        {
+            return None;
+        }
+        let qualified = parts >= 3 && repo.split('/').next().is_some_and(|h| h.contains('.'));
+        let known = gitlab.iter().find(|known| {
+            known
+                .split_once('/')
+                .is_some_and(|(_, path)| path.eq_ignore_ascii_case(repo))
+        });
+        let repo = match known {
+            _ if qualified => repo.to_owned(),
+            Some(known) => (*known).to_owned(),
+            None if kind == GhKind::PullRequest || parts >= 3 => format!("gitlab.com/{repo}"),
+            None => return None,
+        };
+        Some(Self { kind, repo, number })
+    }
+
+    /// The issue or pull request a page's address names: on GitHub
+    /// `https://github.com/owner/name/issues/12` or `…/pull/12`, on a GitLab
+    /// `https://<host>/<group>/…/<name>/-/issues/12` or
+    /// `…/-/merge_requests/12`; with or without a tab, a query or an anchor
+    /// after it.
     pub fn from_url(url: &str) -> Option<Self> {
         let rest = url
-            .strip_prefix("https://github.com/")
-            .or_else(|| url.strip_prefix("http://github.com/"))?;
+            .strip_prefix("https://")
+            .or_else(|| url.strip_prefix("http://"))?;
         let rest = rest.split(['?', '#']).next()?;
+        if let Some(rest) = rest.strip_prefix("github.com/") {
+            return Self::from_github_path(rest);
+        }
+        let (repo, item) = rest.split_once("/-/")?;
+        let mut parts = item.split('/');
+        let (kind, number) = (parts.next()?, parts.next()?.parse().ok()?);
+        if Host::of(repo) != Host::GitLab || repo.split('/').any(str::is_empty) {
+            return None;
+        }
+        match kind {
+            // GitLab gives an issue's page as a work item's (recorded
+            // 2026-12-05, gitlab.com).
+            "issues" | "work_items" => Some(Self::issue(repo, number)),
+            "merge_requests" => Some(Self::pull_request(repo, number)),
+            _ => None,
+        }
+    }
+
+    /// `owner/name/issues/12` or `owner/name/pull/12`, and what follows.
+    fn from_github_path(rest: &str) -> Option<Self> {
         let mut parts = rest.split('/');
         let (owner, name, kind, number) =
             (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
@@ -134,8 +233,8 @@ impl GhRef {
     }
 }
 
-/// A repository's name without its owner: `api` for `acme/api`, as the UI
-/// shows it.
+/// A repository's name without its owner or group: `api` for `acme/api` and
+/// `gitlab.com/acme/api`, as the UI shows it.
 pub fn repo_name(repo: &str) -> &str {
     repo.rsplit_once('/').map_or(repo, |(_, name)| name)
 }
@@ -198,6 +297,8 @@ pub struct PullRequest {
     pub rollup: Option<CheckState>,
     /// Requested or past reviewers, by login.
     pub reviewers: Vec<String>,
+    /// Who approved it, by login (GL-2); GitHub's are not read.
+    pub approved_by: Vec<String>,
     /// Comments, oldest first.
     pub comments: Vec<Comment>,
     /// Markdown description. Read with the pull request alone (details).
@@ -219,7 +320,8 @@ pub struct PullRequest {
 /// A review thread on a pull request's code, not resolved yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewThread {
-    /// GitHub's node id, to answer or resolve it (GH-8).
+    /// Its id on its host (GitHub's node id, GitLab's discussion id), to
+    /// answer or resolve it (GH-8).
     pub id: String,
     /// The user may resolve it.
     pub can_resolve: bool,
@@ -271,6 +373,8 @@ pub struct Issue {
     pub status: Option<BoardOption>,
     /// Its "Priority" on the board, if any.
     pub priority: Option<BoardOption>,
+    /// Its milestone on GitLab, if any (GL-3).
+    pub milestone: Option<String>,
     /// The iterations it is planned in, one per iteration field.
     pub iterations: Vec<Iteration>,
     /// Assignees, by login. Read with the issue alone (details).
@@ -301,15 +405,23 @@ pub fn issues_by_status(issues: &[Issue]) -> Vec<(Option<&BoardOption>, Vec<&Iss
     groups
 }
 
+/// Pull requests or issues grouped by repository (GH-3, GL-3),
+/// repositories by name, each keeping the order given.
+pub fn by_repo<'a, T>(
+    items: &'a [T],
+    repo: impl Fn(&'a T) -> &'a str,
+) -> Vec<(&'a str, Vec<&'a T>)> {
+    let mut groups: std::collections::BTreeMap<&str, Vec<&T>> = std::collections::BTreeMap::new();
+    for item in items {
+        groups.entry(repo(item)).or_default().push(item);
+    }
+    groups.into_iter().collect()
+}
+
 /// Pull requests grouped by repository (GH-3), repositories by name, each
 /// keeping the order given.
 pub fn prs_by_repo(prs: &[PullRequest]) -> Vec<(&str, Vec<&PullRequest>)> {
-    let mut groups: std::collections::BTreeMap<&str, Vec<&PullRequest>> =
-        std::collections::BTreeMap::new();
-    for pr in prs {
-        groups.entry(pr.repo.as_str()).or_default().push(pr);
-    }
-    groups.into_iter().collect()
+    by_repo(prs, |pr| &pr.repo)
 }
 
 #[cfg(test)]
@@ -353,6 +465,110 @@ mod tests {
         }
     }
 
+    #[test]
+    fn gitlab_addresses_name_issues_and_merge_requests() {
+        use super::GhRef;
+        let cases = [
+            (
+                "https://gitlab.com/acme/api/-/merge_requests/7/diffs",
+                Some(GhRef::pull_request("gitlab.com/acme/api", 7)),
+            ),
+            (
+                "https://gitlab.example.com/acme/platform/api/-/issues/12#note_3",
+                Some(GhRef::issue("gitlab.example.com/acme/platform/api", 12)),
+            ),
+            (
+                "https://gitlab.com/acme/api/-/work_items/4",
+                Some(GhRef::issue("gitlab.com/acme/api", 4)),
+            ),
+            ("https://gitlab.com/acme/api/-/pipelines/7", None),
+            ("https://gitlab.com/acme/-/issues/7", None),
+            ("https://gitlab.com/acme/api/-/merge_requests/new", None),
+        ];
+        for (url, expected) in cases {
+            assert_eq!(GhRef::from_url(url), expected, "{url}");
+        }
+    }
+
+    /// GL-4: what an agent may give `link_github`.
+    #[test]
+    fn agents_name_gitlab_items_by_reference() {
+        use super::GhRef;
+        let known = ["gitlab.example.com/team/api", "gitlab.com/acme/web"];
+        let cases = [
+            // Written as Leon does: its host first.
+            (
+                "gitlab.com/acme/api!12",
+                Some(GhRef::pull_request("gitlab.com/acme/api", 12)),
+            ),
+            (
+                "gitlab.example.com/team/api#3",
+                Some(GhRef::issue("gitlab.example.com/team/api", 3)),
+            ),
+            // Written as GitLab does: a repository Leon knows, any case.
+            (
+                "team/api!4",
+                Some(GhRef::pull_request("gitlab.example.com/team/api", 4)),
+            ),
+            (" Acme/Web#5 ", Some(GhRef::issue("gitlab.com/acme/web", 5))),
+            // Unknown: a merge request or a subgroup's is on gitlab.com.
+            (
+                "group/repo!12",
+                Some(GhRef::pull_request("gitlab.com/group/repo", 12)),
+            ),
+            (
+                "group/sub/repo#12",
+                Some(GhRef::issue("gitlab.com/group/sub/repo", 12)),
+            ),
+            // `owner/name#12` alone: GitHub's issue or pull request, unknown.
+            ("owner/name#12", None),
+            // Links stay links.
+            (
+                "https://github.com/acme/api/pull/7",
+                Some(GhRef::pull_request("acme/api", 7)),
+            ),
+            ("api!12", None),
+            ("group/repo!x", None),
+            ("group//repo!1", None),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(GhRef::from_reference(text, &known), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn each_host_writes_its_items_its_own_way() {
+        use super::GhRef;
+        let mr = GhRef::pull_request("gitlab.com/acme/api", 12);
+        assert_eq!(
+            (mr.text(), mr.short(), mr.url()),
+            (
+                "gitlab.com/acme/api!12".to_owned(),
+                "api!12".to_owned(),
+                "https://gitlab.com/acme/api/-/merge_requests/12".to_owned()
+            )
+        );
+        let issue = GhRef::issue("gitlab.com/acme/api", 3);
+        assert_eq!(
+            (issue.short(), issue.url()),
+            (
+                "api#3".to_owned(),
+                "https://gitlab.com/acme/api/-/issues/3".to_owned()
+            )
+        );
+        assert_eq!(GhRef::issue_from_text(&issue.text()), Some(issue));
+        let pr = GhRef::pull_request("acme/api", 7);
+        assert_eq!(
+            (pr.text(), pr.url()),
+            (
+                "acme/api#7".to_owned(),
+                "https://github.com/acme/api/pull/7".to_owned()
+            )
+        );
+        assert_eq!(GhRef::from_url(&pr.url()), Some(pr));
+        assert_eq!(GhRef::from_url(&mr.url()), Some(mr));
+    }
+
     use super::{
         BoardOption, Check, CheckState, Issue, PrState, PullRequest, issues_by_status, prs_by_repo,
     };
@@ -393,6 +609,7 @@ mod tests {
                 })
                 .collect(),
             reviewers: vec![],
+            approved_by: vec![],
             comments: vec![],
             body: String::new(),
             threads: vec![],
@@ -449,6 +666,7 @@ mod tests {
                 order,
                 color: None,
             }),
+            milestone: None,
             priority: None,
             iterations: vec![],
             assignees: vec![],
@@ -456,6 +674,7 @@ mod tests {
             comments: vec![],
         };
         let urgent = |number, status| Issue {
+            milestone: None,
             priority: Some(BoardOption {
                 name: "P0".into(),
                 order: 0,

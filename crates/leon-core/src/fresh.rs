@@ -1,4 +1,4 @@
-//! Keeping what Leon shows of GitHub up to date (CTX-1, GH-3): a pull
+//! Keeping what Leon shows of each host up to date (CTX-1, GH-3, HOST-5): a pull
 //! request read anywhere (its details, a folder's branch, a link, my list)
 //! replaces every copy Leon keeps of it, and the flow looked at is read
 //! again often while its checks run.
@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use leon_domain::{CheckState, FlowId, GhRef, Issue, PullRequest};
+use leon_domain::{Check, CheckState, FlowId, GhRef, Issue, PullRequest};
 
 use crate::app::Core;
 use crate::snapshot::Detail;
@@ -48,6 +48,9 @@ impl Core {
             Some(pr) => {
                 self.fresh_pr(&pr);
                 Arc::make_mut(&mut self.state.prs).insert(dir.clone(), pr);
+                if self.state.branch_checks.contains_key(&dir) {
+                    Arc::make_mut(&mut self.state.branch_checks).remove(&dir);
+                }
             }
             None => {
                 Arc::make_mut(&mut self.state.prs).remove(&dir);
@@ -59,14 +62,32 @@ impl Core {
         }
     }
 
-    /// My issues and pull requests, just read (GH-2, GH-3).
-    pub(crate) fn lists_read(&mut self, issues: Vec<Issue>, prs: Vec<PullRequest>) {
+    /// The latest checks of folder `dir`'s branch, which has no request
+    /// (HOST-5); none forgets them.
+    pub(crate) fn branch_checks_read(&mut self, dir: PathBuf, checks: Vec<Check>) {
+        if checks.is_empty() {
+            if self.state.branch_checks.contains_key(&dir) {
+                Arc::make_mut(&mut self.state.branch_checks).remove(&dir);
+            }
+        } else if self.state.branch_checks.get(&dir) != Some(&checks) {
+            Arc::make_mut(&mut self.state.branch_checks).insert(dir, checks);
+        }
+    }
+
+    /// My issues and pull requests, just read (GH-2, GH-3, GL-3), with why
+    /// a host in use could not give its own.
+    pub(crate) fn lists_read(
+        &mut self,
+        issues: Vec<Issue>,
+        prs: Vec<PullRequest>,
+        error: Option<String>,
+    ) {
         self.state.my_issues = Arc::new(issues);
         for pr in &prs {
             self.fresh_pr(pr);
         }
         self.state.my_prs = Arc::new(prs);
-        self.state.github_error = None;
+        self.state.github_error = error;
     }
 
     /// Reads again the pull requests and links of flow `id`.
@@ -87,17 +108,21 @@ impl Core {
     }
 
     /// Between two full refreshes: the flow looked at is read again while
-    /// one of its pull requests' checks still runs, so its count moves.
+    /// one of its pull requests' checks, or a branch's (HOST-5), still runs,
+    /// so its count moves.
     pub(crate) fn quick_refresh(&mut self) {
         let Some(id) = self.viewing else { return };
         let links = self.links_of(id);
-        let running = self
-            .state
-            .folders_of(id)
+        let folders = self.state.folders_of(id);
+        let running = folders
             .iter()
             .filter_map(|f| self.state.prs.get(f))
             .chain(links.iter().filter_map(|l| self.state.linked_prs.get(l)))
-            .any(|pr| pr.checks_state() == Some(CheckState::Pending));
+            .any(|pr| pr.checks_state() == Some(CheckState::Pending))
+            || folders
+                .iter()
+                .filter_map(|f| self.state.branch_checks.get(f))
+                .any(|checks| checks.iter().any(|c| c.state == CheckState::Pending));
         if running {
             self.refresh_flow_github(id);
         }

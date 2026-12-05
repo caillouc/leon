@@ -654,27 +654,51 @@ pub trait Git: Send + Sync + 'static {
     fn fetch(&self, dir: &Path, branch: &str) -> Result<(), PortError>;
     /// Doctor: git installed and its version. Blocks.
     fn doctor(&self) -> DoctorSection;
-    /// `owner/name` of the GitHub repository `origin` points to, if any.
-    fn github_repo(&self, dir: &Path) -> Option<String>;
+    /// The URL of its `origin` remote, if any (HOST-1).
+    fn origin(&self, dir: &Path) -> Option<String>;
     /// Root of the working tree — a repository or one of its worktrees —
     /// holding `path`, a file or a folder that may be gone (deleted);
     /// `None` outside a repository (CTX-2).
     fn working_tree(&self, path: &Path) -> Option<PathBuf>;
 }
 
-/// Talks to GitHub with the user's own login (P7). Calls may block.
+/// Talks to one repository host with the user's own login (P7, HOST-1):
+/// GitHub through `gh`, GitLab through `glab`. A request is a pull request
+/// or a merge request; an action one host alone has (a Copilot review, an
+/// approval) fails on the other by default (I49). Calls may block.
 pub trait GitHub: Send + Sync + 'static {
-    /// The pull request whose head is `branch` in the repository at `dir`
-    /// (NAV-6, GH-1), open ones first; `None` when there is none.
-    fn pull_request(&self, dir: &Path, branch: &str) -> Result<Option<PullRequest>, PortError>;
-    /// Open issues assigned to the user (GH-2).
+    /// Whether a remote on `host` (a host name) is on this service: for
+    /// GitLab, one its CLI is logged in to, which may block once to ask it.
+    /// github.com needs no asking.
+    fn is_host(&self, host: &str) -> bool {
+        let _ = host;
+        false
+    }
+    /// The request whose head is `branch` in the repository at `dir`, `repo`
+    /// when Leon read it from `origin` (NAV-6, GH-1), open ones first;
+    /// `None` when there is none.
+    fn pull_request(
+        &self,
+        dir: &Path,
+        repo: Option<&str>,
+        branch: &str,
+    ) -> Result<Option<PullRequest>, PortError>;
+    /// The latest pipeline's jobs or checks of `branch`, in the repository
+    /// at `dir` (`repo` as for [`Self::pull_request`]); empty without any
+    /// (HOST-5).
+    fn branch_checks(
+        &self,
+        dir: &Path,
+        repo: Option<&str>,
+        branch: &str,
+    ) -> Result<Vec<leon_domain::Check>, PortError>;
+    /// Open issues assigned to the user (GH-2, GL-3).
     fn my_issues(&self) -> Result<Vec<Issue>, PortError>;
-    /// Open pull requests the user opened (GH-3).
+    /// Open requests the user opened (GH-3).
     fn my_pull_requests(&self) -> Result<Vec<PullRequest>, PortError>;
-    /// One pull request with its checks, reviewers and comments (GH-3).
+    /// One request with its checks, reviewers and comments (GH-3).
     fn pull_request_by_number(&self, repo: &str, number: u64) -> Result<PullRequest, PortError>;
-    /// A pull request's changes as GitHub's "Files changed" shows them
-    /// (GH-3).
+    /// A request's changes as its host shows them (GH-3).
     fn pull_request_diff(
         &self,
         repo: &str,
@@ -682,19 +706,42 @@ pub trait GitHub: Send + Sync + 'static {
     ) -> Result<Vec<leon_domain::FileDiff>, PortError>;
     /// One issue with its board fields, assignees, body and comments (GH-2).
     fn issue(&self, repo: &str, number: u64) -> Result<Issue, PortError>;
-    /// Asks Copilot to review a pull request (GH-5).
-    fn request_copilot_review(&self, repo: &str, number: u64) -> Result<(), PortError>;
-    /// Posts a comment on a pull request or an issue (GH-6).
-    fn comment(&self, repo: &str, number: u64, body: &str) -> Result<(), PortError>;
-    /// Marks a pull request as a draft (`true`) or ready for review (GH-7).
+    /// Asks Copilot to review a pull request (GH-5): GitHub's alone.
+    fn request_copilot_review(&self, repo: &str, number: u64) -> Result<(), PortError> {
+        let _ = (repo, number);
+        Err(PortError::new(
+            "requesting a Copilot review",
+            "only on GitHub",
+        ))
+    }
+    /// Approves a merge request (GL-2): GitLab's alone.
+    fn approve(&self, repo: &str, number: u64) -> Result<(), PortError> {
+        let _ = (repo, number);
+        Err(PortError::new("approving", "only on GitLab"))
+    }
+    /// Posts a comment on a request or an issue (GH-6).
+    fn comment(&self, item: &leon_domain::GhRef, body: &str) -> Result<(), PortError>;
+    /// Marks a request as a draft (`true`) or ready for review (GH-7).
     fn set_draft(&self, repo: &str, number: u64, draft: bool) -> Result<(), PortError>;
-    /// Answers a review thread, by its node id (GH-8).
-    fn reply_to_thread(&self, thread: &str, body: &str) -> Result<(), PortError>;
-    /// Resolves a review thread, by its node id (GH-8).
-    fn resolve_thread(&self, thread: &str) -> Result<(), PortError>;
+    /// Answers review thread `thread` (its id) of request `number` (GH-8).
+    fn reply_to_thread(
+        &self,
+        repo: &str,
+        number: u64,
+        thread: &str,
+        body: &str,
+    ) -> Result<(), PortError>;
+    /// Resolves review thread `thread` of request `number` (GH-8).
+    fn resolve_thread(&self, repo: &str, number: u64, thread: &str) -> Result<(), PortError>;
     /// The latest release of `repo` (`owner/name`), drafts and
-    /// pre-releases left out (DOCTOR-3).
-    fn latest_release(&self, repo: &str) -> Result<leon_domain::Release, PortError>;
+    /// pre-releases left out (DOCTOR-3): Leon's own, on GitHub.
+    fn latest_release(&self, repo: &str) -> Result<leon_domain::Release, PortError> {
+        let _ = repo;
+        Err(PortError::new(
+            "reading Leon's latest release",
+            "only on GitHub",
+        ))
+    }
     /// Downloads file `name` of release `version` of `repo` into `dir` and
     /// returns its path (DOCTOR-3). Blocks.
     fn download_release(
@@ -703,9 +750,14 @@ pub trait GitHub: Send + Sync + 'static {
         version: &str,
         name: &str,
         dir: &Path,
-    ) -> Result<PathBuf, PortError>;
-    /// Doctor: `gh` installed, its version, logged in. Blocks.
-    fn doctor(&self) -> DoctorSection;
+    ) -> Result<PathBuf, PortError> {
+        let _ = (repo, version, name, dir);
+        Err(PortError::new("downloading Leon", "only on GitHub"))
+    }
+    /// Doctor: its CLI installed, its version, logged in; missing or logged
+    /// out is a problem only while one of the user's projects is on this
+    /// host (`needed`, DOCTOR-1). Blocks.
+    fn doctor(&self, needed: bool) -> DoctorSection;
 }
 
 /// The user's editors, where files and worktrees open (GIT-7).

@@ -1,0 +1,9 @@
+query($path: ID!, $iid: String!) {
+  project(fullPath: $path) { issue(iid: $iid) {
+    iid title webUrl state updatedAt description
+    labels { nodes { title color } }
+    milestone { title }
+    assignees { nodes { username } }
+    notes(first: 100) { nodes { body system author { username } createdAt } }
+  } }
+}

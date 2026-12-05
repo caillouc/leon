@@ -105,6 +105,8 @@ pub(crate) struct State {
     pub git: crate::repo::GitMap,
     /// The pull request of each folder's branch (NAV-6, CTX-2).
     pub prs: Arc<HashMap<PathBuf, leon_domain::PullRequest>>,
+    /// The latest checks of each folder's branch without a request (HOST-5).
+    pub branch_checks: Arc<HashMap<PathBuf, Vec<leon_domain::Check>>>,
     /// The issues and pull requests linked to flows, as GitHub last gave
     /// them (CTX-2).
     pub linked_issues: Arc<HashMap<GhRef, leon_domain::Issue>>,
@@ -388,6 +390,7 @@ impl State {
             notifications: Arc::clone(&self.notifications),
             git: Arc::clone(&self.git),
             prs: Arc::clone(&self.prs),
+            branch_checks: Arc::clone(&self.branch_checks),
             linked_issues: Arc::clone(&self.linked_issues),
             linked_prs: Arc::clone(&self.linked_prs),
             my_issues: Arc::clone(&self.my_issues),

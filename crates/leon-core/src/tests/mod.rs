@@ -5,6 +5,7 @@ mod archive;
 mod editor;
 mod folders;
 mod held;
+mod hosts;
 mod questions;
 mod repo;
 mod reviewed;
@@ -470,6 +471,7 @@ fn ports(storage: Arc<dyn Storage>, backends: Arc<dyn Backends>) -> Ports {
         catalog: Arc::new(FakeCatalog),
         git: Arc::new(repo::FakeGit::default()),
         github: Arc::new(repo::FakeGitHub::default()),
+        gitlab: Arc::new(hosts::MissingHost(leon_domain::Host::GitLab)),
         app_tools: Some(Arc::new(agents::FakeTools)),
         shared_tools: Arc::new(tools::FakeShared::default()),
         config: Arc::new(tools::FakeConfig::default()),

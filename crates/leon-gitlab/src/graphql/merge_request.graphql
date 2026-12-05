@@ -1,0 +1,6 @@
+query($path: ID!, $branch: String!) {
+  project(fullPath: $path) {
+    repository { rootRef }
+    mergeRequests(sourceBranches: [$branch], first: 5, sort: CREATED_DESC) { nodes { ...mr ...mrDetails } }
+  }
+}

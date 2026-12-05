@@ -6,6 +6,9 @@
 /// The pull requests of one head branch, with their details; `gh`
 /// fills `{owner}` and `{repo}` from the folder it runs in.
 const PULL_REQUEST: &str = include_str!("graphql/pull_request.graphql");
+/// The checks of a branch's last commit (HOST-5); `gh` fills `{owner}`
+/// and `{repo}` from the folder it runs in.
+const BRANCH_CHECKS: &str = include_str!("graphql/branch_checks.graphql");
 /// One pull request by number, with its details.
 const PULL_REQUEST_NUMBER: &str = include_str!("graphql/pull_request_number.graphql");
 /// One issue by number, with assignees, body and comments.
@@ -47,6 +50,23 @@ pub(crate) fn pull_request(branch: &str) -> Vec<String> {
         &format!("branch={branch}"),
         "-f",
         &format!("query={PULL_REQUEST}{PR_FIELDS}{PR_DETAILS}"),
+    ])
+}
+
+/// `gh api graphql` for the checks of `branch`'s last commit, run in the
+/// repository's folder (HOST-5).
+pub(crate) fn branch_checks(branch: &str) -> Vec<String> {
+    owned([
+        "api",
+        "graphql",
+        "-F",
+        "owner={owner}",
+        "-F",
+        "name={repo}",
+        "-f",
+        &format!("branch=refs/heads/{branch}"),
+        "-f",
+        &format!("query={BRANCH_CHECKS}"),
     ])
 }
 

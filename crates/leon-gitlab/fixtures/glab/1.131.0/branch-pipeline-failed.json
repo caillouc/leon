@@ -1,0 +1,22 @@
+{
+  "data": {
+    "project": {
+      "pipelines": {
+        "nodes": [
+          {
+            "jobs": {
+              "nodes": [
+                {
+                  "name": "test",
+                  "status": "FAILED",
+                  "allowFailure": false,
+                  "webPath": "/acme/repo-8/-/jobs/1002"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  }
+}

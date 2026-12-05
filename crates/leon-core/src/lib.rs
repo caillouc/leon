@@ -15,6 +15,7 @@ mod events;
 mod folders;
 mod fresh;
 mod held;
+mod hosts;
 mod idle;
 mod intent;
 pub mod ipc;

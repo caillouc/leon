@@ -26,6 +26,7 @@ leon-backends = { path = "crates/leon-backends" }
 leon-catalog = { path = "crates/leon-catalog" }
 leon-git = { path = "crates/leon-git" }
 leon-github = { path = "crates/leon-github" }
+leon-gitlab = { path = "crates/leon-gitlab" }
 leon-app-tools = { path = "crates/leon-app-tools" }
 
 # UI (P1): pinned to one exact snapshot; only `leon-ui` may use them.

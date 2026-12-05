@@ -83,6 +83,7 @@ fn app(started: Instant, log: Option<std::path::PathBuf>) -> anyhow::Result<()> 
         catalog: Arc::new(leon_catalog::AgentFiles::new(home, sources)),
         git: Arc::new(leon_git::GitCli::new(login_path)),
         github: Arc::new(leon_github::GhCli::new(login_path)),
+        gitlab: Arc::new(leon_gitlab::GlabCli::new(login_path)),
         app_tools: Some(Arc::new(leon_app_tools::LocalTools::new(
             exe.clone(),
             socket.clone(),
