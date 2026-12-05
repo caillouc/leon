@@ -71,15 +71,17 @@ pub fn map(title: &str, w: &ProjectWorkspace, here: (&[Binding], ProjectId)) -> 
     end.push(NOTE.to_owned());
     let lessons = lessons(w, |_| true);
     let room = MAP_LINES.saturating_sub(1 + 2 + end.len());
-    // The members shrink first, form by form, then the oldest lessons go.
+    // The members go to one line each first, then the oldest lessons go;
+    // only when the members alone still do not fit are they given by group.
     let mut form = Form::Full;
     let mut lines = members(w, here, form);
-    for smaller in [Form::Line, Form::Groups] {
-        if lines.len() + listed(lessons.len()) <= room {
-            break;
-        }
-        form = smaller;
+    if lines.len() + listed(lessons.len()) > room {
+        form = Form::Line;
         lines = members(w, here, form);
+        if lines.len() > room {
+            form = Form::Groups;
+            lines = members(w, here, form);
+        }
     }
     let mut left_out = match form {
         Form::Full => Vec::new(),

@@ -170,18 +170,29 @@ fn crowd(members: usize, group: usize, lessons: usize) -> ProjectWorkspace {
     w
 }
 
+/// The members go to one line each, then the oldest lessons go, and only
+/// when the members alone do not fit are they given by group (PW-11).
 #[test]
 fn the_map_shrinks_by_itself_within_its_budget() {
     let line = "what each member owns and uses";
     let groups = "each member's own line: they are given by group";
-    let cases: [(&str, ProjectWorkspace, Vec<&str>); 5] = [
+    let cases: [(&str, ProjectWorkspace, Vec<&str>); 6] = [
         ("all of it", crowd(5, 0, 3), vec![]),
         ("one line per member", crowd(20, 0, 5), vec![line]),
-        ("one line per group", crowd(70, 10, 5), vec![groups]),
         (
-            "the oldest lessons go",
-            crowd(70, 10, 80),
-            vec![groups, "the 18 oldest lessons"],
+            "the oldest lessons go before the members are grouped",
+            crowd(40, 10, 80),
+            vec![line, "the 51 oldest lessons"],
+        ),
+        (
+            "one line per group once one line each does not fit",
+            crowd(80, 10, 5),
+            vec![groups],
+        ),
+        (
+            "grouped, and the oldest lessons go",
+            crowd(80, 10, 80),
+            vec![groups, "the 19 oldest lessons"],
         ),
         (
             "past a group per line, the groups are counted",
@@ -195,10 +206,11 @@ fn the_map_shrinks_by_itself_within_its_budget() {
         assert!(lines <= MAP_LINES, "{case}: {lines} lines");
         assert_eq!(given.left_out, left, "{case}");
     }
-    // The newest lessons stay.
-    let given = map("Crowd", &crowd(70, 10, 80), (&[], LEAGUE));
+    // The newest lessons stay, beside a line per member.
+    let given = map("Crowd", &crowd(40, 10, 80), (&[], LEAGUE));
     assert!(given.text.contains("- Lesson 79."));
-    assert!(!given.text.contains("- Lesson 17."));
+    assert!(given.text.contains("- Lesson 51."));
+    assert!(!given.text.contains("- Lesson 50."));
 }
 
 #[test]

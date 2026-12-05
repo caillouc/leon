@@ -681,8 +681,10 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   core's blocking pool only when the folder is in no bound one); the
   deepest place wins. Each text stays within its budget, 75 and 20 lines
   (`MAP_LINES`, `MEMBER_LINES`): the map gives its members four lines
-  each, else one, else one per group, then leaves out the oldest lessons
-  (past one line per group, the last groups are only counted); a member's
+  each, else one, then leaves out the oldest lessons, and only when one
+  line each does not fit gives them one line per group (the maintainer's
+  order, 2026-12-05; past one line per group, the last groups are only
+  counted); a member's
   view cuts its "Where things are" lines, then its oldest lessons. What
   was left out (`Given::left_out`) is said once for the page by
   `leon_core::budget`, with the map's lines. Ordinary projects get Leon's
