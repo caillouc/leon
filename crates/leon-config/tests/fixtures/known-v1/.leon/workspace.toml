@@ -1,0 +1,6 @@
+version = 1
+name = "League"
+
+[[members]]
+name = "atlas"
+repository = "gitlab.com/league/atlas"

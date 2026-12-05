@@ -12,11 +12,10 @@
 //! Must not: write anything, or depend on another adapter.
 
 mod commands;
-mod frontmatter;
 mod shared;
 mod sources;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use leon_core::ports::{
@@ -26,7 +25,11 @@ use leon_domain::{DoctorCheck, Health};
 
 pub use shared::SharedFile;
 
-use crate::frontmatter::split;
+/// A file's frontmatter fields, by name, and its body.
+pub(crate) fn split(text: &str) -> (HashMap<String, String>, &str) {
+    let (fields, body) = leon_domain::frontmatter(text);
+    (fields.into_iter().collect(), body)
+}
 
 /// Agent files on disk: the user's, the source folders', the project's.
 #[derive(Debug, Clone)]

@@ -238,7 +238,7 @@ impl Workspace {
             }
         }));
         let snapshot = core.snapshot();
-        let defaults = snapshot.settings.defaults.clone();
+        let settings = snapshot.settings.defaults.settings();
         let gh = crate::github::GhState::new(window, cx);
         Self {
             core: core.clone(),
@@ -256,13 +256,7 @@ impl Workspace {
             project_drag: None,
             form: NewForm {
                 project: None,
-                settings: ConversationSettings {
-                    backend: defaults.backend,
-                    agent: None,
-                    model: defaults.model,
-                    effort: defaults.effort,
-                    permission: defaults.permission,
-                },
+                settings,
                 issue: None,
                 folder: None,
                 changed: false,

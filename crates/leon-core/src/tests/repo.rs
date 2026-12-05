@@ -106,6 +106,10 @@ impl Git for FakeGit {
     fn default_base(&self, _dir: &Path) -> Option<String> {
         Some("origin/main".into())
     }
+    /// `/code/api` got 3 commits since any day; elsewhere is no repository.
+    fn commits_since(&self, dir: &Path, _day: leon_domain::Day) -> Option<u32> {
+        (dir == Path::new("/code/api")).then_some(3)
+    }
     fn changes(&self, _dir: &Path) -> Result<Vec<FileDiff>, PortError> {
         Ok(vec![file("src/retry.rs")])
     }

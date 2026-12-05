@@ -9,6 +9,7 @@
 
 mod agents;
 mod app;
+mod baseline;
 mod doctor;
 mod editor;
 mod events;
@@ -43,6 +44,7 @@ mod waiting;
 mod workspaces;
 
 pub use app::{CoreHandle, Detached, Ports, detached, start};
+pub use baseline::{Baseline, announce};
 pub use doctor::About;
 pub use intent::{Intent, MemberChange};
 pub use latest::latest_models;

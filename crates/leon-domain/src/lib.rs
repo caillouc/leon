@@ -10,12 +10,15 @@ mod date;
 mod diff;
 mod doctor;
 mod flow;
+mod frontmatter;
 mod github;
 mod host;
+mod known;
 mod limits;
 mod mcp;
 mod merge_rail;
 mod plan;
+mod profile;
 mod project;
 mod review;
 mod reviewed;
@@ -46,6 +49,7 @@ pub use flow::{
     ARCHIVE_KEPT_MS, Attention, Conversation, ConversationId, ConversationSettings, Flow, FlowId,
     Status,
 };
+pub use frontmatter::frontmatter;
 pub use github::{
     BoardOption, Check, CheckState, Comment, GhKind, GhRef, Issue, Label, PrState, PullRequest,
     ReviewThread, by_repo, issues_by_status, prs_by_repo, repo_name,
@@ -54,10 +58,12 @@ pub use host::{
     Host, Repository, address_of, clone_folder, named_gitlab, repo_address, repo_of_remote,
     repo_path,
 };
+pub use known::{Item, ItemKind, item_file, profile_file};
 pub use limits::{LimitWindow, PlanUsage, window_name, with_model_windows};
 pub use mcp::{McpServer, mcp_servers_map, split_command};
 pub use merge_rail::{LinkAfter, Rail, RailState, RailStep, Refused, merge_rail, set_after};
 pub use plan::{PlanStep, StepStatus};
+pub use profile::{Profile, Section};
 pub use project::{Project, ProjectId};
 pub use review::{ReviewComment, review_message};
 pub use reviewed::{DiffTab, Reviewed, is_reviewed};
@@ -75,5 +81,5 @@ pub use transcript::{
 pub use unified_diff::parse_diff;
 pub use update::{Release, Update, is_newer};
 pub use workspace::{
-    Binding, KNOWN_FOLDERS, Member, ProjectWorkspace, bind_by_origin, free_name, is_machine_path,
+    Binding, Member, ProjectWorkspace, bind_by_origin, free_name, is_machine_path,
 };

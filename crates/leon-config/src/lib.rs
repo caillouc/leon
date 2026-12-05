@@ -1,6 +1,7 @@
 //! Reads Leon's TOML config files (P9) into [`leon_domain::Settings`], and
 //! writes the user's own when Settings change it ([`UserConfig`]); reads
-//! and writes a Project workspace's shared file ([`WorkspaceToml`], PW-2).
+//! and writes a Project workspace's shared file and what it knows
+//! ([`WorkspaceToml`], PW-2, PW-5).
 //!
 //! A bad file never stops the app: each problem becomes a [`Warning`] and the
 //! default value is used for that key. Unknown keys warn and are ignored.
@@ -8,6 +9,7 @@
 //! Must not: rewrite a file it cannot parse, drop what it does not know, or
 //! know about the UI.
 
+mod known;
 mod parse;
 mod paths;
 mod workspace;

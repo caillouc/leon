@@ -86,6 +86,9 @@ pub(crate) enum Internal {
     /// A folder the user added as a member of a Project workspace, with
     /// what git says of it (PW-4).
     Member(Box<crate::workspaces::Found>),
+    /// The profiles' ages, read in a job: the reading asked, and the
+    /// commits each member got since its profile (PW-15).
+    Ages(u64, HashMap<(leon_domain::ProjectId, String), u32>),
     /// What a CLI said of its plan without a turn (DOCTOR-2).
     PlanUsage(leon_domain::BackendKind, crate::ports::PlanSaid),
     /// The models a CLI offers, as it listed them (I31).
@@ -450,6 +453,7 @@ impl Core {
         });
     }
 
+    #[allow(clippy::too_many_lines, reason = "one arm per message")]
     pub(crate) fn on_internal(&mut self, message: Internal) {
         match message {
             Internal::Git(dir, view) => {
@@ -530,6 +534,7 @@ impl Core {
             Internal::Flash(message) => self.flash(message),
             Internal::Stats(stats) => self.stats_read(stats),
             Internal::Member(found) => self.member_found(*found),
+            Internal::Ages(asked, ages) => self.ages_read(asked, ages),
             Internal::PrDiff(item, files) => {
                 // Only the pull request still shown, not one closed since.
                 if let Some(diff) = self.state.pr_diff.as_mut().filter(|d| d.pr == item) {

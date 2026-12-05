@@ -156,6 +156,12 @@ pub(crate) struct State {
     pub workspaces: Arc<HashMap<ProjectId, leon_domain::ProjectWorkspace>>,
     /// Which folder each member is on this machine (PW-3).
     pub bindings: Arc<Vec<leon_domain::Binding>>,
+    /// How many commits each member got since its profile was written, by
+    /// Project workspace and member (PW-15).
+    pub profile_ages: Arc<HashMap<(ProjectId, String), u32>>,
+    /// The last reading of the profiles' ages asked: an older one landing
+    /// after it is dropped.
+    pub ages_asked: u64,
 }
 
 impl State {
@@ -433,6 +439,7 @@ impl State {
             project_repos: Arc::clone(&self.project_repos),
             workspaces: Arc::clone(&self.workspaces),
             bindings: Arc::clone(&self.bindings),
+            profile_ages: Arc::clone(&self.profile_ages),
         }
     }
 }

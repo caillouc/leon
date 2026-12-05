@@ -3,11 +3,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use crate::ProjectId;
-
-/// The folders of what a Project workspace knows (PW-5), put empty in its
-/// folder when it is created (PW-4).
-pub const KNOWN_FOLDERS: [&str; 5] = ["projects", "lessons", "decisions", "features", "records"];
+use crate::{Item, ItemKind, ProjectId, profile_file};
 
 /// A project a Project workspace lists: a working directory, a repository's
 /// root or a folder inside one (PW-2, PW-3). Never a path of this machine.
@@ -32,8 +28,29 @@ pub struct ProjectWorkspace {
     pub name: String,
     /// Its members, in the file's order.
     pub members: Vec<Member>,
-    /// The members with a profile, `projects/<name>.md` (PW-6).
-    pub profiles: Vec<String>,
+    /// What it knows (PW-5), each item in its folder's file order.
+    pub items: Vec<Item>,
+    /// The files of what it knows that cannot be read, `(file, why)`.
+    pub unreadable: Vec<(String, String)>,
+}
+
+impl ProjectWorkspace {
+    /// Its name, else its project's, `project`.
+    pub fn name_or<'a>(&'a self, project: &'a str) -> &'a str {
+        if self.name.trim().is_empty() {
+            project
+        } else {
+            &self.name
+        }
+    }
+
+    /// Member `member`'s profile, when it has one (PW-6).
+    pub fn profile(&self, member: &str) -> Option<&Item> {
+        let file = profile_file(member);
+        self.items
+            .iter()
+            .find(|i| i.kind == ItemKind::Profile && i.file == file)
+    }
 }
 
 /// The folder a member of a Project workspace is on this machine (PW-3).

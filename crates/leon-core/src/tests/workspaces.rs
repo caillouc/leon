@@ -15,6 +15,13 @@ pub(super) struct FakeFiles {
     files: Mutex<HashMap<PathBuf, Result<ProjectWorkspace, String>>>,
 }
 
+impl FakeFiles {
+    /// `folder` holds Project workspace `w`.
+    pub(super) fn put(&self, folder: &str, w: ProjectWorkspace) {
+        self.files.lock().unwrap().insert(folder.into(), Ok(w));
+    }
+}
+
 impl WorkspaceFiles for FakeFiles {
     fn read(&self, folder: &Path) -> Option<Result<ProjectWorkspace, String>> {
         self.files.lock().unwrap().get(folder).cloned()
@@ -39,6 +46,9 @@ impl WorkspaceFiles for FakeFiles {
                     ..ProjectWorkspace::default()
                 })
             });
+        Ok(())
+    }
+    fn write_item(&self, _folder: &Path, _item: &leon_domain::Item) -> Result<(), PortError> {
         Ok(())
     }
 }
@@ -115,7 +125,7 @@ async fn members_are_bound_by_origin_and_unbound_with_their_project() {
             member("stats", Some("gitlab.com/acme/stats"), None),
             member("notes", None, None),
         ],
-        profiles: Vec::new(),
+        ..ProjectWorkspace::default()
     };
     files
         .files
