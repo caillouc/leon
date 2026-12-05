@@ -1,8 +1,10 @@
 //! Right-click menus: a flow's in the left pane (NAV-3, NAV-4, NAV-8:
 //! rename in place, pin, mark as unread, archive, delete), a project's
-//! (copy its flows' stats, USE-2; remove it from Leon), and a
-//! conversation's on its Flow box (NAV-4: mark it as unread). Deleting and
-//! removing ask first.
+//! (its Project workspace's page and members' folders, PW-15, PW-3; copy
+//! its flows' stats, USE-2; remove it from Leon), and a conversation's on
+//! its Flow box (NAV-4: mark it as unread); and "+ Add project"'s (a
+//! folder, or a new Project workspace, PW-4). Deleting and removing ask
+//! first.
 
 use gpui::{
     AnyElement, Context, IntoElement, PromptLevel, Stateful, Window, anchored, deferred, div,
@@ -21,6 +23,8 @@ pub(crate) enum MenuFor {
     Flow(FlowId),
     Project(ProjectId),
     Conversation(ConversationId),
+    /// "+ Add project" in the left pane's Projects header.
+    AddProject,
 }
 
 impl Workspace {
@@ -29,19 +33,7 @@ impl Workspace {
         let (target, at) = self.row_menu?;
         let items = match target {
             MenuFor::Flow(id) => self.flow_items(id, cx)?,
-            MenuFor::Project(id) => vec![
-                menu_item("copy-stats", "Copy stats", false, cx, move |this, _, _| {
-                    this.core.send(Intent::CopyStats(id));
-                }),
-                separator(),
-                menu_item(
-                    "remove-project",
-                    "Remove project…",
-                    true,
-                    cx,
-                    move |this, window, cx| this.confirm_remove_project(id, window, cx),
-                ),
-            ],
+            MenuFor::Project(id) => self.project_items(id, cx),
             MenuFor::Conversation(id) => vec![menu_item(
                 "unread-conversation",
                 "Mark as unread",
@@ -49,6 +41,18 @@ impl Workspace {
                 cx,
                 move |this, _, _| this.core.send(Intent::MarkConversationUnread(id)),
             )],
+            MenuFor::AddProject => vec![
+                menu_item("add-folder", "Add a folder…", false, cx, |_, _, cx| {
+                    Self::add_project(cx);
+                }),
+                menu_item(
+                    "create-workspace",
+                    "Create a Project workspace…",
+                    false,
+                    cx,
+                    |_, _, cx| Self::create_project_workspace(cx),
+                ),
+            ],
         };
         let menu = div()
             .id("row-menu")
@@ -76,6 +80,49 @@ impl Workspace {
             .with_priority(2)
             .into_any_element(),
         )
+    }
+
+    /// A project's menu: a Project workspace's page and members' folders
+    /// first (PW-15, PW-3), then its stats, then removing it.
+    fn project_items(&self, id: ProjectId, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut items = Vec::new();
+        if self.snapshot.workspaces.contains_key(&id) {
+            items.push(menu_item(
+                "open-workspace",
+                "Open Project workspace",
+                false,
+                cx,
+                move |this, window, cx| {
+                    this.open_screen(crate::workspace::Screen::ProjectWorkspace(id), window, cx);
+                },
+            ));
+            items.push(menu_item(
+                "member-folders",
+                "Members' folders…",
+                false,
+                cx,
+                move |this, _, _| this.members.folders_of = Some(id),
+            ));
+            items.push(separator());
+        }
+        items.push(menu_item(
+            "copy-stats",
+            "Copy stats",
+            false,
+            cx,
+            move |this, _, _| {
+                this.core.send(Intent::CopyStats(id));
+            },
+        ));
+        items.push(separator());
+        items.push(menu_item(
+            "remove-project",
+            "Remove project…",
+            true,
+            cx,
+            move |this, window, cx| this.confirm_remove_project(id, window, cx),
+        ));
+        items
     }
 
     fn flow_items(&self, id: FlowId, cx: &mut Context<Self>) -> Option<Vec<AnyElement>> {

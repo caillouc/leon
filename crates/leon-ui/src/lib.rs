@@ -51,6 +51,7 @@ mod limits_view;
 mod links;
 mod live_lines;
 mod markdown;
+mod members_view;
 mod message_input;
 mod nav;
 mod notify;
@@ -97,6 +98,7 @@ mod transcript;
 mod update_view;
 mod widgets;
 mod workspace;
+mod workspace_page;
 
 use std::time::Instant;
 

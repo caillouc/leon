@@ -40,7 +40,7 @@ impl Workspace {
                 .child(div().child(primary(
                     "form-add-project",
                     "Add project folder",
-                    cx.listener(|this, _, _, cx| this.add_project(cx)),
+                    cx.listener(|_, _, _, cx| Self::add_project(cx)),
                 )))
                 .into_any_element();
         }

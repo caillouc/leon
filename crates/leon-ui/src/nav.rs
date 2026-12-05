@@ -99,7 +99,8 @@ impl Workspace {
             | Screen::Flow(_)
             | Screen::NewFlow
             | Screen::GitHub(_)
-            | Screen::Todos => {}
+            | Screen::Todos
+            | Screen::ProjectWorkspace(_) => {}
         }
         cx.notify();
     }

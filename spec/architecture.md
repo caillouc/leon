@@ -416,7 +416,7 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   snapshot on its own (`Snapshot::tools`), `Snapshot::tools_pending` naming
   the CLIs still asked.
 
-## Project workspaces (PW-1 to PW-4, D10, I38)
+## Project workspaces (PW-1 to PW-4, PW-15, D10, I38)
 
 - A project is a Project workspace when its folder holds
   `.leon/workspace.toml`: `version = 1`, `name`, then one `[[members]]`
@@ -448,6 +448,15 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   `origin`). Removing a project unbinds it, in the store's same
   transaction: its own members, and every member bound to its folder or a
   folder in it.
+- The page (PW-15, PW-4) is `Screen::ProjectWorkspace`, a place of NAV-12:
+  its view-model, `leon_ui::workspace_page::page`, is built from the
+  snapshot's `workspaces` and `bindings` (the first steps, each member with
+  its folder here or none, the projects that can join), and later steps add
+  fields to it; `members_view.rs` draws the members, their parts edited in
+  place, and the members' folders drawer. "+ Add project" opens a menu:
+  adding a folder, or creating a Project workspace in a folder the system's
+  picker gives (it can create one), whose page opens once the core has
+  read it.
 
 ## UI shell
 
