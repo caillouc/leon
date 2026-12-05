@@ -75,7 +75,7 @@ claude" (no longer offered in the permission picker).
 flows.** (2026-12-05)
 A project whose folder lists other projects, its members, holds what is
 known about them, and is where the flows across them are started (PW-1 to
-PW-19, USE-2). In the maintainer's words. Its name: "Name it project
+PW-15, USE-2). In the maintainer's words. Its name: "Name it project
 Workspace". Its centre: "I am all for the new plan center on learning". What
 its first version must show: "the orchestrator agent does not need to parse
 EVERY single project to find the right stuff. It should know the project
@@ -578,17 +578,8 @@ Its look is decided with design.md.
 Proposed as "Copy stats" in a project's right-click menu or a `leon stats`
 command; chosen by the maintainer on 2026-12-05: "Both".
 
-**I45 — A Project workspace stays true with no model (PW-16 to PW-19).**
-Stale marks and changed contract files are read from git (P6). Chosen by
-the maintainer on 2026-12-05. The contract watch: "Shows it on the flow,
-with one click to ask the agent to check the other side; Leon never
-messages an agent by itself". Working copies: "A scratch folder per flow in
-Leon's data, named in what agents are given, removed when the flow is
-deleted". A flow's record: "Written by Leon with no model when the flow is
-archived or its last pull request merges; updated if the flow goes on".
-
 **I46 — What the use of a hand-kept workspace changed (PW-6, PW-9, PW-12
-to PW-15, PW-19).** The maintainer's own coordination repository was read
+to PW-15).** The maintainer's own coordination repository was read
 with the history of the work done in it (31 sessions, 22 November to
 4 December 2026). Four things followed: what a flow changed is read from
 git, whatever the host, pull requests being an extra where there are some;
