@@ -36,6 +36,32 @@ pub(crate) fn pull_request(
     })
 }
 
+/// The checks of a branch's last commit; none without the branch (HOST-5).
+pub(crate) fn branch_checks(json: &str) -> Result<Vec<leon_domain::Check>, serde_json::Error> {
+    let root: Value = serde_json::from_str(json)?;
+    Ok(crate::checks::rollup_checks(
+        &root["data"]["repository"]["ref"]["target"]["statusCheckRollup"],
+    ))
+}
+
+/// The repositories of `gh api --paginate user/repos`: one JSON array per
+/// page, one after the other (HOST-2).
+pub(crate) fn repositories(pages: &str) -> Result<Vec<leon_domain::Repository>, serde_json::Error> {
+    let mut repos = Vec::new();
+    for page in serde_json::Deserializer::from_str(pages).into_iter::<Value>() {
+        repos.extend(page?.as_array().into_iter().flatten().filter_map(|r| {
+            let repo = text(&r["full_name"])?;
+            crate::query::owner_and_name(&repo)?;
+            Some(leon_domain::Repository {
+                url: text(&r["html_url"]).unwrap_or_else(|| format!("https://github.com/{repo}")),
+                description: text(&r["description"]).unwrap_or_default(),
+                repo,
+            })
+        }));
+    }
+    Ok(repos)
+}
+
 /// One pull request read by number; `None` when GitHub sent none.
 pub(crate) fn pull_request_by_number(json: &str) -> Result<Option<PullRequest>, serde_json::Error> {
     in_repository(json, "pullRequest", pull_request_node)
@@ -101,6 +127,7 @@ fn pull_request_node(pr: &Value) -> Option<PullRequest> {
         checks: checks(pr),
         rollup: rollup(pr),
         reviewers: reviewers(pr),
+        approved_by: vec![],
         comments: comments(pr),
         body: text(&pr["body"]).unwrap_or_default(),
         threads: threads(pr),
@@ -144,6 +171,7 @@ fn issue_node(issue: &Value) -> Option<Issue> {
         updated_at: issue["updatedAt"].as_str().and_then(unix_ms).unwrap_or(0),
         status,
         priority,
+        milestone: None,
         iterations,
         assignees: nodes(&issue["assignees"])
             .filter_map(|a| text(&a["login"]))

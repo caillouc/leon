@@ -1,7 +1,8 @@
-//! My issues and my open pull requests (GH-2, GH-3): two rows at the top of
-//! the left pane, each opening its list in the main pane. Issues are grouped
-//! by board column (each column foldable), sorted by priority, and can be
-//! filtered by sprint. A row opens the item's details in the drawer; an
+//! My issues and my open pull requests (GH-2, GH-3, GL-3), from GitHub and
+//! GitLab, under each host's words: two rows at the top of the left pane,
+//! each opening its list in the main pane. GitHub's issues are grouped by
+//! board column (each column foldable), sorted by priority, and can be
+//! filtered by sprint; GitLab's by repository. A row opens the item's details in the drawer; an
 //! issue starts a flow in the project whose repository it belongs
 //! to, or opens the one already started for it.
 
@@ -12,10 +13,12 @@ use gpui::{
 use gpui_component::input::TextareaState;
 use leon_core::Intent;
 use leon_domain::{
-    BoardOption, FlowId, GhRef, Issue, PrState, ProjectId, PullRequest, issues_by_status,
+    BoardOption, FlowId, GhRef, Host, Issue, PrState, ProjectId, PullRequest, by_repo,
+    issues_by_status,
 };
 
 use crate::gh_rows::{flow_link, pr_row};
+use crate::host_words;
 use crate::icons::{Icon, icon};
 use crate::pr_view::pr_state;
 use crate::sprints::{SprintFilter, in_sprint, today};
@@ -31,17 +34,31 @@ pub(crate) enum GhList {
 }
 
 impl GhList {
-    fn title(self) -> &'static str {
+    /// Its id in the window.
+    fn key(self) -> &'static str {
         match self {
             Self::Issues => "My issues",
             Self::PullRequests => "My open pull requests",
         }
     }
 
-    fn subtitle(self) -> &'static str {
+    /// Its title, in the words of the hosts it shows.
+    fn title(self, hosts: &[Host]) -> String {
         match self {
-            Self::Issues => "Open, assigned to you, by board column and priority",
-            Self::PullRequests => "Open, written by you",
+            Self::Issues => "My issues".to_owned(),
+            Self::PullRequests => format!("My open {}", host_words::requests(hosts)),
+        }
+    }
+
+    fn subtitle(self, hosts: &[Host]) -> &'static str {
+        match (self, hosts) {
+            (Self::Issues, [Host::GitHub]) => "Open, assigned to you, by board column and priority",
+            (Self::Issues, [Host::GitLab]) => "Open, assigned to you, by repository",
+            (Self::Issues, _) => {
+                "Open, assigned to you: GitHub's by board column and priority, GitLab's by \
+                 repository"
+            }
+            (Self::PullRequests, _) => "Open, written by you",
         }
     }
 }
@@ -52,6 +69,8 @@ pub(crate) struct GhState {
     pub sprint: SprintFilter,
     /// The comment box of the details drawer.
     pub comment: Entity<TextareaState>,
+    /// The host its placeholder names.
+    comment_host: Host,
 }
 
 impl GhState {
@@ -61,19 +80,36 @@ impl GhState {
             comment: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .auto_grow(2, 8)
-                    .placeholder("Comment on GitHub")
+                    .placeholder(host_words::comment_on(Host::GitHub))
             }),
+            comment_host: Host::GitHub,
         }
     }
 }
 
 impl Workspace {
+    /// The comment box names the host of the item shown in the details:
+    /// "Comment on GitLab" on a merge request. Set only when it changes:
+    /// setting it redraws the box.
+    pub(crate) fn name_comment_host(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(host) = self.snapshot.detail.as_ref().map(|d| d.item().host()) else {
+            return;
+        };
+        if self.gh.comment_host != host {
+            self.gh.comment_host = host;
+            self.gh.comment.update(cx, |state, cx| {
+                state.set_placeholder(host_words::comment_on(host), window, cx);
+            });
+        }
+    }
+
     /// The GitHub section of the left pane.
     pub(crate) fn render_github_rows(&self, cx: &mut Context<Self>) -> AnyElement {
+        let hosts = self.list_hosts();
         let row = |list: GhList, glyph: Icon, count: usize, cx: &mut Context<Self>| {
             let selected = self.screen == Screen::GitHub(list);
             div()
-                .id(SharedString::from(list.title()))
+                .id(SharedString::from(list.key()))
                 .mx_1()
                 .px_2()
                 .py(crate::theme::rem(5.))
@@ -85,7 +121,7 @@ impl Workspace {
                 .when(selected, |s| s.bg(theme::accent_soft()))
                 .when(!selected, |s| s.hover(|s| s.bg(theme::surface_2())))
                 .child(icon(glyph, theme::fg_muted(), 14.))
-                .child(div().flex_1().child(list.title()))
+                .child(div().flex_1().child(list.title(&hosts)))
                 .child(div().text_color(theme::fg_faint()).child(count.to_string()))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.screen = Screen::GitHub(list);
@@ -95,7 +131,7 @@ impl Workspace {
                 }))
         };
         div()
-            .child(label("GitHub"))
+            .child(label(host_words::names(&hosts)))
             .child(row(
                 GhList::Issues,
                 Icon::Issue,
@@ -129,11 +165,24 @@ impl Workspace {
             GhList::Issues => issues.len(),
             GhList::PullRequests => self.snapshot.my_prs.len(),
         };
+        let hosts = self.list_hosts();
         let sections: Vec<AnyElement> = match list {
-            GhList::Issues => issues_by_status(&issues)
-                .into_iter()
-                .map(|(status, issues)| self.issue_group(status, &issues, cx))
-                .collect(),
+            // GitHub's by board column, then GitLab's by repository (GL-3).
+            GhList::Issues => {
+                let (github, gitlab): (Vec<Issue>, Vec<Issue>) = issues
+                    .into_iter()
+                    .partition(|i| Host::of(&i.repo) == Host::GitHub);
+                let mut sections: Vec<AnyElement> = issues_by_status(&github)
+                    .into_iter()
+                    .map(|(status, issues)| self.issue_group(status, &issues, cx))
+                    .collect();
+                sections.extend(
+                    by_repo(&gitlab, |i| &i.repo)
+                        .into_iter()
+                        .map(|(repo, issues)| self.issue_repo_group(repo, &issues, cx)),
+                );
+                sections
+            }
             GhList::PullRequests => leon_domain::prs_by_repo(&self.snapshot.my_prs)
                 .into_iter()
                 .map(|(repo, prs)| self.repo_group(repo, &prs, cx))
@@ -146,7 +195,9 @@ impl Workspace {
                 Some("No open issue of yours in this sprint.".to_owned())
             }
             (None, GhList::Issues) => Some("No open issues assigned to you.".to_owned()),
-            (None, GhList::PullRequests) => Some("No open pull requests by you.".to_owned()),
+            (None, GhList::PullRequests) => {
+                Some(format!("No open {} by you.", host_words::requests(&hosts)))
+            }
         };
         let filter = (list == GhList::Issues)
             .then(|| self.sprint_filter(shown.as_ref(), today, cx))
@@ -155,7 +206,7 @@ impl Workspace {
             .size_full()
             .flex()
             .flex_col()
-            .child(header(list, count, filter, cx))
+            .child(header(list, &hosts, count, filter, cx))
             .child(
                 div()
                     .id("gh-list")
@@ -199,14 +250,41 @@ impl Workspace {
         self.group(name, color, title.into_any_element(), issues.len(), rows)
     }
 
+    /// One GitLab repository of my issues: a foldable header, then its
+    /// issues (GL-3).
+    fn issue_repo_group(
+        &self,
+        repo: &str,
+        issues: &[&Issue],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let rows = issues.iter().map(|i| self.issue_row(i, true, cx)).collect();
+        self.group(
+            format!("issues-repo:{repo}"),
+            theme::name_color(repo),
+            repo_title(repo),
+            issues.len(),
+            rows,
+        )
+    }
+
+    /// The hosts my lists and projects are on, for their words; GitHub
+    /// alone when none is known.
+    fn list_hosts(&self) -> Vec<Host> {
+        let s = &self.snapshot;
+        host_words::hosts(
+            s.project_repos
+                .values()
+                .map(String::as_str)
+                .chain(s.my_prs.iter().map(|p| p.repo.as_str()))
+                .chain(s.my_issues.iter().map(|i| i.repo.as_str())),
+        )
+    }
+
     /// One repository of my pull requests: a foldable header, then its pull
     /// requests (GH-3).
     fn repo_group(&self, repo: &str, prs: &[&PullRequest], cx: &mut Context<Self>) -> AnyElement {
-        let title = div()
-            .font_family(theme::MONO)
-            .text_size(crate::theme::rem(13.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(leon_domain::repo_name(repo).to_owned());
+        let title = repo_title(repo);
         let color = theme::name_color(repo);
         let rows = prs
             .iter()
@@ -216,13 +294,7 @@ impl Workspace {
                 pr_row(pr, crate::gh_rows::Fold::Never, link)
             })
             .collect();
-        self.group(
-            format!("repo:{repo}"),
-            color,
-            title.into_any_element(),
-            prs.len(),
-            rows,
-        )
+        self.group(format!("repo:{repo}"), color, title, prs.len(), rows)
     }
 
     /// A foldable group of rows: chevron, a dot in `color`, `title`, how
@@ -309,7 +381,7 @@ impl Workspace {
         .into_any_element()
     }
 
-    /// The project whose `origin` is `repo` on GitHub.
+    /// The project whose `origin` is `repo` on its host.
     fn project_for_repo(&self, repo: &str) -> Option<ProjectId> {
         self.snapshot
             .project_repos
@@ -368,18 +440,32 @@ pub(crate) fn pr_icon(state: PrState, size: f32) -> gpui::Svg {
     icon(pr_glyph(state), pr_state(state).0, size)
 }
 
+/// A repository's group title: its name, in mono.
+fn repo_title(repo: &str) -> AnyElement {
+    div()
+        .font_family(theme::MONO)
+        .text_size(crate::theme::rem(13.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(leon_domain::repo_name(repo).to_owned())
+        .into_any_element()
+}
+
 /// The list's title, its size and what it holds, the filter and Refresh.
 fn header(
     list: GhList,
+    hosts: &[Host],
     count: usize,
     filter: Option<AnyElement>,
     cx: &mut Context<Workspace>,
 ) -> Div {
-    pane_header(list.title(), Some(format!("{count} · {}", list.subtitle())))
-        .children(filter)
-        .child(button(
-            "gh-refresh",
-            "Refresh",
-            cx.listener(|this, _, _, _| this.core.send(Intent::RefreshGitHub)),
-        ))
+    pane_header(
+        list.title(hosts),
+        Some(format!("{count} · {}", list.subtitle(hosts))),
+    )
+    .children(filter)
+    .child(button(
+        "gh-refresh",
+        "Refresh",
+        cx.listener(|this, _, _, _| this.core.send(Intent::RefreshGitHub)),
+    ))
 }

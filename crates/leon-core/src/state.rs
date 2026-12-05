@@ -95,6 +95,8 @@ pub(crate) struct State {
     pub folded_groups: Arc<std::collections::HashSet<String>>,
     /// The game's best streak of flags (GAME-1).
     pub game_best: u32,
+    /// The folder repositories were last cloned into (HOST-3).
+    pub clone_parent: Option<std::path::PathBuf>,
     /// Every flow's to-dos (TODO-1).
     pub todos: Arc<Vec<leon_domain::Todo>>,
     /// The files marked reviewed in a diff (GIT-8).
@@ -105,6 +107,8 @@ pub(crate) struct State {
     pub git: crate::repo::GitMap,
     /// The pull request of each folder's branch (NAV-6, CTX-2).
     pub prs: Arc<HashMap<PathBuf, leon_domain::PullRequest>>,
+    /// The latest checks of each folder's branch without a request (HOST-5).
+    pub branch_checks: Arc<HashMap<PathBuf, Vec<leon_domain::Check>>>,
     /// The issues and pull requests linked to flows, as GitHub last gave
     /// them (CTX-2).
     pub linked_issues: Arc<HashMap<GhRef, leon_domain::Issue>>,
@@ -112,6 +116,12 @@ pub(crate) struct State {
     pub my_issues: Arc<Vec<leon_domain::Issue>>,
     pub my_prs: Arc<Vec<leon_domain::PullRequest>>,
     pub github_error: Option<String>,
+    /// The repositories the user is a member of, `None` until read
+    /// (HOST-2), and why a host in use could not give its own.
+    pub repositories: Option<Arc<Vec<leon_domain::Repository>>>,
+    pub repositories_error: Option<String>,
+    /// The repositories being cloned, or whose clone failed (HOST-3).
+    pub cloning: Arc<HashMap<String, crate::snapshot::Cloning>>,
     /// The issue or pull request whose details are shown.
     pub detail: Option<crate::Detail>,
     pub pr_diff: Option<crate::PrDiff>,
@@ -401,17 +411,22 @@ impl State {
             folders: Arc::clone(&self.folders),
             folded_groups: Arc::clone(&self.folded_groups),
             game_best: self.game_best,
+            clone_parent: self.clone_parent.clone(),
             todos: Arc::clone(&self.todos),
             reviewed: Arc::clone(&self.reviewed),
             options: Arc::clone(&self.options),
             notifications: Arc::clone(&self.notifications),
             git: Arc::clone(&self.git),
             prs: Arc::clone(&self.prs),
+            branch_checks: Arc::clone(&self.branch_checks),
             linked_issues: Arc::clone(&self.linked_issues),
             linked_prs: Arc::clone(&self.linked_prs),
             my_issues: Arc::clone(&self.my_issues),
             my_prs: Arc::clone(&self.my_prs),
             github_error: self.github_error.clone(),
+            repositories: self.repositories.clone(),
+            repositories_error: self.repositories_error.clone(),
+            cloning: Arc::clone(&self.cloning),
             detail: self.detail.clone(),
             pr_diff: self.pr_diff.clone(),
             fold: Arc::clone(&self.fold),

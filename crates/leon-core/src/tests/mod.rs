@@ -7,6 +7,7 @@ mod editor;
 mod folders;
 mod given;
 mod held;
+mod hosts;
 mod questions;
 mod repo;
 mod reviewed;
@@ -43,6 +44,7 @@ struct FakeStorage {
     entries: Mutex<HashMap<ConversationId, Vec<TimedEntry>>>,
     folded: Mutex<std::collections::BTreeSet<String>>,
     game_best: Mutex<u32>,
+    clone_parent: Mutex<Option<PathBuf>>,
     todos: Mutex<Vec<leon_domain::Todo>>,
     plan_usage: Mutex<Vec<leon_domain::PlanUsage>>,
     reviewed: Mutex<Vec<leon_domain::Reviewed>>,
@@ -181,6 +183,13 @@ impl Storage for FakeStorage {
     }
     fn game_best(&self) -> Result<u32, PortError> {
         Ok(*self.game_best.lock().unwrap())
+    }
+    fn clone_parent(&self) -> Result<Option<PathBuf>, PortError> {
+        Ok(self.clone_parent.lock().unwrap().clone())
+    }
+    fn save_clone_parent(&self, parent: &Path) -> Result<(), PortError> {
+        *self.clone_parent.lock().unwrap() = Some(parent.to_owned());
+        Ok(())
     }
     fn save_game_best(&self, best: u32) -> Result<(), PortError> {
         *self.game_best.lock().unwrap() = best;
@@ -499,6 +508,7 @@ fn ports(storage: Arc<dyn Storage>, backends: Arc<dyn Backends>) -> Ports {
         catalog: Arc::new(FakeCatalog),
         git: Arc::new(repo::FakeGit::default()),
         github: Arc::new(repo::FakeGitHub::default()),
+        gitlab: Arc::new(hosts::MissingHost(leon_domain::Host::GitLab)),
         app_tools: Some(Arc::new(agents::FakeTools)),
         shared_tools: Arc::new(tools::FakeShared::default()),
         config: Arc::new(tools::FakeConfig::default()),

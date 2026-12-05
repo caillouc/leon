@@ -1,3 +1,6 @@
 # Recorded output is replayed byte for byte: never given CRLF line endings
 # on a Windows checkout.
 **/fixtures/** -text
+
+# Leon's prompts are given to agents as written: LF on every checkout.
+crates/leon-core/src/baseline/*.md text eol=lf

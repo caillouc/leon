@@ -183,6 +183,17 @@ pub enum Intent {
     RefreshGit(FlowId),
     /// Re-read my issues and pull requests (GH-2, GH-3).
     RefreshGitHub,
+    /// Read again the repositories the user is a member of (HOST-2).
+    RefreshRepositories,
+    /// Add these repositories (as Leon writes them) as projects, each
+    /// cloned first into `parent` when it is not there yet (HOST-2,
+    /// HOST-3).
+    AddRepositories {
+        /// The repositories picked.
+        repos: Vec<String>,
+        /// The folder to clone into; `None` when every one is here.
+        parent: Option<std::path::PathBuf>,
+    },
     /// Run the doctor's checks again, and look for a newer Leon (DOCTOR-3).
     RunDoctor,
     /// Download, check and put in place the newer Leon found (DOCTOR-3).
@@ -199,6 +210,8 @@ pub enum Intent {
     SaveSettings(leon_domain::Settings),
     /// Ask Copilot to review a pull request (GH-5).
     RequestCopilotReview(leon_domain::GhRef),
+    /// Approve a merge request (GL-2).
+    Approve(leon_domain::GhRef),
     /// Comment on a pull request or an issue (GH-6).
     Comment(leon_domain::GhRef, String),
     /// Mark a pull request as a draft (`true`) or ready for review (GH-7).

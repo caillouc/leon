@@ -78,6 +78,7 @@ async fn core_with(storage: &Arc<FakeStorage>, files: &Arc<FakeFiles>) -> CoreHa
         &tokio::runtime::Handle::current(),
         Ports {
             workspace_files: Arc::clone(files) as Arc<dyn WorkspaceFiles>,
+            git: Arc::new(super::repo::FakeGit::on_gitlab()),
             ..ports(
                 Arc::clone(storage) as Arc<dyn Storage>,
                 Arc::new(FakeBackends::default()),

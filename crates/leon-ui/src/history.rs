@@ -28,6 +28,7 @@ impl Place {
             | Screen::Tools
             | Screen::Settings
             | Screen::Todos
+            | Screen::Repositories
             | Screen::ProjectWorkspace(_) => Some(Self::Page(screen)),
             Screen::Nothing | Screen::NewFlow => None,
         }

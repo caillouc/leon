@@ -189,7 +189,8 @@ impl Workspace {
     }
 
     /// "Projects" and its own button to add one (NAV-1): a menu at the
-    /// click, adding a folder or creating a Project workspace (PW-4).
+    /// click, adding a folder, creating a Project workspace (PW-4) or
+    /// adding one of the user's repositories (HOST-2).
     fn projects_header(cx: &mut Context<Self>) -> AnyElement {
         div()
             .flex()

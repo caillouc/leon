@@ -11,7 +11,12 @@ use crate::parse::{nodes, text};
 /// once per context (`eliminateDuplicates` in cli/cli's
 /// `pkg/cmd/pr/checks/aggregate.go`, read on 2026-11-24).
 pub(crate) fn checks(pr: &Value) -> Vec<Check> {
-    let rollup = &pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"];
+    rollup_checks(&pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"])
+}
+
+/// The checks of a commit's `statusCheckRollup`: a pull request's last
+/// commit, or a branch's (HOST-5).
+pub(crate) fn rollup_checks(rollup: &Value) -> Vec<Check> {
     let mut found: Vec<&Value> = nodes(&rollup["contexts"]).collect();
     // Latest first; one never started (`null`) counts as the oldest.
     found.sort_by(|a, b| b["startedAt"].as_str().cmp(&a["startedAt"].as_str()));
@@ -212,6 +217,31 @@ mod tests {
                 ("sync".to_owned(), CheckState::Pass),
                 ("sync".to_owned(), CheckState::Pass),
             ]
+        );
+    }
+
+    /// A branch's checks (HOST-5) read as a pull request's; a branch GitHub
+    /// does not know has none. The answer's shape is the schema's (`Ref`,
+    /// `Commit.statusCheckRollup`), ⚠️ not recorded: no `gh` here
+    /// (2026-12-05).
+    #[test]
+    fn a_branch_has_its_last_commits_checks() {
+        let json = json!({ "data": { "repository": { "ref": { "target": { "statusCheckRollup": {
+            "contexts": { "nodes": [
+                { "__typename": "CheckRun", "name": "build", "status": "IN_PROGRESS" },
+                { "__typename": "StatusContext", "context": "deploy", "state": "SUCCESS" }
+            ] } } } } } } });
+        let found = crate::parse::branch_checks(&json.to_string()).unwrap();
+        let states: Vec<(&str, CheckState)> =
+            found.iter().map(|c| (c.name.as_str(), c.state)).collect();
+        assert_eq!(
+            states,
+            [("build", CheckState::Pending), ("deploy", CheckState::Pass)]
+        );
+        let unknown = json!({ "data": { "repository": { "ref": null } } });
+        assert_eq!(
+            crate::parse::branch_checks(&unknown.to_string()).unwrap(),
+            []
         );
     }
 

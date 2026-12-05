@@ -6,6 +6,9 @@
 /// The pull requests of one head branch, with their details; `gh`
 /// fills `{owner}` and `{repo}` from the folder it runs in.
 const PULL_REQUEST: &str = include_str!("graphql/pull_request.graphql");
+/// The checks of a branch's last commit (HOST-5); `gh` fills `{owner}`
+/// and `{repo}` from the folder it runs in.
+const BRANCH_CHECKS: &str = include_str!("graphql/branch_checks.graphql");
 /// One pull request by number, with its details.
 const PULL_REQUEST_NUMBER: &str = include_str!("graphql/pull_request_number.graphql");
 /// One issue by number, with assignees, body and comments.
@@ -47,6 +50,23 @@ pub(crate) fn pull_request(branch: &str) -> Vec<String> {
         &format!("branch={branch}"),
         "-f",
         &format!("query={PULL_REQUEST}{PR_FIELDS}{PR_DETAILS}"),
+    ])
+}
+
+/// `gh api graphql` for the checks of `branch`'s last commit, run in the
+/// repository's folder (HOST-5).
+pub(crate) fn branch_checks(branch: &str) -> Vec<String> {
+    owned([
+        "api",
+        "graphql",
+        "-F",
+        "owner={owner}",
+        "-F",
+        "name={repo}",
+        "-f",
+        &format!("branch=refs/heads/{branch}"),
+        "-f",
+        &format!("query={BRANCH_CHECKS}"),
     ])
 }
 
@@ -127,6 +147,31 @@ pub(crate) fn pull_request_diff(repo: &str, number: u64) -> Vec<String> {
         "--color",
         "never",
     ])
+}
+
+/// `gh api --paginate` for every repository the user is a member of: their
+/// own, those they collaborate on, their organizations' (HOST-2). `gh repo
+/// list` lists only what one user or organization owns (GitHub CLI manual,
+/// read 2026-12-05); GitHub's REST "List repositories for the authenticated
+/// user", `GET /user/repos` with `affiliation`, gives them all (GitHub REST
+/// API docs, read 2026-12-05). ⚠️ not run: no `gh` here.
+pub(crate) fn my_repositories() -> Vec<String> {
+    owned([
+        "api",
+        "--paginate",
+        "user/repos?affiliation=owner,collaborator,organization_member&per_page=100",
+    ])
+}
+
+/// `gh repo clone <owner/name> <folder>`: the clone with the protocol set in
+/// `gh` (HOST-3; GitHub CLI manual, read 2026-12-05). ⚠️ not run.
+pub(crate) fn clone(repo: &str, into: &std::path::Path) -> Vec<String> {
+    vec![
+        "repo".to_owned(),
+        "clone".to_owned(),
+        repo.to_owned(),
+        into.to_string_lossy().into_owned(),
+    ]
 }
 
 /// `gh pr edit` asking Copilot to review pull request `number` of `repo`.
@@ -401,6 +446,20 @@ mod tests {
                 "-f".to_owned(),
                 format!("body={body}"),
             ]
+        );
+    }
+
+    #[test]
+    fn listing_and_cloning_repositories() {
+        let list = super::my_repositories();
+        assert_eq!(list[..2], ["api", "--paginate"]);
+        assert!(
+            list[2].starts_with("user/repos?affiliation=owner,collaborator,organization_member")
+        );
+        let into = std::path::Path::new("/src/api");
+        assert_eq!(
+            super::clone("acme/api", into),
+            ["repo", "clone", "acme/api", &into.to_string_lossy()]
         );
     }
 }

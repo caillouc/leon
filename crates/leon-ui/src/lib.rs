@@ -43,6 +43,7 @@ mod gh_detail;
 mod gh_rows;
 mod github;
 mod history;
+mod host_words;
 mod icons;
 mod info_rail;
 mod info_refs;
@@ -67,6 +68,7 @@ pub mod preview;
 #[cfg(feature = "preview")]
 mod preview_game;
 mod queued;
+mod repositories_page;
 mod reviewed;
 mod right;
 mod right_folders;

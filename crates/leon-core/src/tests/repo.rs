@@ -1,5 +1,6 @@
 //! Git and GitHub state of a flow.
 
+use std::collections::HashMap;
 use std::sync::Mutex;
 
 use leon_domain::{FileDiff, FileStatus, GhRef, Issue, PrState, PullRequest};
@@ -13,6 +14,38 @@ use crate::ports::{Git, GitHub};
 pub(super) struct FakeGit {
     /// `(folder, branch)` of each fetch, in order.
     pub fetches: Mutex<Vec<(PathBuf, String)>>,
+    /// Folders' `origin` set by a test, `None` for none.
+    pub origins: Mutex<HashMap<PathBuf, Option<String>>>,
+}
+
+impl FakeGit {
+    /// `/code/api` and its worktrees cloned from gitlab.com over ssh,
+    /// `/code/web` over https, no other folder with an `origin`: the Project
+    /// workspace's tests.
+    pub(super) fn on_gitlab() -> Self {
+        let origins = [
+            ("/code/api", Some("git@gitlab.com:acme/api.git")),
+            (
+                "/code/api/.worktrees/fix",
+                Some("git@gitlab.com:acme/api.git"),
+            ),
+            (
+                "/elsewhere/.worktrees/api-fix",
+                Some("git@gitlab.com:acme/api.git"),
+            ),
+            ("/code/web", Some("https://gitlab.com/acme/web")),
+            ("/docs/league", None),
+        ];
+        Self {
+            origins: Mutex::new(
+                origins
+                    .into_iter()
+                    .map(|(dir, origin)| (PathBuf::from(dir), origin.map(str::to_owned)))
+                    .collect(),
+            ),
+            ..Self::default()
+        }
+    }
 }
 
 impl Git for FakeGit {
@@ -23,8 +56,19 @@ impl Git for FakeGit {
             .push((dir.to_owned(), branch.to_owned()));
         Ok(())
     }
-    fn github_repo(&self, _dir: &Path) -> Option<String> {
-        Some("acme/api".into())
+    /// The folder's own `origin` when a test gave one; else `/code/lab` and
+    /// `/code/lab-main` are on gitlab.com, every other folder on GitHub.
+    fn origin(&self, dir: &Path) -> Option<String> {
+        if let Some(origin) = self.origins.lock().unwrap().get(dir) {
+            return origin.clone();
+        }
+        Some(
+            if dir.starts_with("/code/lab") || dir.starts_with("/code/lab-main") {
+                "git@gitlab.com:acme/lab.git".into()
+            } else {
+                "git@github.com:acme/api.git".into()
+            },
+        )
     }
     fn doctor(&self) -> leon_domain::DoctorSection {
         leon_domain::DoctorSection {
@@ -32,22 +76,15 @@ impl Git for FakeGit {
             checks: vec![],
         }
     }
-    /// `/code/api` is cloned over ssh, `/code/web` over https; the others
-    /// have no `origin`; a worktree has its repository's.
-    fn origin(&self, dir: &Path) -> Option<String> {
-        match dir.to_str()? {
-            "/code/api" | "/code/api/.worktrees/fix" | "/elsewhere/.worktrees/api-fix" => {
-                Some("git@gitlab.com:acme/api.git".into())
-            }
-            "/code/web" => Some("https://gitlab.com/acme/web".into()),
-            _ => None,
-        }
-    }
     /// `/code/docs` sits on its default branch, `main`.
     fn branch(&self, dir: &Path) -> Option<String> {
         Some(
             if dir.starts_with("/code/web") {
                 "web-fix"
+            } else if dir.starts_with("/code/lab-main") {
+                "main"
+            } else if dir.starts_with("/code/lab") {
+                "lab-fix"
             } else if dir.starts_with("/code/docs") {
                 "main"
             } else {
@@ -125,13 +162,26 @@ pub(super) struct FakeGitHub {
 }
 
 impl GitHub for FakeGitHub {
-    fn doctor(&self) -> leon_domain::DoctorSection {
+    fn doctor(&self, _needed: bool) -> leon_domain::DoctorSection {
         leon_domain::DoctorSection {
             title: "GitHub CLI".into(),
             checks: vec![],
         }
     }
-    fn pull_request(&self, _dir: &Path, branch: &str) -> Result<Option<PullRequest>, PortError> {
+    fn branch_checks(
+        &self,
+        _dir: &Path,
+        _repo: Option<&str>,
+        _branch: &str,
+    ) -> Result<Vec<leon_domain::Check>, PortError> {
+        Ok(vec![])
+    }
+    fn pull_request(
+        &self,
+        _dir: &Path,
+        _repo: Option<&str>,
+        branch: &str,
+    ) -> Result<Option<PullRequest>, PortError> {
         // The web pull request goes straight to `master`.
         let (repo, number, closes, base) = match branch {
             "fix-retry" => ("acme/api", 7, GhRef::issue("acme/api", 12), "main"),
@@ -150,6 +200,7 @@ impl GitHub for FakeGitHub {
             checks: vec![],
             rollup: None,
             reviewers: vec![],
+            approved_by: vec![],
             comments: vec![],
             body: String::new(),
             threads: vec![],
@@ -168,7 +219,7 @@ impl GitHub for FakeGitHub {
     /// Read by its number, the pull request is newer than by its branch:
     /// its checks have run since.
     fn pull_request_by_number(&self, repo: &str, number: u64) -> Result<PullRequest, PortError> {
-        let pr = self.pull_request(Path::new("/code/api"), "fix-retry")?;
+        let pr = self.pull_request(Path::new("/code/api"), None, "fix-retry")?;
         pr.filter(|pr| pr.repo == repo && pr.number == number)
             .map(|pr| PullRequest {
                 checks: vec![leon_domain::Check {
@@ -199,6 +250,7 @@ impl GitHub for FakeGitHub {
             labels: vec![],
             updated_at: 0,
             status: None,
+            milestone: None,
             priority: None,
             iterations: vec![],
             assignees: vec!["octocat".into()],
@@ -210,7 +262,7 @@ impl GitHub for FakeGitHub {
         self.reviews.lock().unwrap().push(number);
         Ok(())
     }
-    fn comment(&self, _repo: &str, _number: u64, _body: &str) -> Result<(), PortError> {
+    fn comment(&self, _item: &GhRef, _body: &str) -> Result<(), PortError> {
         Ok(())
     }
     /// `#99` answers slowly, as GitHub may.
@@ -222,7 +274,13 @@ impl GitHub for FakeGitHub {
         Ok(())
     }
     /// `PRRT_2` is gone; the other threads take answers.
-    fn reply_to_thread(&self, thread: &str, _body: &str) -> Result<(), PortError> {
+    fn reply_to_thread(
+        &self,
+        _repo: &str,
+        _number: u64,
+        thread: &str,
+        _body: &str,
+    ) -> Result<(), PortError> {
         if thread == "PRRT_2" {
             return Err(PortError::new(
                 "answering a review thread",
@@ -231,8 +289,14 @@ impl GitHub for FakeGitHub {
         }
         Ok(())
     }
-    fn resolve_thread(&self, _thread: &str) -> Result<(), PortError> {
+    fn resolve_thread(&self, _repo: &str, _number: u64, _thread: &str) -> Result<(), PortError> {
         Ok(())
+    }
+    fn my_repositories(&self) -> Result<Vec<leon_domain::Repository>, PortError> {
+        Ok(vec![])
+    }
+    fn clone_repository(&self, repo: &str, _into: &Path) -> Result<PathBuf, PortError> {
+        Err(PortError::new("cloning", format!("{repo}: not here")))
     }
     fn latest_release(&self, repo: &str) -> Result<leon_domain::Release, PortError> {
         assert_eq!(repo, "acme/leon");
@@ -450,7 +514,7 @@ async fn the_doctor_runs_when_asked_with_every_section() {
     let s = until(&h.core, "doctor", |s| s.doctor.is_some()).await;
     let (_, sections) = s.doctor.clone().unwrap();
     let titles: Vec<&str> = sections.iter().map(|x| x.title.as_str()).collect();
-    assert_eq!(titles, ["Leon", "Codex", "git", "GitHub CLI"]);
+    assert_eq!(titles, ["Leon", "Codex", "git", "GitHub CLI", "GitLab CLI"]);
     let leon: Vec<&str> = sections[0].checks.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(leon, ["Version", "Tools for agents"]);
     assert_eq!(sections[1].health(), leon_domain::Health::Problem);

@@ -62,6 +62,7 @@ mod tests {
             labels: vec![],
             updated_at: 0,
             status: None,
+            milestone: None,
             priority: None,
             iterations,
             assignees: vec![],

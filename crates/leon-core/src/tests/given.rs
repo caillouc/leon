@@ -23,7 +23,7 @@ async fn league() -> (Harness, ProjectId, Arc<FakeFiles>) {
     let files = Arc::new(FakeFiles::default());
     files.put("/docs/league", crate::given::tests::league());
     let backends = Arc::new(FakeBackends::default());
-    let git = Arc::new(repo::FakeGit::default());
+    let git = Arc::new(repo::FakeGit::on_gitlab());
     let core = start(
         &tokio::runtime::Handle::current(),
         Ports {

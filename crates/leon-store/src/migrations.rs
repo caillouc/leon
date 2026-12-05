@@ -198,6 +198,12 @@ const MIGRATIONS: &[&str] = &[
     // 27: a flow's agents were given a Project workspace's map (PW-9),
     // which its stats count (USE-2).
     "ALTER TABLE flows ADD COLUMN map INTEGER NOT NULL DEFAULT 0;",
+    // 28: the folder repositories were last cloned into, offered again
+    // (HOST-3), one row.
+    "CREATE TABLE clone_parent (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        path TEXT NOT NULL
+    ) STRICT;",
 ];
 
 /// Latest schema version this build knows.

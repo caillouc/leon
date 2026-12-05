@@ -3,8 +3,8 @@
 //! (its Project workspace's page and members' folders, PW-15, PW-3; copy
 //! its flows' stats, USE-2; remove it from Leon), and a conversation's on
 //! its Flow box (NAV-4: mark it as unread); and "+ Add project"'s (a
-//! folder, or a new Project workspace, PW-4). Deleting and removing ask
-//! first.
+//! folder, a new Project workspace, PW-4, or one of the user's
+//! repositories, HOST-2). Deleting and removing ask first.
 
 use gpui::{
     AnyElement, Context, IntoElement, PromptLevel, Stateful, Window, anchored, deferred, div,
@@ -25,6 +25,9 @@ pub(crate) enum MenuFor {
     Conversation(ConversationId),
     /// "+ Add project" in the left pane's Projects header.
     AddProject,
+    /// Where to clone the repositories asked for (HOST-3): the folder last
+    /// cloned into, or another.
+    CloneInto,
 }
 
 impl Workspace {
@@ -41,6 +44,7 @@ impl Workspace {
                 cx,
                 move |this, _, _| this.core.send(Intent::MarkConversationUnread(id)),
             )],
+            MenuFor::CloneInto => self.clone_into_items(cx),
             MenuFor::AddProject => vec![
                 menu_item("add-folder", "Add a folder…", false, cx, |_, _, cx| {
                     Self::add_project(cx);
@@ -51,6 +55,15 @@ impl Workspace {
                     false,
                     cx,
                     |_, _, cx| Self::create_project_workspace(cx),
+                ),
+                menu_item(
+                    "from-repositories",
+                    "From my repositories…",
+                    false,
+                    cx,
+                    |this, window, cx| {
+                        this.open_screen(crate::workspace::Screen::Repositories, window, cx);
+                    },
                 ),
             ],
         };
@@ -289,9 +302,9 @@ fn separator() -> AnyElement {
 }
 
 /// One entry of a right-click menu: closes the menu, then runs `on_pick`.
-fn menu_item(
+pub(crate) fn menu_item(
     key: &'static str,
-    text: &'static str,
+    text: impl Into<gpui::SharedString>,
     danger: bool,
     cx: &mut Context<Workspace>,
     on_pick: impl Fn(&mut Workspace, &mut Window, &mut Context<Workspace>) + 'static,
@@ -305,7 +318,7 @@ fn menu_item(
         .when(danger, |d| d.text_color(theme::err()))
         .cursor_pointer()
         .hover(|s| s.bg(theme::surface_2()))
-        .child(text);
+        .child(text.into());
     item.on_click(cx.listener(move |this, _, window, cx| {
         this.row_menu = None;
         on_pick(this, window, cx);

@@ -32,8 +32,10 @@ pub struct Ports {
     pub catalog: Arc<dyn Catalog>,
     /// Git state of working directories.
     pub git: Arc<dyn Git>,
-    /// GitHub, with the user's login.
+    /// GitHub, with the user's `gh` login.
     pub github: Arc<dyn GitHub>,
+    /// GitLab, with the user's `glab` login (HOST-1).
+    pub gitlab: Arc<dyn GitHub>,
     /// The app's MCP server given to every conversation (P10); `None`: no
     /// app tools.
     pub app_tools: Option<Arc<dyn AppTools>>,
@@ -230,7 +232,9 @@ impl Core {
         self.publish();
         self.refresh_all_git();
         self.refresh_links();
-        self.refresh_lists();
+        // My lists wait for the projects' repositories: a host in use says
+        // why its list failed (HOST-1).
+        self.read_project_repos();
         // The doctor's first run waits for the binary: Leon's tools must
         // listen first, or it reports them down at every start.
         loop {
@@ -290,6 +294,7 @@ impl Core {
         );
         self.state.flows = Self::report(flows).unwrap_or_default();
         self.state.game_best = Self::report(blocking(|| storage.game_best())).unwrap_or_default();
+        self.state.clone_parent = Self::report(blocking(|| storage.clone_parent())).flatten();
         self.load_todos();
         self.load_reviewed();
         self.load_plan_usage();
@@ -362,17 +367,6 @@ impl Core {
         let catalog = Arc::clone(&self.ports.catalog);
         self.state.folders = Arc::new(blocking(|| catalog.folders()));
         self.load_shared();
-        let (git, projects) = (
-            Arc::clone(&self.ports.git),
-            Arc::clone(&self.state.projects),
-        );
-        let repos = blocking(|| {
-            projects
-                .iter()
-                .filter_map(|p| Some((p.id, git.github_repo(&p.path)?)))
-                .collect()
-        });
-        self.state.project_repos = Arc::new(repos);
     }
 
     #[allow(clippy::too_many_lines, reason = "one arm per intent")]
@@ -467,16 +461,14 @@ impl Core {
             Intent::AddTool(server) => self.add_tool(server),
             Intent::RemoveTool(name) => self.remove_tool(&name),
             Intent::SaveSettings(settings) => self.save_settings(settings),
-            Intent::RequestCopilotReview(item) => self.request_review(item),
-            Intent::Comment(item, body) => self.comment(item, body),
-            Intent::SetDraft(item, draft) => self.set_draft(item, draft),
-            Intent::ReplyToThread {
-                pr,
-                thread,
-                body,
-                resolve,
-            } => self.reply_to_thread(pr, thread, body, resolve),
-            Intent::ResolveThread { pr, thread } => self.resolve_thread(pr, thread),
+            Intent::RequestCopilotReview(_)
+            | Intent::Approve(_)
+            | Intent::Comment(..)
+            | Intent::SetDraft(..)
+            | Intent::ReplyToThread { .. }
+            | Intent::ResolveThread { .. }
+            | Intent::RefreshRepositories
+            | Intent::AddRepositories { .. } => self.on_host(intent),
             Intent::ShowDetail(item) => self.show_detail(item),
             Intent::ShowPrDiff(item) => self.show_pr_diff(item),
         }
@@ -490,6 +482,8 @@ impl Core {
             self.state.projects =
                 Arc::new(Self::report(blocking(|| storage.list_projects())).unwrap_or_default());
             self.refresh_agents();
+            // On its host at once: its issues and requests, Doctor (HOST-1).
+            self.read_project_repos();
             self.read_addresses();
             self.read_workspaces(&[project]);
         }
@@ -1178,6 +1172,8 @@ impl Core {
         Arc::make_mut(&mut self.state.agents).remove(&id);
         Arc::make_mut(&mut self.state.commands).remove(&id);
         Arc::make_mut(&mut self.state.project_repos).remove(&id);
+        // Its host may no longer be in use (HOST-1).
+        self.read_project_repos();
     }
 
     fn on_event(&mut self, id: ConversationId, event: Option<BackendEvent>) {

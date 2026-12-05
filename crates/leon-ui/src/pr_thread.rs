@@ -59,7 +59,8 @@ impl Workspace {
                             .child(format!("line {line}"))
                     }))
                     .child(div().flex_1())
-                    .when(thread.line.is_none(), |d| {
+                    // A GitLab thread on no file is not outdated code.
+                    .when(thread.line.is_none() && !thread.path.is_empty(), |d| {
                         d.child(
                             div()
                                 .px(crate::theme::rem(7.))
@@ -240,7 +241,7 @@ impl Workspace {
                     .text_color(theme::accent())
                     .cursor_pointer()
                     .child(icon(Icon::External, theme::accent(), 12.))
-                    .child("GitHub")
+                    .child(pr.item().host().name())
                     .on_click(move |_, _, cx| cx.open_url(&url)),
             )
     }

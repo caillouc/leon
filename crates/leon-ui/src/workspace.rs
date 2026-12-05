@@ -35,6 +35,8 @@ pub(crate) enum Screen {
     Settings,
     /// Every flow's to-dos (TODO-3).
     Todos,
+    /// The repositories the user is a member of (HOST-2).
+    Repositories,
     /// A Project workspace's page (PW-15).
     ProjectWorkspace(ProjectId),
 }
@@ -111,6 +113,8 @@ pub struct Workspace {
     pub(crate) open_details: crate::markdown::OpenDetails,
     pub(crate) gh: crate::github::GhState,
     pub(crate) tools_form: crate::tools_view::ToolsForm,
+    /// The Repositories page's search and picks (HOST-2).
+    pub(crate) repos: crate::repositories_page::RepoState,
     pub(crate) settings_form: crate::settings_fold::SettingsForm,
     pub(crate) flash: crate::flash::Flash,
     /// The Project workspace pages' own state (PW-15).
@@ -195,6 +199,7 @@ impl Workspace {
         let (right, right_subscriptions) = RightState::new(window, cx);
         let (todos, todo_subscriptions) = crate::todos_view::TodoState::new(window, cx);
         let tools_form = crate::tools_view::ToolsForm::new(window, cx);
+        let repos = crate::repositories_page::RepoState::new(window, cx);
         let settings_form = crate::settings_fold::SettingsForm::new(window, cx);
         let mut subscriptions = vec![
             cx.subscribe_in(
@@ -271,6 +276,7 @@ impl Workspace {
             open_details: crate::markdown::OpenDetails::default(),
             gh,
             tools_form,
+            repos,
             settings_form,
             flash: crate::flash::Flash::default(),
             members: crate::workspace_page::PageState::default(),
@@ -356,7 +362,8 @@ impl Workspace {
             | Screen::Doctor
             | Screen::Tools
             | Screen::Settings
-            | Screen::Todos => false,
+            | Screen::Todos
+            | Screen::Repositories => false,
         };
         if gone {
             self.screen = Screen::Nothing;
@@ -559,6 +566,7 @@ impl Render for Workspace {
             Screen::Tools => self.render_tools(cx),
             Screen::Settings => self.render_settings(cx),
             Screen::Todos => self.render_todos(cx),
+            Screen::Repositories => self.render_repositories(cx),
             Screen::ProjectWorkspace(id) => self.render_project_workspace(id, cx),
         };
         let root = self.shortcut_handlers(div(), cx);
@@ -618,7 +626,10 @@ impl Render for Workspace {
                         .child(self.render_right(window, cx))
                 },
             )
-            .children(self.render_detail(cx))
+            .children({
+                self.name_comment_host(window, cx);
+                self.render_detail(cx)
+            })
             .children(self.render_member_folders(cx))
             // Over the details: a pull request's changes open from its view.
             .children(self.render_drawer(window, cx))

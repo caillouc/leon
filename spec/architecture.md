@@ -72,8 +72,9 @@ How the code is organised. Owned by agents; must follow
   `inner_connection.rs`, read 2026-12-05). ⚠️ On a Windows release, a GUI
   program, its output may show only when redirected (`leon stats >
   stats.tsv`): not verified.
-- `git` and `gh` spawned per query (P6, P7). GitHub goes through the `gh` CLI,
-  not direct HTTPS calls (P7, D6).
+- `git`, `gh` and `glab` spawned per query (P6, P7, I47). GitHub goes
+  through the `gh` CLI and GitLab through `glab`, not direct HTTPS calls
+  (P7, D6).
 - Every adapter that starts a program gets the user's login-shell `PATH` from
   the binary (`leon_core::ports::SearchPath`), read once on first use: an app
   started from the Finder inherits a `PATH` without `/opt/homebrew/bin`. On
@@ -102,7 +103,7 @@ Ports and adapters: dependencies point inward, to the core and the domain.
 |---|---|---|---|
 | 1 | `leon-domain` | Pure types and rules: ids, projects, settings; later conversation state, events, status/unread rules, PR badge, fold matching | nothing internal |
 | 2 | `leon-core` | Owns state, publishes snapshots, defines the ports (traits); later starts/resumes conversations and routes events. Also what every adapter shares with Leon's own processes: `ipc` (their local connections), `programs` (finding and starting a program) and `files` (`write_atomic`: a file written whole, through a temporary file then one rename) | domain |
-| 3 | adapters: `leon-config` (TOML → settings; writes the user's file for Settings: `ConfigFile`; a Project workspace's shared file and what it knows: `WorkspaceFiles`), `leon-store` (SQLite: `Storage`), `leon-backends` (Claude Code stream-json; Codex app-server and ACP for Copilot CLI through one JSON-RPC runner: `Backends`), `leon-catalog` (agent files: `Catalog`), `leon-git` (`git` command: `Git`), `leon-github` (`gh` command: `GitHub`), `leon-app-tools` (MCP server for agents: `AppTools`, tool calls sent to the core as `AppToolRequest`s) | Implement one port each against the outside world | domain, core; never another adapter |
+| 3 | adapters: `leon-config` (TOML → settings; writes the user's file for Settings: `ConfigFile`; a Project workspace's shared file and what it knows: `WorkspaceFiles`), `leon-store` (SQLite: `Storage`), `leon-backends` (Claude Code stream-json; Codex app-server and ACP for Copilot CLI through one JSON-RPC runner: `Backends`), `leon-catalog` (agent files: `Catalog`), `leon-git` (`git` command: `Git`), `leon-github` (`gh` command: `GitHub`), `leon-gitlab` (`glab` command: the same `GitHub` port, for GitLab), `leon-app-tools` (MCP server for agents: `AppTools`, tool calls sent to the core as `AppToolRequest`s) | Implement one port each against the outside world | domain, core; never another adapter |
 | 3 | `leon-ui` | Views, input → intents. The only crate that uses GPUI | domain, core |
 | 4 | `leon` (bin) | Builds the adapters, starts the core, starts the UI; Leon's own facts for Doctor (`about.rs`) and updating itself (`update.rs`: `Updater`) | any |
 | — | `xtask` | `cargo xtask ci`, `cargo xtask layers` | no Leon crate |
@@ -352,10 +353,12 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
 ## git (P6)
 
 - Read-only commands with `--no-optional-locks`; the user's diff settings are
-  overridden so the output always parses (`crates/leon-git`). The one write
-  is `git fetch --no-write-fetch-head --no-auto-maintenance origin <base>`,
-  with `GIT_TERMINAL_PROMPT=0`, run by the core at most every five minutes
-  per folder (I22).
+  overridden so the output always parses (`crates/leon-git`). Leon runs
+  two git commands that write, nothing else: `git fetch
+  --no-write-fetch-head --no-auto-maintenance origin <base>`, with
+  `GIT_TERMINAL_PROMPT=0`, run by the core at most every five minutes per
+  folder (I22); and a repository's clone, through its host's CLI, when the
+  user adds it from Repositories (`GitHub::clone_repository`, HOST-3, I48).
 - Uncommitted: `git status --porcelain=v2 -z` for untracked files, one
   `git diff HEAD` for tracked ones; untracked files are read from disk.
 - Branch diff: `git diff <merge-base(base, HEAD)> HEAD`; the base is
@@ -389,8 +392,8 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   or an organization issue field) and iterations
   (`projectItems(includeArchived: false).fieldValues`); without the
   `read:project` scope the query is retried without them and issues show
-  under "No status". A project's GitHub repository is read from its `origin`
-  remote (`Git::github_repo`) to pick the project for an issue.
+  under "No status". A project's repository is read from its `origin`
+  remote (`Git::origin`, `Hosts::repo_of`) to pick the project for an issue.
 - A pull request's checks count each job once, its latest run: the most
   recently started per name, workflow and event, a status once per context,
   as `gh pr checks` does (`checks.rs`); GitHub's rollup keeps every run.
@@ -406,6 +409,95 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   `gh pr ready --help`, gh 2.101.0, 2026-11-18; never run for real).
 - Copilot review: `gh pr edit <n> --add-reviewer @copilot` (documented in
   `gh pr edit --help`, gh 2.101.0, 2026-11-17; never run for real).
+
+## Repository hosts (HOST-1, I47, I49)
+
+- One port, two adapters: `trait GitHub` (`leon-core/src/ports.rs`) is the
+  host port, implemented by `leon-github` (`gh`) and `leon-gitlab` (`glab`).
+  An action one host alone has is a default method that fails on the
+  other: `request_copilot_review`, `latest_release` and `download_release`
+  are GitHub's, `approve` GitLab's (GL-2). The core holds both
+  (`Ports::github`, `Ports::gitlab`) and sends each call to its item's host
+  (`crates/leon-core/src/hosts.rs`: `Hosts`).
+- A repository is written `owner/name` on GitHub, as before, and
+  `<host>/<group>/…/<name>` on GitLab (`leon_domain::Host::of`: two `/` or
+  more), so saved links keep their meaning and no store migration is
+  needed. A folder's comes from its `origin` (`Git::origin`, then
+  `leon_domain::repo_of_remote`: github.com, or a GitLab host: gitlab.com,
+  a host named `gitlab.…`, or one `glab` has a login for, read once from
+  `glab auth status --all --output json`, `GitHub::is_host`). A folder
+  whose `origin` Leon does not place goes to GitHub, as before: `gh` finds
+  its repository by itself. `leon_domain::repo_address` gives any remote
+  as `host/path`, the same for its https and ssh addresses (HOST-4).
+- My issues and requests are read from both hosts and shown together. A
+  host no project is on (`hosts::used`, from `Snapshot::project_repos`,
+  read in the background at startup before the lists) and that fails —
+  its CLI missing or logged out — shows nothing and says nothing; Doctor
+  says why: its section is a problem only while a project is on its host
+  (`GitHub::doctor(needed)`, `Host::not_installed`, `Host::logged_out`,
+  DOCTOR-1).
+- A folder's branch without a request gets its latest pipeline or checks
+  (`GitHub::branch_checks`, HOST-5): GitHub's last commit's
+  `statusCheckRollup`, GitLab's latest pipeline's jobs, kept in
+  `Snapshot::branch_checks` and shown in Info under the requests
+  (`gh_rows::branch_row`).
+- Agents name GitLab items by link or by GitLab's reference
+  (`group/repo!12`, `group/repo#12`) in `link_github` and `list_github`
+  (`GhRef::from_reference`, GL-4): a repository written without its host is
+  looked for among the GitLab repositories Leon knows, else taken on
+  gitlab.com for a merge request or a subgroup's; `owner/name#12` alone is
+  refused, being a GitHub issue or pull request.
+- GitLab (`crates/leon-gitlab`): reads are GitLab's GraphQL (`glab api
+  graphql --hostname <host>`: a branch's or a number's merge request with
+  its pipeline jobs, approvals, discussions; the user's merge requests;
+  an issue; a branch's latest pipeline) or REST (`glab api`: the user's
+  issues, `GET /issues?scope=assigned_to_me`; what a merge request closes,
+  `closes_issues`), recorded on 2026-12-05. A merge request's threads are
+  its resolvable discussions not resolved, its comments its other
+  discussions on no line, GitLab's own notes left out. Changes run `glab`'s
+  commands on `--repo=https://<host>/<path>`: `mr approve`, `mr update
+  --draft|--ready`, `mr note create [--reply=<id>] --message=…`, `issue
+  note --message=…`, `mr note resolve <id>`, `mr diff --raw`. `glab` runs
+  with `GLAB_NO_PROMPT=1`, no colour, no update check, and without
+  `GITLAB_HOST`, which would win over the host Leon names.
+- Repositories (HOST-2 to HOST-4, I48): `GitHub::my_repositories` lists
+  those the user is a member of on each host whose CLI is logged in — on
+  GitHub `gh api --paginate user/repos?affiliation=owner,collaborator,
+  organization_member` (GitHub's REST docs, 2026-12-05; ⚠️ not run, no
+  `gh` here), its pages one JSON array after the other; on GitLab `glab
+  repo list --member --output json`, 100 a page, with `GITLAB_HOST` naming
+  each host logged in (run 2026-12-05) — read from both hosts with the
+  lists' rule (`hosts::on_both`) into `Snapshot::repositories`. One is
+  here when one of Leon's projects has it as `origin` (`project_repos`),
+  or a member of a Project workspace bound to a folder here has it as its
+  repository (`Snapshot::bindings`, compared by `leon_domain::address_of`
+  with the member's `repo_address`): never by name, so its https and ssh
+  remotes are the same. Adding them
+  (`Intent::AddRepositories`, `crates/leon-core/src/repositories.rs`):
+  one already a project is left; one whose folder in the parent picked
+  (`leon_domain::clone_folder`: its name) already has it as `origin` is
+  added; any other is cloned there with its host's own clone (`gh repo
+  clone <owner/name> <folder>`, `glab repo clone https://<host>/<path>
+  <folder>`, with the protocol and login set in that CLI; ⚠️ neither run
+  for real), each on its own blocking thread, not a slot of the short jobs,
+  shown in `Snapshot::cloning` (running, or why it failed) until its
+  folder is added as a project. `clone_repository(repo, folder)` returns
+  the folder. A member of a Project workspace not on this machine whose
+  repository is known gets the same clone (PW-3): its address becomes
+  Leon's repository (`leon_domain::repo_of_address`, the inverse of
+  `address_of`), the clone becomes a project, and binding by origin binds
+  every member of that repository to it, at its root or its folder inside
+  (`bind_by_origin`), as for any project added. The folder last cloned
+  into is kept in the store (`clone_parent`, migration 28, one row like
+  the game's best) and offered again, `Snapshot::clone_parent`: GPUI's
+  folder picker takes no starting folder (`PathPromptOptions`, gpui-pre
+  0.3.15), so it is offered in a menu at the click, "Into <folder>" or
+  "Another folder…" (`Workspace::ask_clone`), for the Repositories page and
+  a member's "Clone" alike.
+- Words: one concept in code (`PullRequest`), each host's own on screen
+  (`leon_domain::Host::request`, `request_sign`; `GhRef::number_text`:
+  `#12`, `!12`; `crates/leon-ui/src/host_words.rs` for lists, labels and
+  the actions a request's page offers).
 
 ## Settings and connectors
 

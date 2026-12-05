@@ -38,6 +38,9 @@ pub struct Snapshot {
     pub folded_groups: Arc<std::collections::HashSet<String>>,
     /// The game's best streak of flags, kept across restarts (GAME-1).
     pub game_best: u32,
+    /// The folder repositories were last cloned into, offered again
+    /// (HOST-3).
+    pub clone_parent: Option<std::path::PathBuf>,
     /// Every flow's to-dos, in the order added (TODO-1).
     pub todos: Arc<Vec<leon_domain::Todo>>,
     /// The files marked reviewed in a diff, each with its diff's
@@ -49,6 +52,9 @@ pub struct Snapshot {
     pub git: Arc<HashMap<PathBuf, GitView>>,
     /// Pull request of each folder's branch (NAV-6, GH-1, CTX-2).
     pub prs: Arc<HashMap<PathBuf, PullRequest>>,
+    /// The latest pipeline's jobs or checks of each folder's branch that
+    /// has no request (HOST-5).
+    pub branch_checks: Arc<HashMap<PathBuf, Vec<leon_domain::Check>>>,
     /// Issues linked to flows, as GitHub last gave them (CTX-2).
     pub linked_issues: Arc<HashMap<GhRef, Issue>>,
     /// Pull requests linked to flows, as GitHub last gave them (CTX-2).
@@ -59,6 +65,14 @@ pub struct Snapshot {
     pub my_prs: Arc<Vec<PullRequest>>,
     /// Why the GitHub lists could not be read, if they could not.
     pub github_error: Option<String>,
+    /// The repositories the user is a member of on each host whose CLI is
+    /// logged in, `None` until read (HOST-2).
+    pub repositories: Option<Arc<Vec<leon_domain::Repository>>>,
+    /// Why a host some project is on could not list its repositories.
+    pub repositories_error: Option<String>,
+    /// The repositories being cloned, or whose clone failed, by repository
+    /// as Leon writes it (HOST-3); one cloned is gone from here, a project.
+    pub cloning: Arc<HashMap<String, Cloning>>,
     /// The issue or pull request whose details are shown (GH-2, GH-3).
     pub detail: Option<Detail>,
     /// A pull request's changes as GitHub shows them, for the diff drawer
@@ -100,8 +114,8 @@ pub struct Snapshot {
     pub usage: Arc<Vec<leon_domain::PlanUsage>>,
     /// The editors installed, where files and worktrees open (GIT-7).
     pub editors: Arc<Vec<leon_domain::Editor>>,
-    /// The GitHub repository (`owner/name`) of each project, from its
-    /// `origin`: an issue starts a flow in its repository's project.
+    /// The repository of each project on its host, from its `origin`: an
+    /// issue starts a flow in its repository's project (HOST-1).
     pub project_repos: Arc<HashMap<ProjectId, String>>,
     /// The Project workspaces, by project: the projects whose folder holds
     /// a shared file Leon reads (PW-1, PW-2).
@@ -161,6 +175,30 @@ impl Snapshot {
         prs.sort_by_key(|p| p.state);
         prs
     }
+
+    /// A flow's folders whose branch has no request, with that branch's
+    /// latest pipeline or checks (HOST-5), each folder once, in folder
+    /// order.
+    pub fn branch_checks_of(&self, c: &FlowView) -> Vec<(&PathBuf, &[leon_domain::Check])> {
+        let mut found: Vec<(&PathBuf, &[leon_domain::Check])> = Vec::new();
+        for folder in c.folders.iter().chain(&c.flow.folders) {
+            if let Some((folder, checks)) = self.branch_checks.get_key_value(folder)
+                && !found.iter().any(|(f, _)| *f == folder)
+            {
+                found.push((folder, checks));
+            }
+        }
+        found
+    }
+}
+
+/// A repository's clone (HOST-3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Cloning {
+    /// Running.
+    Running,
+    /// Failed, with why.
+    Failed(String),
 }
 
 /// A GitHub action under way, from its click to its result (GH-5..8): its
@@ -169,6 +207,8 @@ impl Snapshot {
 pub enum Acting {
     /// Asking Copilot to review a pull request.
     CopilotReview(GhRef),
+    /// Approving a merge request (GL-2).
+    Approve(GhRef),
     /// Marking a pull request a draft, or ready.
     Draft(GhRef),
     /// Posting a comment on a pull request or an issue.
@@ -285,7 +325,8 @@ pub struct Notification {
 /// Git state of a folder.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct GitView {
-    /// `owner/name` of its GitHub repository, from `origin` (CTX-2).
+    /// Its repository on its host, from `origin` (CTX-2, HOST-1):
+    /// `owner/name` on GitHub, `<host>/<path>` on GitLab.
     pub repo: Option<String>,
     /// Current branch (CONV-14).
     pub branch: Option<String>,
@@ -357,6 +398,7 @@ mod tests {
             checks: vec![],
             rollup: None,
             reviewers: vec![],
+            approved_by: vec![],
             comments: vec![],
             body: String::new(),
             threads: vec![],

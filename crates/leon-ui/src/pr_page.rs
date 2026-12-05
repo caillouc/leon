@@ -9,6 +9,7 @@ use leon_core::{Acting, Intent};
 use leon_domain::{Check, CheckState, Comment, GhRef, PrState, PullRequest};
 
 use crate::github::pr_glyph;
+use crate::host_words::Offer;
 use crate::icons::{Icon, icon};
 use crate::left::since;
 use crate::pr_view::{check_color, labels, pr_state};
@@ -126,7 +127,7 @@ pub(crate) fn pr_header(pr: &PullRequest) -> Div {
                 .child(
                     div()
                         .text_color(theme::fg_faint())
-                        .child(format!("#{}", pr.number)),
+                        .child(pr.item().number_text()),
                 ),
         )
         .child(
@@ -156,7 +157,11 @@ pub(crate) fn pr_header(pr: &PullRequest) -> Div {
                         .child(verb)
                         .child(branch(&pr.base))
                         .child("from")
-                        .child(branch(&pr.branch)),
+                        .child(branch(&pr.branch))
+                        // Who approved it (GL-2); GitHub's are not read.
+                        .when(!pr.approved_by.is_empty(), |d| {
+                            d.child(format!("· approved by {}", pr.approved_by.join(", ")))
+                        }),
                 )
                 .when(!pr.labels.is_empty(), |d| {
                     d.child(
@@ -182,7 +187,7 @@ pub(crate) fn checks_card(pr: &PullRequest) -> AnyElement {
         return div()
             .text_size(crate::theme::rem(12.5))
             .text_color(theme::fg_faint())
-            .child("No checks on this pull request.")
+            .child(format!("No checks on this {}.", pr.item().host().request()))
             .into_any_element();
     };
     let title = match state {
@@ -202,7 +207,7 @@ pub(crate) fn checks_card(pr: &PullRequest) -> AnyElement {
     .map(|(n, word)| format!("{n} {word}"))
     .collect();
     let detail = if pr.checks.is_empty() {
-        "As GitHub sums them up".to_owned()
+        format!("As {} sums them up", pr.item().host().name())
     } else {
         format!(
             "{} {}",
@@ -368,9 +373,10 @@ pub(crate) fn check_glyph(state: CheckState) -> Icon {
 }
 
 impl Workspace {
-    /// What can be done with a pull request from Leon: a Copilot review,
-    /// ready or draft. Shown next to "Open on GitHub"; a click shows the
-    /// action under way at once, its notice says how it went.
+    /// What can be done with a request from Leon: its host's own action (a
+    /// Copilot review on GitHub, an approval on GitLab), ready or draft.
+    /// Shown next to "Open on …"; a click shows the action under way at
+    /// once, its notice says how it went.
     pub(crate) fn pr_actions(&self, pr: &PullRequest, cx: &mut Context<Self>) -> Vec<AnyElement> {
         if !matches!(pr.state, PrState::Open | PrState::Draft) {
             return Vec::new();
@@ -405,12 +411,27 @@ impl Workspace {
             )
         }
         .when(drafting, |b| b.opacity(0.6));
+        let offers = crate::host_words::offers(item.host())
+            .into_iter()
+            .map(|offer| match offer {
+                Offer::CopilotReview => self.copilot_button(pr, &item, cx),
+                Offer::Approve => self.approve_button(&item, cx),
+            });
+        offers.chain([draft.into_any_element()]).collect()
+    }
+
+    /// "Request Copilot review" (GH-5).
+    fn copilot_button(&self, pr: &PullRequest, item: &GhRef, cx: &mut Context<Self>) -> AnyElement {
         let asked = pr
             .reviewers
             .iter()
             .any(|r| r.to_lowercase().contains("copilot"));
-        let asking = acting.contains(&Acting::CopilotReview(item.clone()));
-        let copilot = button(
+        let asking = self
+            .snapshot
+            .acting
+            .contains(&Acting::CopilotReview(item.clone()));
+        let item = item.clone();
+        button(
             "copilot-review",
             match (asking, asked) {
                 (true, _) => "Requesting a review…",
@@ -423,16 +444,33 @@ impl Workspace {
                 }
             }),
         )
-        .when(asked || asking, |b| b.opacity(0.6));
-        vec![copilot.into_any_element(), draft.into_any_element()]
+        .when(asked || asking, |b| b.opacity(0.6))
+        .into_any_element()
     }
 
-    /// Sends a GitHub action, unless the same one is under way: a second
-    /// click does nothing (GH-5..8).
+    /// "Approve" a merge request (GL-2); who approved shows in its header.
+    fn approve_button(&self, item: &GhRef, cx: &mut Context<Self>) -> AnyElement {
+        let approving = self
+            .snapshot
+            .acting
+            .contains(&Acting::Approve(item.clone()));
+        let item = item.clone();
+        button(
+            "mr-approve",
+            if approving { "Approving…" } else { "Approve" },
+            cx.listener(move |this, _, _, _| this.act(Intent::Approve(item.clone()))),
+        )
+        .when(approving, |b| b.opacity(0.6))
+        .into_any_element()
+    }
+
+    /// Sends an action on a host, unless the same one is under way: a
+    /// second click does nothing (GH-5..8, GL-2).
     pub(crate) fn act(&self, intent: Intent) {
         let under_way = match &intent {
             Intent::SetDraft(item, _) => Some(Acting::Draft(item.clone())),
             Intent::RequestCopilotReview(item) => Some(Acting::CopilotReview(item.clone())),
+            Intent::Approve(item) => Some(Acting::Approve(item.clone())),
             Intent::Comment(item, _) => Some(Acting::Comment(item.clone())),
             Intent::ReplyToThread { thread, .. } => Some(Acting::Reply(thread.clone())),
             Intent::ResolveThread { thread, .. } => Some(Acting::Resolve(thread.clone())),
@@ -608,7 +646,7 @@ impl Workspace {
             .child(self.comment_card(
                 &format!("{id}-body"),
                 &pr.author,
-                "opened this pull request",
+                &format!("opened this {}", item.host().request()),
                 &pr.body,
                 cx,
             ))

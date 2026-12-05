@@ -52,6 +52,7 @@ async fn core(backends: &Arc<FakeBackends>) -> (CoreHandle, ProjectId) {
         &tokio::runtime::Handle::current(),
         Ports {
             workspace_files: Arc::clone(&files) as Arc<dyn WorkspaceFiles>,
+            git: Arc::new(super::repo::FakeGit::on_gitlab()),
             ..ports(
                 Arc::clone(&storage) as Arc<dyn Storage>,
                 Arc::clone(backends) as Arc<dyn Backends>,

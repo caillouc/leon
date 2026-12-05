@@ -18,6 +18,7 @@ mod folders;
 mod fresh;
 mod given;
 mod held;
+mod hosts;
 mod idle;
 mod intent;
 pub mod ipc;
@@ -30,6 +31,7 @@ mod models;
 pub mod ports;
 pub mod programs;
 mod repo;
+mod repositories;
 mod reviewed;
 mod settings;
 mod snapshot;
@@ -51,8 +53,8 @@ pub use intent::{Intent, MemberChange};
 pub use latest::latest_models;
 pub use model_pick::settings_for_agent;
 pub use snapshot::{
-    Acting, ConversationView, Detail, FlowView, GitView, Leon, Notification, PrDiff, Question,
-    Snapshot, Subagents, TranscriptView,
+    Acting, Cloning, ConversationView, Detail, FlowView, GitView, Leon, Notification, PrDiff,
+    Question, Snapshot, Subagents, TranscriptView,
 };
 pub use stats::project_stats;
 pub use touched::Touch;

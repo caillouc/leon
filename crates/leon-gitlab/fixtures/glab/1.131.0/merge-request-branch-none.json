@@ -1,0 +1,12 @@
+{
+  "data": {
+    "project": {
+      "repository": {
+        "rootRef": "main"
+      },
+      "mergeRequests": {
+        "nodes": []
+      }
+    }
+  }
+}
