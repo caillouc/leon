@@ -929,3 +929,136 @@ fn game_id(flow: FlowId, node: Node) -> u64 {
     (flow, node).hash(&mut hasher);
     hasher.finish()
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use leon_domain::{ConversationId, Entry};
+
+    use super::{Node, to_review};
+    use crate::flow_model::build;
+    use crate::test_data::{conversation, transcript};
+
+    #[test]
+    fn an_unread_flow_falls_back_to_the_latest_answer_only_without_explicit_marks() {
+        let mut first = conversation(1, None);
+        let second = conversation(2, None);
+        let views = [&first, &second];
+        let empty = build(&views, &HashMap::new());
+        assert_eq!(to_review(&empty, &views, true), []);
+
+        let answer = Entry::Agent {
+            text: "Done".into(),
+        };
+        let end = Entry::TurnEnd { usage: None };
+        let transcripts = HashMap::from([
+            (
+                ConversationId(1),
+                transcript(vec![answer.clone(), end.clone()]),
+            ),
+            (
+                ConversationId(2),
+                transcript(vec![
+                    Entry::User {
+                        text: "Check".into(),
+                    },
+                    answer,
+                    end,
+                ]),
+            ),
+        ]);
+        let model = build(&views, &transcripts);
+        assert_eq!(to_review(&model, &views, false), []);
+        assert_eq!(
+            to_review(&model, &views, true),
+            [Node::Conversation(ConversationId(2))]
+        );
+        first.conversation.unread = true;
+        for unread in [true, false] {
+            assert_eq!(
+                to_review(&model, &[&first, &second], unread),
+                [Node::Conversation(ConversationId(1))]
+            );
+        }
+    }
+}
+
+#[cfg(all(test, feature = "preview"))]
+mod preview_tests {
+    use gpui::{Bounds, TestAppContext, point, px, size};
+    use leon_domain::{ConversationId, FlowId};
+
+    use super::{Drag, Node, Pt, View};
+    use crate::workspace::Tab;
+    use crate::workspace_tests::{one_flow, workspace};
+
+    #[gpui::test]
+    fn scrolling_a_flow_zoom_marks_the_view_as_user_positioned(cx: &mut TestAppContext) {
+        let (view, _core, cx) = workspace(cx, one_flow());
+        cx.update(|_, cx| {
+            view.update(cx, |w, cx| {
+                let id = FlowId(1);
+                w.flow.area.set(Some(Bounds::new(
+                    point(px(0.), px(0.)),
+                    size(px(800.), px(600.)),
+                )));
+                w.flow.views.insert(
+                    id,
+                    (
+                        View {
+                            scale: 1.,
+                            tx: 0.,
+                            ty: 0.,
+                        },
+                        false,
+                    ),
+                );
+                w.flow_zoom(id, Pt { x: 100., y: 120. }, 2., cx);
+                let (view, changed) = w.flow.views[&id];
+                assert!(changed);
+                assert_eq!(view.scale, 2.);
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn clicking_a_flow_box_opens_its_conversation_and_releasing_background_clears_selection(
+        cx: &mut TestAppContext,
+    ) {
+        let (view, _core, cx) = workspace(cx, one_flow());
+        cx.update(|_, cx| {
+            view.update(cx, |w, cx| {
+                let flow = FlowId(1);
+                let conversation = ConversationId(3);
+                w.flow.drag = Some(Drag::Box {
+                    node: Node::Conversation(conversation),
+                    from: Pt { x: 10., y: 10. },
+                    start: Pt { x: 20., y: 20. },
+                    moved: false,
+                });
+                w.flow_release(flow, Pt { x: 10., y: 10. }, cx);
+                assert_eq!(w.tabs.get(&flow), Some(&Tab::Conversation(conversation)));
+                assert!(w.flow.drag.is_none());
+                assert!(w.flow.held.is_none());
+
+                w.flow.selected = Some((
+                    flow,
+                    Node::Conversation(conversation),
+                    Node::You,
+                    crate::flow_model::EdgeKind::Report,
+                ));
+                w.flow.drag = Some(Drag::Pan {
+                    from: Pt { x: 10., y: 10. },
+                    view: View {
+                        scale: 1.,
+                        tx: 0.,
+                        ty: 0.,
+                    },
+                });
+                w.flow_release(flow, Pt { x: 10., y: 10. }, cx);
+                assert!(w.flow.selected.is_none());
+            });
+        });
+    }
+}

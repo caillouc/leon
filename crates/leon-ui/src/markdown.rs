@@ -304,7 +304,7 @@ pub(crate) fn hard_breaks(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Part, first_lines, hard_breaks, parts};
+    use super::{Part, fence, first_lines, hard_breaks, parts};
 
     #[test]
     fn typed_line_breaks_stay_outside_code() {
@@ -391,5 +391,19 @@ mod tests {
             }]
         );
         assert_eq!(parts("plain"), [Part::Text("plain".into())]);
+    }
+
+    #[test]
+    fn code_fences_need_three_marks_and_start_the_line() {
+        let cases = [
+            ("```rust", Some("```")),
+            ("  ~~~~ markdown", Some("~~~~")),
+            ("``", None),
+            ("text ```", None),
+            ("", None),
+        ];
+        for (line, expected) in cases {
+            assert_eq!(fence(line), expected, "{line:?}");
+        }
     }
 }

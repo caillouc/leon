@@ -166,7 +166,10 @@ impl rpc::Protocol for Session {
     ) -> (Vec<leon_core::ports::BackendEvent>, Vec<serde_json::Value>) {
         Session::handle(self, msg)
     }
-    fn command(&mut self, command: leon_core::ports::BackendCommand) -> Vec<serde_json::Value> {
+    fn command(
+        &mut self,
+        command: leon_core::ports::BackendCommand,
+    ) -> (Vec<leon_core::ports::BackendEvent>, Vec<serde_json::Value>) {
         Session::command(self, command)
     }
 }

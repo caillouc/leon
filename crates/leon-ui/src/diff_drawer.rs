@@ -245,3 +245,73 @@ impl Workspace {
         }
     }
 }
+
+#[cfg(all(test, feature = "preview"))]
+mod tests {
+    use gpui::TestAppContext;
+    use leon_core::Intent;
+    use leon_domain::{FlowId, GhRef};
+
+    use super::{Drawer, NO_FLOW};
+    use crate::diff_view::DiffSource;
+    use crate::workspace::Screen;
+    use crate::workspace_tests;
+
+    #[gpui::test]
+    fn opening_and_closing_a_pull_request_diff_round_trips_the_intents(cx: &mut TestAppContext) {
+        let (view, mut core, cx) = workspace_tests::workspace(cx, workspace_tests::one_flow());
+        let item = GhRef::pull_request("acme/api", 12);
+        cx.update(|_, cx| {
+            view.update(cx, |w, cx| {
+                w.open_pr_diff(item.clone(), cx);
+                assert_eq!(
+                    w.right.drawer,
+                    Some(Drawer {
+                        source: DiffSource::PullRequest,
+                        scroll_to: None,
+                    })
+                );
+                w.close_drawer(cx);
+                assert!(w.right.drawer.is_none());
+            });
+        });
+        assert_eq!(
+            core.intents.try_recv().unwrap(),
+            Intent::ShowPrDiff(Some(item))
+        );
+        assert_eq!(core.intents.try_recv().unwrap(), Intent::ShowPrDiff(None));
+        assert!(core.intents.try_recv().is_err());
+    }
+
+    #[gpui::test]
+    fn a_flow_drawer_remembers_the_file_but_a_global_drawer_does_not(cx: &mut TestAppContext) {
+        let (view, _core, cx) = workspace_tests::workspace(cx, workspace_tests::one_flow());
+        cx.update(|_, cx| {
+            view.update(cx, |w, cx| {
+                let id = FlowId(1);
+                w.screen = Screen::Flow(id);
+                w.open_drawer(DiffSource::Branch, "src/lib.rs".into(), cx);
+                assert_eq!(
+                    w.right
+                        .open
+                        .get(&(id, DiffSource::Branch, "src/lib.rs".into())),
+                    Some(&true)
+                );
+                w.screen = Screen::Nothing;
+                w.open_drawer(DiffSource::Changes, "src/main.rs".into(), cx);
+                assert!(!w.right.open.contains_key(&(
+                    NO_FLOW,
+                    DiffSource::Changes,
+                    "src/main.rs".into()
+                )));
+                assert_eq!(
+                    w.right.drawer,
+                    Some(Drawer {
+                        source: DiffSource::Changes,
+                        scroll_to: Some("src/main.rs".into()),
+                    })
+                );
+            });
+        });
+    }
+}

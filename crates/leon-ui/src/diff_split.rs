@@ -74,3 +74,49 @@ impl Workspace {
         }
     }
 }
+
+#[cfg(all(test, feature = "preview"))]
+mod tests {
+    use gpui::{Bounds, MouseButton, MouseMoveEvent, TestAppContext, point, px, size};
+
+    use super::RANGE;
+    use crate::workspace_tests;
+
+    #[gpui::test]
+    fn dragging_the_split_clamps_its_ratio_and_stops_on_release(cx: &mut TestAppContext) {
+        let (view, _core, cx) = workspace_tests::workspace(cx, workspace_tests::one_flow());
+        cx.update(|_, cx| {
+            view.update(cx, |w, cx| {
+                let area = Bounds::new(point(px(0.), px(0.)), size(px(400.), px(200.)));
+                w.right.split_area.set(Some(area));
+                w.right.split_drag = true;
+                w.drag_split(
+                    &MouseMoveEvent {
+                        position: point(px(-100.), px(0.)),
+                        pressed_button: Some(MouseButton::Left),
+                        ..MouseMoveEvent::default()
+                    },
+                    cx,
+                );
+                assert_eq!(w.right.split_ratio, RANGE.0);
+                w.drag_split(
+                    &MouseMoveEvent {
+                        position: point(px(1_000.), px(0.)),
+                        pressed_button: Some(MouseButton::Left),
+                        ..MouseMoveEvent::default()
+                    },
+                    cx,
+                );
+                assert_eq!(w.right.split_ratio, RANGE.1);
+                w.drag_split(
+                    &MouseMoveEvent {
+                        pressed_button: None,
+                        ..MouseMoveEvent::default()
+                    },
+                    cx,
+                );
+                assert!(!w.right.split_drag);
+            });
+        });
+    }
+}

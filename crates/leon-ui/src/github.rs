@@ -340,6 +340,33 @@ impl Workspace {
     }
 }
 
+#[cfg(all(test, feature = "preview"))]
+mod workspace_tests {
+    use gpui::TestAppContext;
+    use leon_domain::{FlowId, GhRef, ProjectId};
+
+    use crate::workspace_tests::{one_flow, workspace};
+
+    #[gpui::test]
+    fn github_links_resolve_to_the_matching_project_and_flow(cx: &mut TestAppContext) {
+        let mut snapshot = one_flow();
+        let issue = GhRef::issue("acme/api", 17);
+        std::sync::Arc::make_mut(&mut snapshot.flows)[0]
+            .issues
+            .push(issue.clone());
+        std::sync::Arc::make_mut(&mut snapshot.project_repos)
+            .insert(ProjectId(2), "Acme/API".into());
+        let (view, _, cx) = workspace(cx, snapshot);
+        cx.update(|_, cx| {
+            view.update(cx, |w, _| {
+                assert_eq!(w.flow_for_issue(&issue), Some(FlowId(1)));
+                assert_eq!(w.project_for_repo("acme/api"), Some(ProjectId(2)));
+                assert_eq!(w.project_for_repo("other/repo"), None);
+            });
+        });
+    }
+}
+
 fn open_flow(id: SharedString, flow: FlowId, cx: &mut Context<Workspace>) -> AnyElement {
     button(
         id,

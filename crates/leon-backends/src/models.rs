@@ -181,7 +181,7 @@ fn strings(value: &Value) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::Value;
+    use serde_json::{Value, json};
 
     use super::{acp_models, claude_models, codex_models};
 
@@ -258,5 +258,40 @@ mod tests {
         assert_eq!(models[0].label, "Claude Sonnet 5.5");
         assert!(models.iter().any(|m| m.id == "auto"));
         assert_eq!(models.len(), 26);
+    }
+
+    #[test]
+    fn malformed_model_entries_are_skipped_and_defaults_are_moved() {
+        let claude = claude_models(&json!({"models": [
+            {"value": "default", "resolvedModel": "m2"},
+            {"value": "m1", "resolvedModel": "m1", "displayName": "Alpha", "supportedEffortLevels": ["low"]},
+            {"value": "alias", "resolvedModel": "m1", "displayName": "Alpha"},
+            {"value": "m2", "resolvedModel": "m2", "displayName": "Beta"},
+            {"value": 4, "resolvedModel": "ignored"}
+        ]}));
+        assert_eq!(
+            claude.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["m2", "m1"]
+        );
+        assert_eq!(claude[1].aliases, ["alias".to_owned(), "alpha".to_owned()]);
+        assert_eq!(claude[0].aliases, ["beta".to_owned()]);
+
+        let codex = codex_models(&json!({"data": [
+            {"id": "hidden", "hidden": true, "isDefault": true},
+            {"id": "visible", "displayName": null, "supportedReasoningEfforts": [{"reasoningEffort": "high"}, {"reasoningEffort": 7}]},
+            {"id": 12}
+        ]}));
+        assert_eq!(codex.len(), 1);
+        assert_eq!(codex[0].label, "visible");
+        assert_eq!(codex[0].efforts, ["high".to_owned()]);
+
+        let acp = acp_models(&json!({"models": {"availableModels": [
+            {"modelId": "one", "name": "One"},
+            {"modelId": 2}
+        ], "currentModelId": "missing"}}));
+        assert_eq!(
+            acp.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["one"]
+        );
     }
 }

@@ -147,28 +147,7 @@ mod tests {
 
     use super::listed;
 
-    fn pr(number: u64, state: PrState) -> PullRequest {
-        PullRequest {
-            repo: "acme/api".into(),
-            number,
-            title: format!("PR {number}"),
-            url: String::new(),
-            state,
-            branch: String::new(),
-            base: "main".into(),
-            labels: vec![],
-            checks: vec![],
-            rollup: None,
-            reviewers: vec![],
-            comments: vec![],
-            body: String::new(),
-            threads: vec![],
-            author: String::new(),
-            closes: vec![],
-            lines: None,
-            conflicts: false,
-        }
-    }
+    use crate::test_data::pr;
 
     fn mark(link: GhRef, after: GhRef) -> LinkAfter {
         LinkAfter { link, after }

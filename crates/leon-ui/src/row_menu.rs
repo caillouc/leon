@@ -256,3 +256,39 @@ fn menu_item(
     }))
     .into_any_element()
 }
+
+#[cfg(all(test, feature = "preview"))]
+mod preview_tests {
+    use gpui::TestAppContext;
+    use leon_core::Intent;
+    use leon_domain::FlowId;
+
+    use crate::workspace_tests::{one_flow, workspace};
+
+    #[gpui::test]
+    fn renaming_a_flow_trims_the_title_and_drops_blank_edits(cx: &mut TestAppContext) {
+        let (view, mut core, cx) = workspace(cx, one_flow());
+        cx.update(|window, cx| {
+            view.update(cx, |w, cx| {
+                w.start_rename(FlowId(1), window, cx);
+                let input = &w.rename.as_ref().unwrap().1;
+                input.update(cx, |state, cx| {
+                    state.set_value("  Release flow  ", window, cx);
+                });
+                w.finish_rename(cx);
+                assert_eq!(
+                    core.intents.try_recv().unwrap(),
+                    Intent::Rename(FlowId(1), "Release flow".into())
+                );
+                assert!(w.rename.is_none());
+
+                w.start_rename(FlowId(1), window, cx);
+                let input = &w.rename.as_ref().unwrap().1;
+                input.update(cx, |state, cx| state.set_value("   ", window, cx));
+                w.finish_rename(cx);
+                assert!(core.intents.try_recv().is_err());
+                assert!(w.rename.is_none());
+            });
+        });
+    }
+}

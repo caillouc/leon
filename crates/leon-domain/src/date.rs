@@ -12,7 +12,10 @@ impl Day {
         let mut parts = text.split('-').map(|p| p.parse::<u32>().ok());
         let [year, month, day] = [parts.next()??, parts.next()??, parts.next()??];
         let valid = parts.next().is_none() && (1..=12).contains(&month) && (1..=31).contains(&day);
-        valid.then(|| Self::from_ymd(year.into(), month.into(), day.into()))
+        let date = (i64::from(year), i64::from(month), i64::from(day));
+        valid
+            .then(|| Self::from_ymd(date.0, date.1, date.2))
+            .filter(|parsed| parsed.ymd() == date)
     }
 
     /// The day of a proleptic Gregorian date (Howard Hinnant's
@@ -125,6 +128,10 @@ mod tests {
             ("2026-11-23", Some(20_780)),
             ("2026-13-01", None),
             ("2026-11-00", None),
+            ("2026-02-29", None),
+            ("2026-02-30", None),
+            ("2026-04-31", None),
+            ("2024-02-29", Some(Day::from_ymd(2024, 2, 29).0)),
             ("2026-11", None),
             ("2026-11-09-01", None),
             ("2026-11-09T00:00:00Z", None),

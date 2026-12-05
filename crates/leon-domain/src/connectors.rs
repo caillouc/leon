@@ -188,4 +188,25 @@ mod tests {
         );
         assert_eq!(metabase.of(BackendKind::CopilotCli).count(), 0);
     }
+
+    #[test]
+    fn an_account_connector_gives_a_row_its_display_name() {
+        use ConnectorKind::{Account, Server};
+        let clis = [
+            CliConnectors {
+                backend: BackendKind::Codex,
+                connectors: vec![connector("metrics-mcp", Server, ConnectorState::On)],
+                problem: None,
+            },
+            CliConnectors {
+                backend: BackendKind::ClaudeCode,
+                connectors: vec![connector("Metrics", Account, ConnectorState::NeedsLogin)],
+                problem: None,
+            },
+        ];
+        let rows = connector_table(&clis);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "Metrics");
+        assert!(rows[0].connected());
+    }
 }

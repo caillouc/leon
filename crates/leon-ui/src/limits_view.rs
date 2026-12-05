@@ -95,12 +95,7 @@ impl Workspace {
                     .text_color(theme::fg_faint())
                     .child("No time windows: Copilot counts AI credits"),
             );
-        div()
-            .rounded_xl()
-            .border_1()
-            .border_color(theme::border())
-            .bg(theme::panel())
-            .overflow_hidden()
+        crate::doctor::card()
             .child(
                 div()
                     .px_4()

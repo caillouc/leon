@@ -73,6 +73,14 @@ fn mark_row(row: &Row<'_>) -> rusqlite::Result<(i64, Option<LinkAfter>)> {
     Ok((row.get(0)?, mark))
 }
 
+fn next_id(tx: &rusqlite::Transaction<'_>, entity: &str) -> rusqlite::Result<i64> {
+    tx.query_row(
+        "UPDATE id_sequences SET next_id = next_id + 1 WHERE entity = ?1 RETURNING next_id - 1",
+        [entity],
+        |row| row.get(0),
+    )
+}
+
 impl Store {
     /// Gives each row of `ids` its index as its place, in one transaction:
     /// `update` sets row `?1`'s place to `?2`.
@@ -303,14 +311,17 @@ impl Storage for Store {
 
     fn create_flow(&self, project: ProjectId, title: &str, now: i64) -> Result<Flow, PortError> {
         const C: &str = "creating a flow";
-        let conn = self.lock();
-        conn.execute(
-            "INSERT INTO flows (project_id, title, updated_at) VALUES (?1, ?2, ?3)",
-            params![project.0, title, now],
+        let mut conn = self.lock();
+        let tx = conn.transaction().map_err(err(C))?;
+        let id = next_id(&tx, "flow").map_err(err(C))?;
+        tx.execute(
+            "INSERT INTO flows (id, project_id, title, updated_at) VALUES (?1, ?2, ?3, ?4)",
+            params![id, project.0, title, now],
         )
         .map_err(err(C))?;
+        tx.commit().map_err(err(C))?;
         Ok(Flow {
-            id: FlowId(conn.last_insert_rowid()),
+            id: FlowId(id),
             project,
             title: title.to_owned(),
             pinned: false,
@@ -437,12 +448,15 @@ impl Storage for Store {
 
     fn create_conversation(&self, new: &NewConversation) -> Result<Conversation, PortError> {
         const C: &str = "creating a conversation";
-        let conn = self.lock();
+        let mut conn = self.lock();
+        let tx = conn.transaction().map_err(err(C))?;
+        let id = next_id(&tx, "conversation").map_err(err(C))?;
         let s = &new.settings;
-        conn.execute(
-            "INSERT INTO conversations (flow_id, started_by, continues, backend, agent, model, effort, permission, working_dir)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        tx.execute(
+            "INSERT INTO conversations (id, flow_id, started_by, continues, backend, agent, model, effort, permission, working_dir)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
+                id,
                 new.flow.0,
                 new.started_by.map(|id| id.0),
                 new.continues.map(|id| id.0),
@@ -455,8 +469,9 @@ impl Storage for Store {
             ],
         )
         .map_err(err(C))?;
+        tx.commit().map_err(err(C))?;
         Ok(Conversation {
-            id: ConversationId(conn.last_insert_rowid()),
+            id: ConversationId(id),
             flow: new.flow,
             started_by: new.started_by,
             continues: new.continues,
@@ -468,6 +483,13 @@ impl Storage for Store {
             tab_closed: false,
             failed: false,
         })
+    }
+
+    fn delete_conversation(&self, id: ConversationId) -> Result<(), PortError> {
+        self.lock()
+            .execute("DELETE FROM conversations WHERE id = ?1", [id.0])
+            .map(drop)
+            .map_err(err("rolling back a conversation"))
     }
 
     fn update_conversation(&self, a: &Conversation) -> Result<(), PortError> {
@@ -585,8 +607,10 @@ impl Store {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use leon_core::ports::{NewConversation, Storage};
-    use leon_domain::{BackendKind, ConversationSettings, Entry, GhRef, LinkAfter, TimedEntry};
+    use leon_core::ports::{NewConversation, Sent, Storage, Waiting, WaitingFor};
+    use leon_domain::{
+        BackendKind, ConversationSettings, DiffTab, Entry, GhRef, LinkAfter, Reviewed, TimedEntry,
+    };
 
     use crate::Store;
 
@@ -754,6 +778,89 @@ mod tests {
         assert_eq!(store.entries(conversation.id).unwrap(), Vec::new());
     }
 
+    #[test]
+    fn flow_and_conversation_ids_are_not_reused_after_deletion() {
+        let store = Store::open_in_memory().unwrap();
+        let project = store.add_project("api", Path::new("/code/api"), 1).unwrap();
+        let new_conversation = |flow| NewConversation {
+            flow,
+            started_by: None,
+            continues: None,
+            settings: settings(),
+            working_dir: PathBuf::from("/code/api"),
+        };
+
+        let first = store.create_flow(project.id, "First", 1).unwrap();
+        let first_conversation = store
+            .create_conversation(&new_conversation(first.id))
+            .unwrap();
+        let highest = store.create_flow(project.id, "Highest", 2).unwrap();
+        let highest_conversation = store
+            .create_conversation(&new_conversation(highest.id))
+            .unwrap();
+        store.delete_flow(highest.id).unwrap();
+
+        let replacement = store.create_flow(project.id, "Replacement", 3).unwrap();
+        let replacement_conversation = store
+            .create_conversation(&new_conversation(replacement.id))
+            .unwrap();
+        assert!(replacement.id.0 > highest.id.0);
+        assert!(replacement_conversation.id.0 > highest_conversation.id.0);
+
+        store.delete_flow(first.id).unwrap();
+        store.delete_flow(replacement.id).unwrap();
+        let after_all_deleted = store.create_flow(project.id, "After all", 4).unwrap();
+        let after_all_deleted_conversation = store
+            .create_conversation(&new_conversation(after_all_deleted.id))
+            .unwrap();
+        assert!(after_all_deleted.id.0 > replacement.id.0);
+        assert!(after_all_deleted_conversation.id.0 > replacement_conversation.id.0);
+        assert!(first_conversation.id.0 < highest_conversation.id.0);
+    }
+
+    #[test]
+    fn flow_and_conversation_id_high_water_marks_survive_reopening() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.db");
+        let new_conversation = |flow| NewConversation {
+            flow,
+            started_by: None,
+            continues: None,
+            settings: settings(),
+            working_dir: PathBuf::from("/code/api"),
+        };
+        let (project_id, first_flow_id, first_conversation_id) = {
+            let store = Store::open(&path).unwrap();
+            let project = store.add_project("api", Path::new("/code/api"), 1).unwrap();
+            let flow = store.create_flow(project.id, "First", 1).unwrap();
+            let conversation = store
+                .create_conversation(&new_conversation(flow.id))
+                .unwrap();
+            store.delete_flow(flow.id).unwrap();
+            (project.id, flow.id, conversation.id)
+        };
+
+        let (second_flow_id, second_conversation_id) = {
+            let store = Store::open(&path).unwrap();
+            let flow = store.create_flow(project_id, "Second", 2).unwrap();
+            let conversation = store
+                .create_conversation(&new_conversation(flow.id))
+                .unwrap();
+            assert!(flow.id.0 > first_flow_id.0);
+            assert!(conversation.id.0 > first_conversation_id.0);
+            store.delete_flow(flow.id).unwrap();
+            (flow.id, conversation.id)
+        };
+
+        let store = Store::open(&path).unwrap();
+        let flow = store.create_flow(project_id, "Third", 3).unwrap();
+        let conversation = store
+            .create_conversation(&new_conversation(flow.id))
+            .unwrap();
+        assert!(flow.id.0 > second_flow_id.0);
+        assert!(conversation.id.0 > second_conversation_id.0);
+    }
+
     /// Who started a conversation and whose work it carries on are saved
     /// with it (FLOW-4).
     #[test]
@@ -849,6 +956,91 @@ mod tests {
             Store::open(&path).unwrap().list_projects().unwrap().len(),
             1
         );
+    }
+
+    /// A restart keeps a conversation tree and all of its related state; deleting
+    /// one flow leaves another flow and its data untouched (FLOW-1, I30, GIT-8).
+    #[test]
+    fn a_real_database_keeps_related_state_and_isolates_deleted_flow() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.db");
+        let store = Store::open(&path).unwrap();
+        let api = store.add_project("api", Path::new("/code/api"), 1).unwrap();
+        let web = store.add_project("web", Path::new("/code/web"), 2).unwrap();
+        let api_flow = store.create_flow(api.id, "Ship", 3).unwrap();
+        let web_flow = store.create_flow(web.id, "Docs", 4).unwrap();
+        let new = |flow, started_by, working_dir| NewConversation {
+            flow,
+            started_by,
+            continues: None,
+            settings: settings(),
+            working_dir: PathBuf::from(working_dir),
+        };
+        let planner = store
+            .create_conversation(&new(api_flow.id, None, "/code/api"))
+            .unwrap();
+        let coder = store
+            .create_conversation(&new(api_flow.id, Some(planner.id), "/code/api"))
+            .unwrap();
+        let web_agent = store
+            .create_conversation(&new(web_flow.id, None, "/code/web"))
+            .unwrap();
+        let entry = TimedEntry {
+            at: 10,
+            entry: Entry::Agent {
+                text: "Docs are ready".into(),
+            },
+        };
+        store.append_entry(coder.id, &entry).unwrap();
+
+        let waiting = WaitingFor {
+            queued: vec![(
+                "Also update the changelog".into(),
+                vec![PathBuf::from("/data/changelog.png")],
+            )],
+            inbox: vec![Waiting {
+                from: planner.id,
+                text: "Review the docs".into(),
+                sent: Sent::Request,
+            }],
+        };
+        store.save_waiting(coder.id, &waiting).unwrap();
+        store
+            .add_todo(api_flow.id, ("After review", "Publish"), Some(coder.id), 20)
+            .unwrap();
+        let web_todo = store
+            .add_todo(web_flow.id, ("Tomorrow", "Publish docs"), None, 21)
+            .unwrap();
+        let mark = Reviewed {
+            folder: PathBuf::from("/code/api"),
+            tab: DiffTab::Changes,
+            path: "src/lib.rs".into(),
+            fingerprint: 42,
+        };
+        store.set_reviewed(&mark, true).unwrap();
+        drop(store);
+
+        let store = Store::open(&path).unwrap();
+        let coder_id = coder.id;
+        assert_eq!(
+            store.list_conversations().unwrap(),
+            [planner, coder, web_agent.clone()]
+        );
+        assert_eq!(store.entries(coder_id).unwrap(), [entry]);
+        assert_eq!(store.waiting().unwrap(), [(coder_id, waiting)]);
+        assert_eq!(store.todos().unwrap().len(), 2);
+        assert_eq!(store.reviewed_files().unwrap(), std::slice::from_ref(&mark));
+
+        store.delete_flow(api_flow.id).unwrap();
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.list_flows().unwrap(), [web_flow]);
+        assert_eq!(store.list_conversations().unwrap(), [web_agent]);
+        assert_eq!(store.entries(coder_id).unwrap(), []);
+        assert_eq!(store.waiting().unwrap(), []);
+        assert_eq!(store.todos().unwrap(), [web_todo]);
+        // Review marks belong to a folder, independently of its flows.
+        assert_eq!(store.reviewed_files().unwrap(), [mark]);
     }
 
     /// Projects come in the order the user put them, kept across restarts;

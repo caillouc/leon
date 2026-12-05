@@ -97,6 +97,8 @@ mod transcript;
 mod update_view;
 mod widgets;
 mod workspace;
+#[cfg(all(test, feature = "preview"))]
+mod workspace_tests;
 
 use std::time::Instant;
 

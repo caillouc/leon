@@ -158,3 +158,58 @@ impl Workspace {
         [backend, model, effort, permission]
     }
 }
+
+#[cfg(all(test, feature = "preview"))]
+mod workspace_tests {
+    use std::sync::Arc;
+
+    use gpui::TestAppContext;
+    use leon_core::ports::{BackendOptions, ModelOption};
+    use leon_domain::{BackendKind, ConversationSettings};
+
+    use crate::workspace_tests::{one_flow, workspace};
+
+    #[gpui::test]
+    fn picker_labels_use_the_backend_defaults_and_explicit_values(cx: &mut TestAppContext) {
+        let mut snapshot = one_flow();
+        Arc::make_mut(&mut snapshot.options).insert(
+            BackendKind::Codex,
+            BackendOptions {
+                models: vec![ModelOption {
+                    id: "gpt-6-codex".into(),
+                    label: "Codex".into(),
+                    aliases: vec!["codex".into()],
+                    efforts: vec!["high".into(), "low".into()],
+                }],
+                default_effort: Some("high".into()),
+                permissions: vec!["auto".into()],
+                ..BackendOptions::default()
+            },
+        );
+        let (view, _, cx) = workspace(cx, snapshot);
+        cx.update(|_, cx| {
+            view.update(cx, |w, _cx| {
+                let defaults = ConversationSettings {
+                    backend: BackendKind::Codex,
+                    agent: None,
+                    model: None,
+                    effort: None,
+                    permission: "auto".into(),
+                };
+                assert_eq!(
+                    w.model_and_effort(&defaults),
+                    ("Codex".into(), "high".into())
+                );
+                let explicit = ConversationSettings {
+                    model: Some("custom-model".into()),
+                    effort: Some("low".into()),
+                    ..defaults.clone()
+                };
+                assert_eq!(
+                    w.model_and_effort(&explicit),
+                    ("custom-model".into(), "low".into())
+                );
+            });
+        });
+    }
+}

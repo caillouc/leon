@@ -353,6 +353,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn issue_text_requires_a_repository_and_number() {
+        use super::GhRef;
+        let cases = [
+            ("acme/api#12", Some(GhRef::issue("acme/api", 12))),
+            ("acme/api#0", Some(GhRef::issue("acme/api", 0))),
+            ("api#12", None),
+            ("acme/api#", None),
+            ("acme/api#x", None),
+            ("acme/api", None),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(GhRef::issue_from_text(text), expected, "{text}");
+        }
+    }
+
     use super::{
         BoardOption, Check, CheckState, Issue, PrState, PullRequest, issues_by_status, prs_by_repo,
     };

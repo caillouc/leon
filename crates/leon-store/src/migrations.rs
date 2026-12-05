@@ -187,6 +187,16 @@ const MIGRATIONS: &[&str] = &[
         id INTEGER PRIMARY KEY CHECK (id = 1),
         best INTEGER NOT NULL
     ) STRICT;",
+    // 26: high-water marks keep flow and conversation ids stable after a
+    // delete, including when the database is reopened (NAV-8, CONV-1).
+    "CREATE TABLE id_sequences (
+        entity TEXT PRIMARY KEY,
+        next_id INTEGER NOT NULL CHECK (next_id > 0)
+    ) STRICT;
+    INSERT INTO id_sequences (entity, next_id)
+      SELECT 'flow', COALESCE(MAX(id), 0) + 1 FROM flows;
+    INSERT INTO id_sequences (entity, next_id)
+      SELECT 'conversation', COALESCE(MAX(id), 0) + 1 FROM conversations;",
 ];
 
 /// Latest schema version this build knows.
@@ -321,6 +331,33 @@ mod tests {
         let mut conn = Connection::open_in_memory().unwrap();
         run(&mut conn).unwrap();
         assert_eq!(version(&conn).unwrap(), latest());
+    }
+
+    #[test]
+    fn id_sequences_start_after_existing_rows_when_upgrading() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        for sql in &MIGRATIONS[..MIGRATIONS.len() - 1] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", latest() - 1)
+            .unwrap();
+        conn.execute_batch(
+            "INSERT INTO projects (id, name, path, added_at) VALUES (7, 'api', '/code/api', 0);
+             INSERT INTO flows (id, project_id, title, updated_at) VALUES (41, 7, 'Fix', 0);
+             INSERT INTO conversations (id, flow_id, backend, permission, working_dir)
+               VALUES (83, 41, 'codex', 'auto', '/code/api');",
+        )
+        .unwrap();
+        run(&mut conn).unwrap();
+        let next: Vec<(String, i64)> = conn
+            .prepare("SELECT entity, next_id FROM id_sequences ORDER BY entity")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(next, [("conversation".into(), 84), ("flow".into(), 42)]);
     }
 
     #[test]

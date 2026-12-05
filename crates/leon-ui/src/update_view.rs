@@ -76,12 +76,7 @@ impl Workspace {
                 ),
             };
         Some(
-            div()
-                .rounded_xl()
-                .border_1()
-                .border_color(theme::border())
-                .bg(theme::panel())
-                .overflow_hidden()
+            crate::doctor::card()
                 .child(
                     div()
                         .px_4()

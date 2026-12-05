@@ -17,11 +17,14 @@ const TIMEOUT: Duration = Duration::from_secs(60);
 /// Most characters of the first message given to the CLI.
 const MESSAGE_MAX: usize = 2_000;
 
+/// One line, the message's line breaks as spaces: Windows cannot pass a line
+/// break to an npm `.cmd`.
 fn prompt(message: &str) -> String {
     let message: String = message.chars().take(MESSAGE_MAX).collect();
+    let message = message.split_whitespace().collect::<Vec<_>>().join(" ");
     format!(
-        "Write a title of 3 to 6 words for a coding conversation that starts with the message \
-         below. Reply with the title only, without quotes.\n\nMessage:\n{message}"
+        "Write a title of 3 to 6 words for a coding conversation that starts with the \
+         following message. Reply with the title only, without quotes. Message: {message}"
     )
 }
 
@@ -132,14 +135,25 @@ mod tests {
 
     #[test]
     fn each_cli_gets_its_one_off_command() {
-        let (program, list) = args(BackendKind::Codex, "fix it").unwrap();
+        let (program, list) = args(BackendKind::Codex, "fix it\r\nnow").unwrap();
         assert_eq!(program, "codex");
         assert_eq!(list[0], "exec");
-        assert!(list.last().unwrap().ends_with("Message:\nfix it"));
+        // One line: Windows cannot pass a line break to an npm `.cmd`.
+        assert!(list.last().unwrap().ends_with("Message: fix it now"));
+        assert!(!list.last().unwrap().contains(['\r', '\n']));
         assert_eq!(
             args(BackendKind::ClaudeCode, "x").unwrap().1[..3],
             ["-p", "--model", "haiku"]
         );
         assert!(args(BackendKind::CopilotCli, "x").is_none());
+    }
+
+    #[test]
+    fn copilot_reports_that_it_has_no_one_off_title_command() {
+        let error = super::title(None, BackendKind::CopilotCli, "fix it").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "writing a conversation title: this CLI has no one-off mode Leon uses"
+        );
     }
 }

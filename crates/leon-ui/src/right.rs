@@ -439,3 +439,78 @@ impl Workspace {
         self.close_drawer(cx);
     }
 }
+
+#[cfg(all(test, feature = "preview"))]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    use gpui::TestAppContext;
+    use leon_core::Intent;
+    use leon_domain::{ConversationId, FlowId, LineKind};
+
+    use crate::diff_view::{DiffSource, DraftAt};
+    use crate::message_input::write_in;
+    use crate::test_data::conversation;
+    use crate::workspace::{Screen, Tab};
+    use crate::workspace_tests::{one_flow, workspace};
+
+    #[gpui::test]
+    fn a_review_distinguishes_the_same_file_in_two_folders_and_goes_to_the_chosen_agent(
+        cx: &mut TestAppContext,
+    ) {
+        let flow = FlowId(1);
+        let active = ConversationId(3);
+        let recipient = ConversationId(4);
+        let folders = [PathBuf::from("one"), PathBuf::from("two")];
+        let mut snapshot = one_flow();
+        let view = &mut Arc::make_mut(&mut snapshot.flows)[0];
+        view.folders = folders.to_vec();
+        view.conversations.push(recipient);
+        Arc::make_mut(&mut snapshot.conversations).insert(recipient, conversation(4, None));
+        let (view, mut core, cx) = workspace(cx, snapshot);
+        cx.update(|window, cx| {
+            view.update(cx, |w, cx| {
+                w.screen = Screen::Flow(flow);
+                w.tabs.insert(flow, Tab::Conversation(active));
+                w.right.review_to.insert(flow, recipient);
+                for (folder, note) in folders.iter().zip(["first note", "second note"]) {
+                    w.right.folder.insert((flow, Some(active)), folder.clone());
+                    let draft = DraftAt {
+                        flow,
+                        source: DiffSource::Changes,
+                        path: "lib.rs".into(),
+                        line: 4,
+                        end: 4,
+                        kind: LineKind::Added,
+                        lines: ((0, 0), (0, 0)),
+                        code: "changed".into(),
+                    };
+                    w.start_comment(draft, window, cx);
+                    write_in(&w.right.comment, note.into(), window, cx);
+                    w.save_comment(window, cx);
+                }
+                w.send_review(flow, cx);
+                w.send_review(flow, cx);
+            });
+        });
+        let Intent::Send {
+            conversation,
+            text,
+            images,
+        } = core.intents.try_recv().unwrap()
+        else {
+            panic!("expected a review message");
+        };
+        assert_eq!(conversation, recipient);
+        assert_eq!(images, []);
+        for (folder, note) in folders.iter().zip(["first note", "second note"]) {
+            let file = folder.join("lib.rs");
+            assert!(
+                text.contains(&format!("`{}:4`\n> changed\n\n{note}", file.display())),
+                "{text}"
+            );
+        }
+        assert!(core.intents.try_recv().is_err());
+    }
+}

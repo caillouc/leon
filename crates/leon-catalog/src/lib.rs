@@ -196,7 +196,7 @@ mod tests {
     use std::fs;
 
     use leon_core::ports::Catalog;
-    use leon_domain::Capability;
+    use leon_domain::{Capability, Health};
 
     use super::AgentFiles;
 
@@ -317,5 +317,34 @@ mod tests {
             AgentFiles::new(empty.path().to_path_buf(), Vec::new()).agents(empty.path()),
             Vec::new()
         );
+    }
+
+    #[test]
+    fn catalog_exposes_sources_folders_and_doctor_checks() {
+        let home = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let source = tempfile::tempdir().unwrap();
+        let missing = project.path().join("missing-source");
+        let files = AgentFiles::new(
+            home.path().to_path_buf(),
+            vec![source.path().to_path_buf(), missing.clone()],
+        );
+
+        let catalog: &dyn Catalog = &files;
+        assert_eq!(catalog.agents(project.path()), []);
+        assert_eq!(catalog.commands(project.path()), []);
+        assert_eq!(catalog.skills(project.path()), []);
+        assert_eq!(catalog.sources().len(), 2);
+        assert_eq!(catalog.instructions(), None);
+        assert!(catalog.folders().iter().any(|folder| folder.added));
+        let doctor = catalog.doctor();
+        assert_eq!(doctor.len(), 2);
+        assert!(doctor.iter().any(|check| check.health == Health::Problem));
+        assert!(doctor.iter().any(|check| check.health == Health::Ok));
+
+        let no_sources = AgentFiles::new(home.path().to_path_buf(), Vec::new());
+        let doctor = (&no_sources as &dyn Catalog).doctor();
+        assert_eq!(doctor.len(), 1);
+        assert_eq!(doctor[0].health, Health::Info);
     }
 }

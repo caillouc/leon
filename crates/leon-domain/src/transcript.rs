@@ -333,6 +333,44 @@ mod tests {
         }
     }
 
+    #[test]
+    fn activity_counts_messages_and_tools_but_not_status_entries() {
+        use super::{Entry, activity};
+        let at = |entry| TimedEntry { at: 0, entry };
+        let entries = [
+            at(Entry::User { text: "ask".into() }),
+            at(Entry::Agent {
+                text: "answer".into(),
+            }),
+            at(Entry::FromAgent {
+                from: crate::ConversationId(2),
+                text: "review".into(),
+                answer: false,
+            }),
+            at(Entry::ForYou {
+                from: crate::ConversationId(2),
+                text: "for you".into(),
+            }),
+            at(Entry::Tool {
+                id: "1".into(),
+                name: "Ran".into(),
+                detail: "cargo test".into(),
+                purpose: None,
+                output: Some("ok".into()),
+                failed: false,
+            }),
+            at(Entry::Notice {
+                text: "notice".into(),
+            }),
+            at(Entry::Error {
+                text: "error".into(),
+            }),
+            at(Entry::TurnEnd { usage: None }),
+        ];
+        assert_eq!(activity(&entries), (4, 1));
+        assert_eq!(activity(&[]), (0, 0));
+    }
+
     use super::{Entry, RunningTool, TimedEntry, Usage, running_tools};
 
     #[test]

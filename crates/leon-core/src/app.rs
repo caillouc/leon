@@ -1,8 +1,9 @@
 //! The core actor: applies intents and CLI events to the state, persists
 //! them, and publishes snapshots. The only writer of application state.
 
+use crate::ports::{Image, PortError};
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use leon_domain::{
@@ -132,6 +133,10 @@ pub fn start(runtime: &Handle, ports: Ports, settings: Settings) -> CoreHandle {
         internal_tx,
         git_in_flight: HashSet::new(),
         git_dirty: HashSet::new(),
+        lists_in_flight: false,
+        lists_dirty: false,
+        links_in_flight: HashSet::new(),
+        links_dirty: HashSet::new(),
         fetched: HashMap::new(),
         working_trees: HashMap::new(),
         lookups: 0,
@@ -174,13 +179,14 @@ pub fn detached(snapshot: Snapshot) -> (CoreHandle, Detached) {
     )
 }
 
-type ConversationEvent = (ConversationId, Option<BackendEvent>);
+type LiveCli = (UnboundedSender<BackendCommand>, Arc<()>);
+type ConversationEvent = (ConversationId, Arc<()>, Option<BackendEvent>);
 
 pub(crate) struct Core {
     pub(crate) ports: Ports,
     pub(crate) state: State,
     publish: watch::Sender<Arc<Snapshot>>,
-    pub(crate) live: HashMap<ConversationId, UnboundedSender<BackendCommand>>,
+    pub(crate) live: HashMap<ConversationId, LiveCli>,
     /// When each live CLI finished its last turn.
     pub(crate) idle_since: HashMap<ConversationId, i64>,
     /// The flow the user looks at.
@@ -197,6 +203,14 @@ pub(crate) struct Core {
     pub(crate) internal_tx: UnboundedSender<Internal>,
     pub(crate) git_in_flight: HashSet<std::path::PathBuf>,
     pub(crate) git_dirty: HashSet<std::path::PathBuf>,
+    /// Whether a GitHub list read is running, and whether another trigger
+    /// arrived while it was running (GH-2, QUAL-1).
+    pub(crate) lists_in_flight: bool,
+    pub(crate) lists_dirty: bool,
+    /// Linked GitHub items currently being read, and items needing one more
+    /// read when the current one finishes (CTX-2, QUAL-1).
+    pub(crate) links_in_flight: HashSet<leon_domain::GhRef>,
+    pub(crate) links_dirty: HashSet<leon_domain::GhRef>,
     /// When each folder's base branch was last fetched, in ms (I22).
     pub(crate) fetched: HashMap<(std::path::PathBuf, String), i64>,
     /// The working tree holding each folder agents changed files in (CTX-2).
@@ -221,9 +235,17 @@ impl Core {
         mut internal: UnboundedReceiver<Internal>,
         mut tools: UnboundedReceiver<AppToolRequest>,
     ) {
-        self.load();
-        self.reattach();
-        self.send_waiting();
+        match self.load() {
+            Ok(()) => {
+                self.reattach();
+                self.purge_archive();
+                self.send_waiting();
+            }
+            Err(error) => self.flash(format!(
+                "Could not load saved data: {error}. Restart Leon to try again."
+            )),
+        }
+        self.state.loaded = true;
         self.publish();
         self.refresh_all_git();
         self.refresh_links();
@@ -236,7 +258,9 @@ impl Core {
                     Some(intent) => self.apply(intent),
                     None => break,
                 },
-                Some((conversation, event)) = events.recv() => self.on_event(conversation, event),
+                Some((conversation, token, event)) = events.recv() => {
+                    self.on_event(conversation, &token, event);
+                }
                 Some(message) = internal.recv() => self.on_internal(message),
                 Some(request) = tools.recv() => self.on_tool(request),
             }
@@ -268,16 +292,17 @@ impl Core {
             .ok()
     }
 
-    fn load(&mut self) {
+    /// A partial listing must never be mistaken for a deleted conversation.
+    fn load(&mut self) -> Result<(), PortError> {
         let storage = Arc::clone(&self.ports.storage);
         let (projects, flows, conversations) = blocking(|| {
-            (
-                storage.list_projects(),
-                storage.list_flows(),
-                storage.list_conversations(),
-            )
-        });
-        self.state.projects = Arc::new(Self::report(projects).unwrap_or_default());
+            Ok::<_, PortError>((
+                storage.list_projects()?,
+                storage.list_flows()?,
+                storage.list_conversations()?,
+            ))
+        })?;
+        self.state.projects = Arc::new(projects);
         let folded = blocking(|| storage.folded_groups());
         self.state.folded_groups = Arc::new(
             Self::report(folded)
@@ -285,13 +310,13 @@ impl Core {
                 .into_iter()
                 .collect(),
         );
-        self.state.flows = Self::report(flows).unwrap_or_default();
+        self.state.flows = flows;
         self.state.game_best = Self::report(blocking(|| storage.game_best())).unwrap_or_default();
         self.load_todos();
         self.load_reviewed();
         self.load_plan_usage();
         self.load_editors();
-        for conversation in Self::report(conversations).unwrap_or_default() {
+        for conversation in conversations {
             self.state
                 .conversations
                 .insert(conversation.id, ConversationState::new(conversation));
@@ -305,8 +330,7 @@ impl Core {
         self.ask_models();
         self.refresh_agents();
         self.apply_fold();
-        self.purge_archive();
-        self.state.loaded = true;
+        Ok(())
     }
 
     /// Deletes the flows in the archive for more than a month (NAV-8): at
@@ -378,25 +402,33 @@ impl Core {
                 text,
                 images,
                 issue,
-            } => self.new_flow(project, settings, (&text, &images), issue),
+            } => {
+                let result = self.new_flow(project, settings, (&text, &images), issue);
+                self.submitted(result);
+            }
             Intent::NewConversation {
                 flow,
                 settings,
                 working_dir,
                 text,
                 images,
-            } => self.new_conversation(flow, settings, working_dir, (&text, &images)),
+            } => {
+                let result = self.new_conversation(flow, settings, working_dir, (&text, &images));
+                self.submitted(result);
+            }
             Intent::Send {
                 conversation,
                 text,
                 images,
-            } => self.send(conversation, &text, &images),
+            } => self.send_at(conversation, &text, &images, None),
             Intent::Rewind {
                 conversation,
                 entry,
                 text,
                 images,
-            } => self.rewind(conversation, entry, (&text, &images)),
+            } => self.with_images(conversation, &images, |core, files| {
+                core.rewind(conversation, entry, (&text, files))
+            }),
             Intent::Unqueue(conversation, ix) => self.unqueue(conversation, ix),
             Intent::Requeue {
                 conversation,
@@ -405,11 +437,7 @@ impl Core {
                 images,
             } => self.send_at(conversation, &text, &images, Some(at)),
             Intent::OpenInEditor { folder, file } => self.open_in_editor(folder, file),
-            Intent::Stop(conversation) => {
-                if let Some(commands) = self.live.get(&conversation) {
-                    let _ = commands.send(BackendCommand::Interrupt);
-                }
-            }
+            Intent::Stop(conversation) => self.interrupt(conversation),
             Intent::Answer {
                 conversation,
                 question,
@@ -418,9 +446,7 @@ impl Core {
             Intent::ChangeSettings {
                 conversation,
                 settings,
-            } => {
-                self.change_settings(conversation, &settings);
-            }
+            } => self.change_settings(conversation, &settings),
             Intent::CollapseProject(id, collapsed) => self.collapse_project(id, collapsed),
             Intent::OrderProjects(order) => self.order_projects(&order),
             Intent::OrderTodoFlows(order) => self.order_todo_flows(&order),
@@ -602,13 +628,20 @@ impl Core {
     }
 
     pub(crate) fn edit(&mut self, id: FlowId, change: impl FnOnce(&mut leon_domain::Flow)) {
-        let Some(c) = self.state.flow_mut(id) else {
+        let Some(current) = self.state.flows.iter().find(|c| c.id == id) else {
             return;
         };
-        change(c);
-        let saved = c.clone();
+        let mut updated = current.clone();
+        change(&mut updated);
         let storage = Arc::clone(&self.ports.storage);
-        Self::report(blocking(|| storage.update_flow(&saved)));
+        match blocking(|| storage.update_flow(&updated)) {
+            Ok(()) => {
+                if let Some(current) = self.state.flow_mut(id) {
+                    *current = updated;
+                }
+            }
+            Err(error) => self.flash(format!("Could not save the flow: {error}")),
+        }
     }
 
     /// Whether the user sees conversation `id`'s messages: its tab, in the
@@ -625,66 +658,99 @@ impl Core {
         });
     }
 
+    fn submitted(&mut self, result: Result<ConversationId, PortError>) {
+        self.state.submission.0 += 1;
+        self.state.submission.1 = match result {
+            Ok(id) => Some(id),
+            Err(error) => {
+                self.flash(error.to_string());
+                None
+            }
+        };
+    }
+
     fn new_flow(
         &mut self,
         project: leon_domain::ProjectId,
         settings: ConversationSettings,
-        (text, images): (&str, &[crate::ports::Image]),
+        (text, images): (&str, &[Image]),
         issue: Option<leon_domain::GhRef>,
-    ) {
-        let Some(dir) = self.state.project(project).map(|p| p.path.clone()) else {
-            return;
-        };
-        let settings = self.explicit(settings);
+    ) -> Result<ConversationId, PortError> {
+        let dir = self
+            .state
+            .project(project)
+            .ok_or_else(|| PortError::new("starting a flow", "the project was removed"))?
+            .path
+            .clone();
         let storage = Arc::clone(&self.ports.storage);
         let now = self.now();
         let title = title_from(text);
         let backend = settings.backend;
-        let Some(mut flow) = Self::report(blocking(|| storage.create_flow(project, &title, now)))
-        else {
-            return;
+        let mut flow = blocking(|| storage.create_flow(project, &title, now))?;
+        let created = (|| {
+            if let Some(issue) = issue {
+                flow.links.push(issue);
+                blocking(|| storage.update_flow(&flow))?;
+            }
+            self.prepare_conversation(flow.id, settings, dir, images)
+        })();
+        let (id, files) = match created {
+            Ok(created) => created,
+            Err(error) => {
+                blocking(|| storage.delete_flow(flow.id))?;
+                return Err(error);
+            }
         };
-        if let Some(issue) = issue {
-            flow.links.push(issue);
-            Self::report(blocking(|| storage.update_flow(&flow)));
-        }
-        let new = NewConversation {
-            flow: flow.id,
-            started_by: None,
-            continues: None,
-            settings,
-            working_dir: dir,
-        };
-        let Some(id) = Self::report(self.add_conversation(&new)) else {
-            return;
-        };
-        self.state.flows.push(flow.clone());
-        self.viewing = Some(flow.id);
-        self.send(id, text, images);
-        self.write_title(flow.id, &flow.title, backend, text);
+        let flow_id = flow.id;
+        self.state.flows.push(flow);
+        self.viewing = Some(flow_id);
+        self.send_saved(id, text, files);
+        self.write_title(flow_id, &title, backend, text);
+        Ok(id)
     }
 
-    /// The user starts another conversation in flow `conversation`
-    /// (FLOW-7).
+    /// The user starts another conversation in a flow (FLOW-7).
     fn new_conversation(
         &mut self,
         flow: FlowId,
         settings: ConversationSettings,
-        working_dir: std::path::PathBuf,
-        (text, images): (&str, &[crate::ports::Image]),
-    ) {
+        working_dir: PathBuf,
+        (text, images): (&str, &[Image]),
+    ) -> Result<ConversationId, PortError> {
         if !self.state.flows.iter().any(|c| c.id == flow) {
-            return;
+            return Err(PortError::new(
+                "starting a conversation",
+                "the flow was removed",
+            ));
         }
-        let new = NewConversation {
+        let (id, files) = self.prepare_conversation(flow, settings, working_dir, images)?;
+        self.send_saved(id, text, files);
+        Ok(id)
+    }
+
+    /// Files are stored under the new ID. Roll back if even one is missing.
+    fn prepare_conversation(
+        &mut self,
+        flow: FlowId,
+        settings: ConversationSettings,
+        working_dir: PathBuf,
+        images: &[Image],
+    ) -> Result<(ConversationId, Vec<PathBuf>), PortError> {
+        let id = self.add_conversation(&NewConversation {
             flow,
             started_by: None,
             continues: None,
             settings: self.explicit(settings),
             working_dir,
-        };
-        if let Some(id) = Self::report(self.add_conversation(&new)) {
-            self.send(id, text, images);
+        })?;
+        match self.save_images(id, images) {
+            Ok(files) => Ok((id, files)),
+            Err(error) => {
+                self.state.conversations.remove(&id);
+                blocking(|| self.ports.storage.delete_conversation(id))?;
+                self.discard(vec![(id, None)]);
+                Err(error)
+            }
         }
     }
 
@@ -725,22 +791,66 @@ impl Core {
         Some(self.state.conversations.get_mut(&id)?.push(timed))
     }
 
-    /// Sends the user's message (CONV-1), with its images (CONV-18); while
-    /// the agent answers, it waits for the end, joined to any already
-    /// waiting (CONV-19).
-    pub(crate) fn send(&mut self, id: ConversationId, text: &str, images: &[crate::ports::Image]) {
-        self.send_at(id, text, images, None);
+    /// Only a complete list of files can be sent or queued (CONV-18).
+    pub(crate) fn save_images(
+        &self,
+        id: ConversationId,
+        images: &[Image],
+    ) -> Result<Vec<PathBuf>, PortError> {
+        images
+            .iter()
+            .enumerate()
+            .map(|(index, image)| {
+                blocking(|| self.ports.backends.save_image(id, image)).map_err(|error| {
+                    PortError::new(
+                        "saving attachments",
+                        format!("Image #{}: {error}", index + 1),
+                    )
+                })
+            })
+            .collect()
     }
 
-    /// Sends the user's message, or, while the agent answers, queues it at
-    /// place `at`, else after those waiting (CONV-19).
-    fn send_at(
+    fn with_images(
         &mut self,
         id: ConversationId,
-        text: &str,
-        images: &[crate::ports::Image],
-        at: Option<usize>,
+        images: &[Image],
+        submit: impl FnOnce(&mut Self, Vec<PathBuf>) -> Result<(), PortError>,
     ) {
+        let result = if self.state.conversations.contains_key(&id) {
+            self.save_images(id, images)
+                .and_then(|files| submit(self, files))
+        } else {
+            Err(PortError::new(
+                "sending a message",
+                "the conversation was removed",
+            ))
+        };
+        if !images.is_empty() {
+            self.submitted(result.map(|()| id));
+        } else if let Err(error) = result {
+            self.flash(error.to_string());
+        }
+    }
+
+    fn send_at(&mut self, id: ConversationId, text: &str, images: &[Image], at: Option<usize>) {
+        self.with_images(id, images, |core, files| {
+            if core
+                .state
+                .conversations
+                .get(&id)
+                .is_some_and(|s| s.status == Status::Running)
+            {
+                core.mark_read(id);
+                core.queue(id, at, text, files)?;
+            } else {
+                core.send_saved(id, text, files);
+            }
+            Ok(())
+        });
+    }
+
+    pub(crate) fn send_saved(&mut self, id: ConversationId, text: &str, images: Vec<PathBuf>) {
         // Replying means its answer was read, and brings its flow back from
         // the archive (NAV-8).
         self.mark_read(id);
@@ -754,15 +864,6 @@ impl Core {
             self.state.flows.iter().any(archived)
         }) {
             self.edit(flow, |c| c.archived = None);
-        }
-        if self
-            .state
-            .conversations
-            .get(&id)
-            .is_some_and(|s| s.status == Status::Running)
-        {
-            self.queue(id, at, text, images);
-            return;
         }
         let entry = Entry::User {
             text: text.to_owned(),
@@ -793,17 +894,17 @@ impl Core {
     /// CLI, starting it if needed. `false` when nothing was sent: the conversation
     /// is busy, the message empty, or the CLI could not start.
     pub(crate) fn deliver(&mut self, id: ConversationId, entry: Entry, message: &str) -> bool {
-        self.deliver_with(id, entry, message, &[])
+        self.deliver_with(id, entry, message, Vec::new())
     }
 
-    /// [`Self::deliver`], with the images put in the message: saved with the
-    /// conversation's files, then sent (CONV-18, I27).
+    /// [`Self::deliver`], with images already saved with the conversation's
+    /// files put in the message (CONV-18, I27).
     fn deliver_with(
         &mut self,
         id: ConversationId,
         entry: Entry,
         message: &str,
-        images: &[crate::ports::Image],
+        images: Vec<PathBuf>,
     ) -> bool {
         let Some(s) = self.state.conversations.get(&id) else {
             return false;
@@ -829,12 +930,7 @@ impl Core {
             s.suggestions.clear();
         }
         self.set_failed(id, false);
-        let backends = Arc::clone(&self.ports.backends);
-        let images = images
-            .iter()
-            .filter_map(|image| Self::report(blocking(|| backends.save_image(id, image))))
-            .collect();
-        if let Some(commands) = self.live.get(&id) {
+        if let Some((commands, _)) = self.live.get(&id) {
             let _ = commands.send(BackendCommand::Send(crate::ports::Prompt {
                 text: message,
                 images,
@@ -848,7 +944,7 @@ impl Core {
     /// Starts the CLI for a conversation if it is not running. Returns `false`
     /// (and records the error) when it cannot start.
     fn ensure_live(&mut self, id: ConversationId) -> bool {
-        if self.live.get(&id).is_some_and(|c| !c.is_closed()) {
+        if self.live.get(&id).is_some_and(|(c, _)| !c.is_closed()) {
             return true;
         }
         let Some(spec) = self.session_spec(id) else {
@@ -919,16 +1015,17 @@ impl Core {
     /// Conversation `id`'s CLI is live on `channel`: its events reach the
     /// core.
     pub(crate) fn pump(&mut self, id: ConversationId, channel: crate::ports::BackendChannel) {
-        self.live.insert(id, channel.commands);
+        let token = Arc::new(());
+        self.live.insert(id, (channel.commands, Arc::clone(&token)));
         let tx = self.event_tx.clone();
         let mut events = channel.events;
         tokio::spawn(async move {
             while let Some(event) = events.recv().await {
-                if tx.send((id, Some(event))).is_err() {
+                if tx.send((id, Arc::clone(&token), Some(event))).is_err() {
                     return;
                 }
             }
-            let _ = tx.send((id, None));
+            let _ = tx.send((id, token, None));
         });
     }
 
@@ -941,21 +1038,18 @@ impl Core {
         &mut self,
         id: ConversationId,
         entry: usize,
-        (text, images): (&str, &[crate::ports::Image]),
-    ) {
+        (text, images): (&str, Vec<PathBuf>),
+    ) -> Result<(), PortError> {
         self.load_transcript(id);
-        let Some(s) = self.state.conversations.get_mut(&id) else {
-            return;
-        };
-        let Some(transcript) = s.transcript.as_mut() else {
-            return;
-        };
+        let invalid = || PortError::new("editing a message", "the message is no longer available");
+        let s = self.state.conversations.get_mut(&id).ok_or_else(invalid)?;
+        let transcript = s.transcript.as_mut().ok_or_else(invalid)?;
         let is_user = matches!(
             transcript.entries.get(entry).map(|e| &e.entry),
             Some(Entry::User { .. })
         );
         if s.status == Status::Running || !is_user || text.trim().is_empty() {
-            return;
+            return Err(invalid());
         }
         let rewind = Rewind::of(
             &transcript.entries,
@@ -963,9 +1057,12 @@ impl Core {
             s.conversation.cli_session.is_some(),
         );
         let dropped = leon_domain::dropped(&transcript.entries, entry);
-        let entries = Arc::make_mut(&mut transcript.entries);
-        entries.truncate(entry);
-        let kept = entries.clone();
+        blocking(|| {
+            self.ports
+                .storage
+                .replace_entries(id, &transcript.entries[..entry])
+        })?;
+        Arc::make_mut(&mut transcript.entries).truncate(entry);
         s.suggestions.clear();
         let notice = match rewind {
             Rewind::KeepsSession => format!(
@@ -982,8 +1079,6 @@ impl Core {
         if rewind == Rewind::NewSession {
             self.drop_cli(id);
         }
-        let storage = Arc::clone(&self.ports.storage);
-        Self::report(blocking(|| storage.replace_entries(id, &kept)));
         self.save_conversation(id);
         self.record(id, Entry::Notice { text: notice });
         match rewind {
@@ -994,7 +1089,14 @@ impl Core {
                 };
                 self.deliver_with(id, entry, &format!("{REPLACES}\n\n{text}"), images);
             }
-            Rewind::NewSession => self.send(id, text, images),
+            Rewind::NewSession => self.send_saved(id, text, images),
+        }
+        Ok(())
+    }
+
+    fn interrupt(&self, id: ConversationId) {
+        if let Some((commands, _)) = self.live.get(&id) {
+            let _ = commands.send(BackendCommand::Interrupt);
         }
     }
 
@@ -1006,7 +1108,7 @@ impl Core {
                 s.status = Status::Running;
             }
         }
-        if let Some(commands) = self.live.get(&id) {
+        if let Some((commands, _)) = self.live.get(&id) {
             let _ = commands.send(BackendCommand::Answer {
                 id: question,
                 answer: answer.to_owned(),
@@ -1036,6 +1138,7 @@ impl Core {
         if &s.conversation.settings == settings {
             return;
         }
+        let in_turn = !crate::agents::ready(s.status);
         let old = std::mem::replace(&mut s.conversation.settings, settings.clone());
         if old.backend != settings.backend {
             s.conversation.cli_session = None;
@@ -1052,6 +1155,11 @@ impl Core {
                 text: describe_change(&old, settings),
             },
         );
+        // The stopped CLI's last event no longer reaches the core: the turn
+        // ends here, or it would stay running for good.
+        if in_turn {
+            self.finish_turn(id, None, None);
+        }
     }
 
     /// Deletes a flow for good (NAV-8): from Leon, then, in the background,
@@ -1069,10 +1177,13 @@ impl Core {
                 (c.id, session)
             })
             .collect();
-        self.forget(id);
         let storage = Arc::clone(&self.ports.storage);
-        if Self::report(blocking(|| storage.delete_flow(id))).is_some() {
-            self.discard(gone);
+        match blocking(|| storage.delete_flow(id)) {
+            Ok(()) => {
+                self.forget(id);
+                self.discard(gone);
+            }
+            Err(error) => self.flash(format!("Could not delete the flow: {error}")),
         }
     }
 
@@ -1126,10 +1237,6 @@ impl Core {
     }
 
     fn remove_project(&mut self, id: leon_domain::ProjectId) {
-        let storage = Arc::clone(&self.ports.storage);
-        if Self::report(blocking(|| storage.remove_project(id))).is_none() {
-            return;
-        }
         let flows: Vec<FlowId> = self
             .state
             .flows
@@ -1137,16 +1244,37 @@ impl Core {
             .filter(|c| c.project == id)
             .map(|c| c.id)
             .collect();
-        for flow in flows {
-            self.forget(flow);
+        // Project removal cleans Leon-owned files, but leaves provider-owned
+        // session history alone.
+        let gone: Vec<(ConversationId, Option<crate::ports::CliSession>)> = flows
+            .iter()
+            .flat_map(|flow| self.state.conversations_of(*flow))
+            .map(|conversation| (conversation, None))
+            .collect();
+        let storage = Arc::clone(&self.ports.storage);
+        match blocking(|| storage.remove_project(id)) {
+            Ok(()) => {
+                for flow in flows {
+                    self.forget(flow);
+                }
+                self.discard(gone);
+                Arc::make_mut(&mut self.state.projects).retain(|p| p.id != id);
+                Arc::make_mut(&mut self.state.agents).remove(&id);
+                Arc::make_mut(&mut self.state.commands).remove(&id);
+                Arc::make_mut(&mut self.state.project_repos).remove(&id);
+            }
+            Err(error) => self.flash(format!("Could not remove the project: {error}")),
         }
-        Arc::make_mut(&mut self.state.projects).retain(|p| p.id != id);
-        Arc::make_mut(&mut self.state.agents).remove(&id);
-        Arc::make_mut(&mut self.state.commands).remove(&id);
-        Arc::make_mut(&mut self.state.project_repos).remove(&id);
     }
 
-    fn on_event(&mut self, id: ConversationId, event: Option<BackendEvent>) {
+    fn on_event(&mut self, id: ConversationId, token: &Arc<()>, event: Option<BackendEvent>) {
+        if !self
+            .live
+            .get(&id)
+            .is_some_and(|(_, current)| Arc::ptr_eq(current, token))
+        {
+            return;
+        }
         let Some(event) = event else {
             self.drop_cli(id);
             if self

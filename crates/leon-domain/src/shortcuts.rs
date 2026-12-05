@@ -265,8 +265,15 @@ mod tests {
 
     #[test]
     fn each_action_reads_back_and_has_its_key() {
+        let mut labels = std::collections::HashSet::new();
         for action in Shortcut::ALL {
             assert_eq!(Shortcut::from_id(action.id()), Some(action));
+            assert_ne!(action.label().trim(), "");
+            assert!(
+                labels.insert(action.label()),
+                "duplicate label for {action:?}"
+            );
+            assert_ne!(action.default_key(), "", "{action:?}");
         }
         assert_eq!(Shortcut::from_id("quit"), None);
         let mut settings = Settings::default();

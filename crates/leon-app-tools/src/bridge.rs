@@ -184,6 +184,22 @@ mod tests {
         assert_eq!(output, b"{\"id\":1}\n");
     }
 
+    #[tokio::test]
+    async fn pipe_reports_a_disconnected_app() {
+        let (bridge_end, app_end) = tokio::io::duplex(16);
+        drop(app_end);
+        let error = pipe(5, &b""[..], tokio::io::sink(), bridge_end)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            crate::Error::Pipe {
+                conversation: 5,
+                ..
+            }
+        ));
+    }
+
     /// On Windows the bridge ends with its input, the app still connected:
     /// no `leon mcp` stays once its CLI closed it.
     #[cfg(windows)]

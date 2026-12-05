@@ -135,8 +135,10 @@ pub trait Storage: Send + Sync + 'static {
     fn update_flow(&self, flow: &Flow) -> Result<(), PortError>;
     /// Deletes a flow, its conversations and their transcripts.
     fn delete_flow(&self, id: FlowId) -> Result<(), PortError>;
-    /// Creates an conversation.
+    /// Creates a conversation.
     fn create_conversation(&self, new: &NewConversation) -> Result<Conversation, PortError>;
+    /// Rolls back a new conversation whose first attachments could not be saved.
+    fn delete_conversation(&self, id: ConversationId) -> Result<(), PortError>;
     /// Saves settings, working directory and CLI session id.
     fn update_conversation(&self, conversation: &Conversation) -> Result<(), PortError>;
     /// Appends one transcript entry.
@@ -630,7 +632,7 @@ pub fn inherited_path() -> Option<&'static std::ffi::OsString> {
     None
 }
 
-/// Reads a working directory's git state (GIT-1..3, CONV-14). The app never
+/// Reads a working directory's git state (GIT-1..3, CONV-22). The app never
 /// changes a repository (D4): the one write is [`Git::fetch`], which only
 /// brings a remote-tracking branch up to date (I22). Calls may block.
 pub trait Git: Send + Sync + 'static {

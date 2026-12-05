@@ -59,6 +59,16 @@ fn summary(problems: usize, warnings: usize) -> String {
     }
 }
 
+/// The shared frame for Doctor's cards.
+pub(crate) fn card() -> gpui::Div {
+    div()
+        .rounded_xl()
+        .border_1()
+        .border_color(theme::border())
+        .bg(theme::panel())
+        .overflow_hidden()
+}
+
 impl Workspace {
     /// The report in the main pane.
     pub(crate) fn render_doctor(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -168,12 +178,7 @@ pub(crate) fn report(sections: &[DoctorSection]) -> Vec<AnyElement> {
                             .child(fix.clone())
                     }))
             });
-            div()
-                .rounded_xl()
-                .border_1()
-                .border_color(theme::border())
-                .bg(theme::panel())
-                .overflow_hidden()
+            card()
                 .child(
                     div()
                         .px_4()

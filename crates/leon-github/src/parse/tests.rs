@@ -467,3 +467,73 @@ fn a_pull_requests_diff_from_github() {
     assert_eq!((readme.added, readme.removed), (6, 1));
     assert_eq!(readme.status, leon_domain::FileStatus::Modified);
 }
+
+#[test]
+fn search_skips_nodes_missing_required_fields() {
+    let json = json!({ "data": { "search": { "nodes": [
+        { "__typename": "Issue", "number": 7, "title": "Retry", "url": "u",
+          "repository": { "nameWithOwner": "o/r" } },
+        { "__typename": "Issue", "number": "bad", "title": "No number", "url": "u",
+          "repository": { "nameWithOwner": "o/r" } },
+        { "__typename": "PullRequest", "number": 8, "title": "No state", "url": "u",
+          "repository": { "nameWithOwner": "o/r" } },
+        { "__typename": "Other", "number": 9, "title": "Ignored", "url": "u",
+          "repository": { "nameWithOwner": "o/r" } }
+    ] } } });
+
+    let issues = search_issues(&json.to_string()).unwrap();
+    assert_eq!(
+        issues.iter().map(|issue| issue.number).collect::<Vec<_>>(),
+        [7]
+    );
+    assert_eq!(search_pull_requests(&json.to_string()).unwrap(), []);
+}
+
+#[test]
+fn check_rollups_map_each_summary_state() {
+    let node = |state: Option<&str>| {
+        let mut node = json!({ "number": 1, "title": "t", "url": "u",
+            "state": "OPEN", "isDraft": false, "headRefName": "b",
+            "baseRefName": "main", "repository": { "nameWithOwner": "o/r" } });
+        if let Some(state) = state {
+            node["commits"] = json!({ "nodes": [{ "commit": {
+                "statusCheckRollup": { "state": state }
+            } }] });
+        }
+        node
+    };
+
+    for (state, expected) in [
+        (Some("SUCCESS"), Some(CheckState::Pass)),
+        (Some("FAILURE"), Some(CheckState::Fail)),
+        (Some("ERROR"), Some(CheckState::Fail)),
+        (Some("PENDING"), Some(CheckState::Pending)),
+        (Some("UNKNOWN"), Some(CheckState::Pending)),
+        (None, None),
+    ] {
+        let json = json!({ "data": { "repository": {
+            "pullRequests": { "nodes": [node(state)] }
+        } } });
+        assert_eq!(
+            fixture_pr(&json.to_string(), "b").rollup,
+            expected,
+            "{state:?}"
+        );
+    }
+}
+
+#[test]
+fn line_counts_saturate_at_the_domain_limit() {
+    let mut node = json!({ "number": 1, "title": "t", "url": "u", "state": "OPEN",
+        "isDraft": false, "headRefName": "b", "baseRefName": "main",
+        "repository": { "nameWithOwner": "o/r" } });
+    node["additions"] = json!(u64::MAX);
+    node["deletions"] = json!(u64::MAX);
+    let json = json!({ "data": { "repository": {
+        "pullRequests": { "nodes": [node] }
+    } } });
+    assert_eq!(
+        fixture_pr(&json.to_string(), "b").lines,
+        Some((u32::MAX, u32::MAX))
+    );
+}

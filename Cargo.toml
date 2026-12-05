@@ -60,6 +60,9 @@ anyhow = "1.0.105"
 # already in the tree through other crates.
 base64 = "0.23.1"
 dirs = "7.0.0"
+# Leon's icon in `leon.exe` on Windows, at build time only
+# (`crates/leon/build.rs`).
+embed-resource = "3.0.12"
 # Windows pipe names (`leon_core::ipc`): 128 random bits each. Already in
 # the tree, through GPUI.
 getrandom = { version = "0.3.4", features = ["std"] }

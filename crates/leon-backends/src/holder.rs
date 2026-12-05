@@ -18,6 +18,7 @@ use std::time::Duration;
 use leon_core::ipc::Listener;
 use tokio::fs::{File, OpenOptions};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::process::Child;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use crate::process::{NPM_CMD, NPM_CMD_FIX};
@@ -59,7 +60,9 @@ pub async fn hold(dir: &Path, cli: &[String]) -> std::io::Result<()> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let batch = leon_core::programs::is_batch(Path::new(command.get_program()));
-    let mut child = match tokio::process::Command::from(command).spawn() {
+    let mut launcher = tokio::process::Command::from(command);
+    launcher.kill_on_drop(true);
+    let mut child = match launcher.spawn() {
         Ok(child) => child,
         Err(error) => {
             // Windows refuses a line break in a `.cmd`'s arguments.
@@ -77,12 +80,25 @@ pub async fn hold(dir: &Path, cli: &[String]) -> std::io::Result<()> {
     let (Some(mut stdin), Some(stdout), Some(stderr)) =
         (child.stdin.take(), child.stdout.take(), child.stderr.take())
     else {
-        return Err(std::io::Error::other("no stdio pipes"));
+        return setup_failed(
+            dir,
+            program,
+            &mut child,
+            err_file,
+            std::io::Error::other("no stdio pipes"),
+        )
+        .await;
+    };
+    let sock = dir.join(SOCK);
+    let listener = match Listener::bind(&sock) {
+        Ok(listener) => listener,
+        Err(error) => {
+            drop((stdin, stdout, stderr));
+            return setup_failed(dir, program, &mut child, err_file, error).await;
+        }
     };
     let out = tokio::spawn(append(stdout, out_file));
     let err = tokio::spawn(append(stderr, err_file));
-    let sock = dir.join(SOCK);
-    let listener = Listener::bind(&sock)?;
     let (asks, mut asked) = unbounded_channel();
     let accepting = tokio::spawn(accept(listener, asks, dir.to_owned()));
     let status = loop {
@@ -114,6 +130,25 @@ pub async fn hold(dir: &Path, cli: &[String]) -> std::io::Result<()> {
     tokio::fs::write(dir.join(EXIT), code).await
 }
 
+/// Finishes a holder whose CLI started but whose pipes or listener could not
+/// be prepared. The exit mark is still written so Leon can report the setup
+/// failure instead of waiting for a holder that can never connect.
+async fn setup_failed(
+    dir: &Path,
+    program: &str,
+    child: &mut Child,
+    mut err_file: File,
+    error: std::io::Error,
+) -> std::io::Result<()> {
+    end(child).await;
+    let _ = child.wait().await;
+    let why = format!("could not prepare holder for {program}: {error}\n");
+    err_file.write_all(why.as_bytes()).await?;
+    err_file.flush().await?;
+    tokio::fs::write(dir.join(EXIT), "failed").await?;
+    Err(error)
+}
+
 /// Ends the CLI. On Windows with everything it started: an npm CLI is a
 /// `.cmd` whose `cmd.exe` runs `node`, which would outlive `cmd.exe` and
 /// keep its output open (`taskkill /T`: the process and its children).
@@ -124,17 +159,14 @@ pub async fn hold(dir: &Path, cli: &[String]) -> std::io::Result<()> {
 async fn end(child: &mut tokio::process::Child) {
     #[cfg(windows)]
     if let Some(pid) = child.id() {
-        let mut taskkill = leon_core::programs::command(None, "taskkill");
-        taskkill
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
+        let taskkill = leon_core::programs::taskkill_tree(pid);
         if let Err(error) = tokio::process::Command::from(taskkill).status().await {
             tracing::debug!(%error, "ending a CLI's processes");
         }
     }
-    let _ = child.start_kill();
+    if let Err(error) = child.start_kill() {
+        tracing::debug!(%error, "stopping a CLI");
+    }
 }
 
 /// `path`, created if needed, to append to.

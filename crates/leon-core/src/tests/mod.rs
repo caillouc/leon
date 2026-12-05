@@ -9,6 +9,7 @@ mod questions;
 mod repo;
 mod reviewed;
 mod rewind;
+mod submissions;
 mod todos;
 mod tools;
 mod turns;
@@ -33,6 +34,10 @@ use crate::{CoreHandle, Intent, Ports, Snapshot, start};
 
 #[derive(Default)]
 struct FakeStorage {
+    fail_conversation: std::sync::atomic::AtomicBool,
+    fail_list: bool,
+    fail_delete: Mutex<bool>,
+    fail_update_flow: Mutex<bool>,
     projects: Mutex<Vec<Project>>,
     flows: Mutex<Vec<Flow>>,
     conversations: Mutex<Vec<Conversation>>,
@@ -199,6 +204,9 @@ impl Storage for FakeStorage {
         Ok(self.flows.lock().unwrap().clone())
     }
     fn list_conversations(&self) -> Result<Vec<Conversation>, PortError> {
+        if self.fail_list {
+            return Err(PortError::new("listing conversations", "read failed"));
+        }
         Ok(self.conversations.lock().unwrap().clone())
     }
     fn create_flow(&self, project: ProjectId, title: &str, now: i64) -> Result<Flow, PortError> {
@@ -220,6 +228,9 @@ impl Storage for FakeStorage {
         Ok(c)
     }
     fn update_flow(&self, c: &Flow) -> Result<(), PortError> {
+        if *self.fail_update_flow.lock().unwrap() {
+            return Err(PortError::new("saving a flow", "write failed"));
+        }
         let mut list = self.flows.lock().unwrap();
         if let Some(slot) = list.iter_mut().find(|x| x.id == c.id) {
             *slot = c.clone();
@@ -227,10 +238,19 @@ impl Storage for FakeStorage {
         Ok(())
     }
     fn delete_flow(&self, id: FlowId) -> Result<(), PortError> {
+        if *self.fail_delete.lock().unwrap() {
+            return Err(PortError::new("deleting a flow", "write failed"));
+        }
         self.flows.lock().unwrap().retain(|c| c.id != id);
         Ok(())
     }
     fn create_conversation(&self, new: &NewConversation) -> Result<Conversation, PortError> {
+        if self
+            .fail_conversation
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return Err(PortError::new("creating a conversation", "write failed"));
+        }
         let mut list = self.conversations.lock().unwrap();
         let s = Conversation {
             id: ConversationId(i64::try_from(list.len()).unwrap() + 1),
@@ -247,6 +267,10 @@ impl Storage for FakeStorage {
         };
         list.push(s.clone());
         Ok(s)
+    }
+    fn delete_conversation(&self, id: ConversationId) -> Result<(), PortError> {
+        self.conversations.lock().unwrap().retain(|c| c.id != id);
+        Ok(())
     }
     fn update_conversation(&self, s: &Conversation) -> Result<(), PortError> {
         let mut list = self.conversations.lock().unwrap();

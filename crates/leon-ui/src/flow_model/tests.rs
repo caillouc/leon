@@ -1,62 +1,13 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::Arc;
 
-use leon_core::{ConversationView, Question, TranscriptView};
-use leon_domain::{
-    BackendKind, Conversation, ConversationId, ConversationSettings, Entry, FlowId, Status,
-    TimedEntry,
-};
+use leon_core::{ConversationView, Question};
+use leon_domain::{ConversationId, Entry};
 
 use super::{EdgeKind, FlowModel, Node, Pt, Rect, Step, View, bends, build};
+use crate::test_data::{conversation, transcript};
 
 mod handoffs;
 mod weight;
-
-fn conversation(id: i64, started_by: Option<i64>) -> ConversationView {
-    ConversationView {
-        conversation: Conversation {
-            id: ConversationId(id),
-            flow: FlowId(1),
-            started_by: started_by.map(ConversationId),
-            continues: None,
-            settings: ConversationSettings {
-                backend: BackendKind::Codex,
-                agent: None,
-                model: None,
-                effort: None,
-                permission: "auto".into(),
-            },
-            working_dir: PathBuf::from("/code"),
-            cli_session: None,
-            unread: false,
-            folder: None,
-            tab_closed: false,
-            failed: false,
-        },
-        status: Status::Idle,
-        subagents: leon_core::Subagents::default(),
-        plan: Vec::new(),
-        question: None,
-        suggestions: Vec::new(),
-        waiting_for: Vec::new(),
-        name: format!("conversation {id}"),
-        folder: None,
-        queued: Vec::new(),
-    }
-}
-
-fn transcript(entries: Vec<Entry>) -> Arc<TranscriptView> {
-    Arc::new(TranscriptView {
-        entries: Arc::new(
-            (0..)
-                .zip(entries)
-                .map(|(at, entry)| TimedEntry { at, entry })
-                .collect(),
-        ),
-        partial: None,
-    })
-}
 
 fn texts(model: &super::FlowModel, from: Node, to: Node, kind: EdgeKind) -> Vec<String> {
     model

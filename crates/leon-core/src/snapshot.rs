@@ -45,7 +45,7 @@ pub struct Snapshot {
     pub reviewed: Arc<Vec<leon_domain::Reviewed>>,
     /// What each backend's pickers offer (CONV-4).
     pub options: Arc<HashMap<BackendKind, BackendOptions>>,
-    /// Git state of each folder of a flow (GIT-*, CONV-14, CTX-2).
+    /// Git state of each folder of a flow (GIT-*, CONV-22, CTX-2).
     pub git: Arc<HashMap<PathBuf, GitView>>,
     /// Pull request of each folder's branch (NAV-6, GH-1, CTX-2).
     pub prs: Arc<HashMap<PathBuf, PullRequest>>,
@@ -69,6 +69,9 @@ pub struct Snapshot {
     /// The latest short message to show the user (an action's result), with
     /// a unique id.
     pub flash: Option<(u64, String)>,
+    /// Latest form or attachment submission. Its sequence advances on failure
+    /// too, so the single pending draft can be retried even across skipped frames.
+    pub submission: (u64, Option<ConversationId>),
     /// The last doctor report (sections) and when it was made.
     pub doctor: Option<(i64, Arc<Vec<leon_domain::DoctorSection>>)>,
     /// The doctor's checks are running.
@@ -270,7 +273,7 @@ pub struct Notification {
 pub struct GitView {
     /// `owner/name` of its GitHub repository, from `origin` (CTX-2).
     pub repo: Option<String>,
-    /// Current branch (CONV-14).
+    /// Current branch (CONV-22).
     pub branch: Option<String>,
     /// The repository's own checkout, not a worktree of it: the right pane
     /// names it "main · <branch>" (CTX-2).

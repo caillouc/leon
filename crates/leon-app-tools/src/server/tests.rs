@@ -8,7 +8,7 @@ use tokio::io::{
 };
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
-use super::{connection, serve};
+use super::{answer, connection, serve, write_messages};
 
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -121,6 +121,41 @@ async fn each_tool_call_reaches_the_core_with_the_conversation() {
                 path: other.clone(),
             },
         ),
+        (
+            "link_github",
+            json!({
+                "url": "https://github.com/acme/api/pull/2",
+                "after": ["https://github.com/acme/api/pull/1"]
+            }),
+            AppToolCall::LinkGithub {
+                url: "https://github.com/acme/api/pull/2".into(),
+                after: Some(vec!["https://github.com/acme/api/pull/1".into()]),
+            },
+        ),
+        ("list_github", json!({}), AppToolCall::ListGithub),
+        (
+            "add_todo",
+            json!({ "when": "After CI", "what": "Merge the PR" }),
+            AppToolCall::AddTodo {
+                when: "After CI".into(),
+                what: "Merge the PR".into(),
+            },
+        ),
+        ("list_todos", json!({}), AppToolCall::ListTodos),
+        (
+            "mark_todo_done",
+            json!({ "todo": "42" }),
+            AppToolCall::MarkTodoDone {
+                todo: leon_domain::TodoId(42),
+            },
+        ),
+        (
+            "remove_todo",
+            json!({ "todo": 43 }),
+            AppToolCall::RemoveTodo {
+                todo: leon_domain::TodoId(43),
+            },
+        ),
     ];
     for (name, arguments, expected) in cases {
         let (mut client, mut requests) = connect(7).await;
@@ -137,6 +172,35 @@ async fn each_tool_call_reaches_the_core_with_the_conversation() {
             Some(tool_result(1, &format!("{name} done"), false))
         );
     }
+}
+
+#[tokio::test]
+async fn server_handles_a_disconnected_client_while_writing_an_answer() {
+    let (server, client) = tokio::io::duplex(16);
+    let (_read, write) = tokio::io::split(server);
+    drop(client);
+    let (messages, queue) = tokio::sync::mpsc::unbounded_channel();
+    messages.send(json!({ "id": 1 })).unwrap();
+    drop(messages);
+    write_messages(write, queue, ConversationId(3)).await;
+
+    let (tools, mut requests) = unbounded_channel();
+    let (out, receiver) = tokio::sync::mpsc::unbounded_channel();
+    drop(receiver);
+    let task = tokio::spawn(answer(
+        ConversationId(3),
+        json!(2),
+        AppToolCall::ListGithub,
+        tools,
+        out,
+    ));
+    let request = tokio::time::timeout(WAIT, requests.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(request.call, AppToolCall::ListGithub);
+    request.reply.send(Ok("done".into())).unwrap();
+    task.await.unwrap();
 }
 
 #[tokio::test]
@@ -271,14 +335,18 @@ async fn serve_creates_the_folder_and_replaces_a_stale_socket() {
         assert_eq!(mode & 0o777, 0o700);
     }
     assert!(socket.parent().unwrap().is_dir());
-    // A second Leon finds the first one still listening and stops.
-    let error = serve(&tokio::runtime::Handle::current(), &socket, core.clone()).unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .starts_with("another Leon is already running"),
-        "{error}"
-    );
+    // A second Leon finds the first one still listening and stops. On
+    // Windows a listener takes the path; `instance.lock` stops a second Leon.
+    #[cfg(unix)]
+    {
+        let error = serve(&tokio::runtime::Handle::current(), &socket, core.clone()).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .starts_with("another Leon is already running"),
+            "{error}"
+        );
+    }
 
     // What a crash leaves (a Unix socket's file, a Windows pipe's name)
     // does not stop the next.

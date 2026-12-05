@@ -153,10 +153,23 @@ impl Git for GitCli {
 /// `owner/name` from a GitHub remote URL: `git@github.com:o/n.git`,
 /// `https://github.com/o/n(.git)`, `ssh://git@github.com/o/n.git`.
 fn github_repo_of(url: &str) -> Option<String> {
-    let rest = url
-        .trim()
-        .strip_prefix("git@github.com:")
-        .or_else(|| url.trim().split_once("github.com/").map(|(_, r)| r))?;
+    let url = url.trim();
+    let (authority, rest) = if let Some((_, after_scheme)) = url.split_once("://") {
+        after_scheme.split_once('/')?
+    } else {
+        url.split_once(':')?
+    };
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    let host = match host.split_once(':') {
+        Some((host, port)) if !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) => host,
+        Some(_) => return None,
+        None => host,
+    };
+    if !host.eq_ignore_ascii_case("github.com") {
+        return None;
+    }
     let repo = rest.trim_end_matches('/').trim_end_matches(".git");
     let (owner, name) = repo.split_once('/')?;
     (!owner.is_empty() && !name.is_empty() && !name.contains('/'))
@@ -226,7 +239,12 @@ mod remote_tests {
             ("https://github.com/acme/api.git", Some("acme/api")),
             ("https://github.com/acme/api", Some("acme/api")),
             ("ssh://git@github.com/acme/api.git\n", Some("acme/api")),
+            ("https://alice@github.com/acme/api.git", Some("acme/api")),
+            ("ssh://alice@github.com:22/acme/api.git", Some("acme/api")),
             ("https://gitlab.com/acme/api.git", None),
+            ("https://notgithub.com/acme/api.git", None),
+            ("https://github.com.evil/acme/api.git", None),
+            ("https://github.com@evil.com/acme/api.git", None),
             ("https://github.com/acme", None),
         ];
         for (url, expected) in cases {

@@ -96,7 +96,7 @@ impl Core {
     }
 
     /// Reads every link of the flows not archived.
-    pub(crate) fn refresh_links(&self) {
+    pub(crate) fn refresh_links(&mut self) {
         let mut seen = HashSet::new();
         let links: Vec<GhRef> = self
             .state
@@ -117,7 +117,11 @@ impl Core {
     }
 
     /// Reads a linked issue or pull request in the background.
-    pub(crate) fn read_link(&self, item: GhRef) {
+    pub(crate) fn read_link(&mut self, item: GhRef) {
+        if !self.links_in_flight.insert(item.clone()) {
+            self.links_dirty.insert(item);
+            return;
+        }
         let github = Arc::clone(&self.ports.github);
         let tx = self.internal_tx.clone();
         crate::jobs::spawn(move || {
@@ -135,9 +139,17 @@ impl Core {
                 }
                 Err(error) => {
                     tracing::debug!(%error, item = %item.text(), "reading a linked item");
+                    let _ = tx.send(Internal::LinkReadDone(item));
                 }
             }
         });
+    }
+
+    pub(crate) fn link_read_done(&mut self, item: GhRef) {
+        self.links_in_flight.remove(&item);
+        if self.links_dirty.remove(&item) {
+            self.read_link(item);
+        }
     }
 }
 

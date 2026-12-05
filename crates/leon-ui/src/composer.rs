@@ -294,27 +294,49 @@ impl Workspace {
             return;
         }
         let images = crate::attach::images_in(&content, &self.put.images);
-        self.put = crate::attach::Put::default();
-        if self.requeue(conversation, text.clone(), images.clone(), window, cx) {
+        let confirm = !images.is_empty();
+        // One send waits for confirmation at a time; others go out at once.
+        if confirm && self.pending.is_some() {
             return;
         }
-        match self.rewind.take() {
-            Some((id, entry)) if id == conversation => {
-                self.core.send(Intent::Rewind {
-                    conversation,
-                    entry,
-                    text,
-                    images,
-                });
+        let queued = self.queued_edit.take_if(|e| e.conversation == conversation);
+        let rewind = if queued.is_none() {
+            self.rewind.take_if(|(id, _)| *id == conversation)
+        } else {
+            None
+        };
+        let intent = if let Some(edit) = &queued {
+            Intent::Requeue {
+                conversation,
+                at: edit.at,
+                text,
+                images,
             }
-            _ => self.core.send(Intent::Send {
+        } else if let Some((_, entry)) = rewind {
+            Intent::Rewind {
+                conversation,
+                entry,
+                text,
+                images,
+            }
+        } else {
+            Intent::Send {
                 conversation,
                 text,
                 images,
-            }),
+            }
+        };
+        self.core.send(intent);
+        if confirm {
+            self.pending = Some(crate::drafts::Pending::Message {
+                conversation,
+                content,
+                rewind,
+                queued,
+            });
+        } else {
+            self.finish_send(queued, window, cx);
         }
-        self.composer
-            .update(cx, |state, cx| state.set_value("", window, cx));
     }
 
     /// What sending an edited message of `s` will do (CONV-7, CONV-8): what

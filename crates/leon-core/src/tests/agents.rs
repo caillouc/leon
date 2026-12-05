@@ -120,6 +120,80 @@ async fn a_started_agent_answers_back_to_the_agent_that_asked() {
     assert_eq!(s.flows[0].status, Status::Running);
 }
 
+/// A child that is refused by its CLI still reports a terminal answer to its
+/// asker once the asker's current turn ends (FLOW-1, CONV-1).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_started_agent_reports_its_error_to_the_asker() {
+    let h = harness();
+    let planner = new_flow(&h, BackendKind::ClaudeCode).await;
+    next_command(&h, 0).await;
+    let start = AppToolCall::StartAgent {
+        agent: Some("coder".into()),
+        prompt: "Implement step 1".into(),
+        working_directory: None,
+        for_user: false,
+        continues: None,
+    };
+    call(&h, planner, start).await.unwrap();
+    started(&h, 2).await;
+    next_command(&h, 1).await;
+
+    // Adapters report a request rejection as Failed followed by TurnEnded.
+    emit(
+        &h,
+        1,
+        BackendEvent::Failed("Authentication required".into()),
+    );
+    emit(
+        &h,
+        1,
+        BackendEvent::TurnEnded {
+            stopped: false,
+            usage: None,
+        },
+    );
+    let coder = ConversationId(2);
+    let s = until(&h.core, "failed child", |s| {
+        s.conversations.get(&coder).is_some_and(|conversation| {
+            conversation.status == Status::Error
+                && entries(s, coder).iter().any(|entry| {
+                    matches!(entry, Entry::Error { text } if text == "Authentication required")
+                })
+                && entries(s, coder)
+                    .iter()
+                    .any(|entry| matches!(entry, Entry::TurnEnd { .. }))
+        })
+    })
+    .await;
+    assert!(s.conversations[&coder].conversation.failed);
+
+    // The planner was still answering when the child failed. Its next turn
+    // receives the failure as an ordinary answer, so the report is not lost.
+    end_turn(&h, 0, "Waiting for the coder.");
+    let BackendCommand::Send(crate::ports::Prompt { text, .. }) = next_command(&h, 0).await else {
+        panic!("expected the failed report to start the planner's next turn")
+    };
+    assert!(
+        text.contains("It stopped with an error.\n\nAuthentication required"),
+        "{text}"
+    );
+    let s = until(&h.core, "failed report", |s| {
+        entries(s, planner).iter().any(|entry| {
+            matches!(
+                entry,
+                Entry::FromAgent {
+                    from,
+                    text,
+                    answer: true,
+                } if *from == coder
+                    && text == "It stopped with an error.\n\nAuthentication required"
+            )
+        })
+    })
+    .await;
+    assert_eq!(s.conversations[&planner].status, Status::Running);
+}
+
 /// An agent starts the CLI's own agent, without an agent file, as the user
 /// can in the new-conversation form (FLOW-1): on the caller's CLI (I7).
 #[tokio::test(flavor = "multi_thread")]
@@ -302,6 +376,28 @@ async fn an_agent_can_rename_the_flow() {
         s.flows[0].flow.title == "Webhook retries"
     })
     .await;
+}
+
+/// A flow with no linked GitHub item gives an explicit empty result to its
+/// agent instead of returning a blank list (GH-10).
+#[tokio::test(flavor = "multi_thread")]
+async fn listing_github_links_on_an_empty_flow_says_none() {
+    let h = harness();
+    until(&h.core, "loaded", |s| s.loaded).await;
+    h.core.send(Intent::NewFlow {
+        project: ProjectId(1),
+        settings: settings(BackendKind::Codex),
+        text: "Fix the retry bug".into(),
+        images: Vec::new(),
+        issue: None,
+    });
+    let s = until(&h.core, "conversation", |s| !s.flows.is_empty()).await;
+    let planner = s.flows[0].conversations[0];
+    started(&h, 1).await;
+    assert_eq!(
+        call(&h, planner, AppToolCall::ListGithub).await.unwrap(),
+        "No pull request or issue is linked to this flow."
+    );
 }
 
 /// With several agents, only the one whose answer the user has not read is

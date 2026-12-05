@@ -48,3 +48,37 @@ pub(crate) fn blocked(pr: &PullRequest) -> bool {
     matches!(pr.state, PrState::Open | PrState::Draft)
         && (pr.conflicts || pr.checks_state() == Some(CheckState::Fail))
 }
+
+#[cfg(test)]
+mod tests {
+    use leon_domain::{Check, CheckState, PrState};
+
+    use super::blocked;
+
+    #[test]
+    fn only_open_or_draft_pull_requests_are_blocked() {
+        let cases = [
+            (PrState::Open, false, false, false),
+            (PrState::Open, true, false, true),
+            (PrState::Draft, false, true, true),
+            (PrState::Merged, true, true, false),
+            (PrState::Closed, true, true, false),
+        ];
+        for (state, conflicts, failed_check, expected) in cases {
+            let mut pr = crate::test_data::pr(12, state);
+            pr.conflicts = conflicts;
+            if failed_check {
+                pr.checks.push(Check {
+                    name: "CI".into(),
+                    state: CheckState::Fail,
+                    url: None,
+                });
+            }
+            assert_eq!(
+                blocked(&pr),
+                expected,
+                "{state:?} {conflicts} {failed_check}"
+            );
+        }
+    }
+}

@@ -63,7 +63,10 @@ fn ci() -> bool {
             "-D",
             "warnings",
         ])
-        && cargo(&["test", "--workspace", "--locked"])
+        && cargo(&["test", "--workspace", "--exclude", "leon-ui", "--locked"])
+        // leon-ui's headless input and selection tests use GPUI's test
+        // platform: all its tests run once, with it.
+        && cargo(&["test", "-p", "leon-ui", "--features", "preview", "--locked"])
         && layers::check()
         && deny();
     if ok {

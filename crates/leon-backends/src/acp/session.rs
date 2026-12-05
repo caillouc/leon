@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use leon_core::ports::{BackendCommand, BackendEvent, Prompt, SessionSpec};
+use leon_core::ports::{BackendCommand, BackendEvent, PortError, Prompt, SessionSpec};
 use serde_json::{Value, json};
 
 use super::permission::Permission;
@@ -101,36 +101,44 @@ impl Session {
 
     /// `session/prompt`: the text, after each image as an ACP `image` block,
     /// base64 and its MIME type (CONV-18; ACP v1 schema, 2026-11-24).
-    fn prompt(&mut self, session: &str, prompt: Prompt) -> Value {
+    fn prompt(&mut self, session: &str, prompt: Prompt) -> Result<Value, PortError> {
+        let mut blocks: Vec<Value> = Vec::with_capacity(prompt.images.len() + 1);
+        for path in &prompt.images {
+            let (mime, data) = crate::images::encoded(path)?;
+            blocks.push(json!({ "type": "image", "mimeType": mime, "data": data }));
+        }
         let text = match self.preamble.take() {
             Some(instructions) => format!("{instructions}\n\n{}", prompt.text),
             None => prompt.text,
         };
         self.prompts += 1;
-        let mut blocks: Vec<Value> = prompt
-            .images
-            .iter()
-            .filter_map(|path| crate::images::encoded(path))
-            .map(|(mime, data)| json!({ "type": "image", "mimeType": mime, "data": data }))
-            .collect();
         blocks.push(json!({ "type": "text", "text": text }));
         let params = json!({ "sessionId": session, "prompt": blocks });
-        self.request(Pending::Prompt, "session/prompt", &params)
+        Ok(self.request(Pending::Prompt, "session/prompt", &params))
     }
 
-    /// Queued prompts, once the session is set up.
-    fn send_queued(&mut self) -> Vec<Value> {
-        match self.id.clone() {
-            Some(session) if self.selecting == 0 => std::mem::take(&mut self.queued)
-                .into_iter()
-                .map(|text| self.prompt(&session, text))
-                .collect(),
-            _ => Vec::new(),
+    /// Queued prompts, once the session is set up; a prompt that cannot be
+    /// sent fails its turn and keeps the ones after it queued.
+    fn send_queued(&mut self) -> (Vec<BackendEvent>, Vec<Value>) {
+        let Some(session) = self.id.clone().filter(|_| self.selecting == 0) else {
+            return (Vec::new(), Vec::new());
+        };
+        let mut queued = std::mem::take(&mut self.queued).into_iter();
+        let mut out = Vec::new();
+        while let Some(prompt) = queued.next() {
+            match self.prompt(&session, prompt) {
+                Ok(message) => out.push(message),
+                Err(error) => {
+                    self.queued.extend(queued);
+                    return (crate::failed_turn(error.to_string()), out);
+                }
+            }
         }
+        (Vec::new(), out)
     }
 
-    /// A command from the core; returns the messages to send.
-    pub(crate) fn command(&mut self, command: BackendCommand) -> Vec<Value> {
+    /// A command from the core; returns events and the messages to send.
+    pub(crate) fn command(&mut self, command: BackendCommand) -> (Vec<BackendEvent>, Vec<Value>) {
         match command {
             BackendCommand::Send(prompt) => {
                 self.queued.push(prompt);
@@ -145,16 +153,18 @@ impl Session {
                     });
                     let mut out = vec![cancel];
                     out.extend(self.permissions.drain().map(|(_, p)| p.cancel()));
-                    out
+                    (Vec::new(), out)
                 }
-                _ => Vec::new(),
+                _ => (Vec::new(), Vec::new()),
             },
-            BackendCommand::Answer { id, answer } => self
-                .permissions
-                .remove(&id)
-                .map(|p| p.answer(&answer))
-                .into_iter()
-                .collect(),
+            BackendCommand::Answer { id, answer } => (
+                Vec::new(),
+                self.permissions
+                    .remove(&id)
+                    .map(|p| p.answer(&answer))
+                    .into_iter()
+                    .collect(),
+            ),
         }
     }
 
@@ -199,11 +209,7 @@ impl Session {
                     // a failed turn.
                     self.prompts = self.prompts.saturating_sub(1);
                     let mut events = self.turn.close();
-                    events.push(BackendEvent::Failed(text.to_owned()));
-                    events.push(BackendEvent::TurnEnded {
-                        stopped: false,
-                        usage: None,
-                    });
+                    events.extend(crate::failed_turn(text.to_owned()));
                     (events, Vec::new())
                 }
                 Pending::Initialize | Pending::Session(_) => {
@@ -273,7 +279,8 @@ impl Session {
             .map(|(method, params)| self.request(Pending::Selector, method, &params))
             .collect();
         self.selecting = out.len();
-        out.extend(self.send_queued());
+        let (failed, sent) = self.send_queued();
+        out.extend(sent);
         let mut events = vec![BackendEvent::Ready { cli_session: id }];
         // Its models, for the pickers (I31).
         let models = crate::models::acp_models(result);
@@ -286,12 +293,13 @@ impl Session {
                 self.label
             ))
         }));
+        events.extend(failed);
         (events, out)
     }
 
     fn selected(&mut self) -> (Vec<BackendEvent>, Vec<Value>) {
         self.selecting = self.selecting.saturating_sub(1);
-        (Vec::new(), self.send_queued())
+        self.send_queued()
     }
 
     /// A request from the agent. Only permission requests are supported:

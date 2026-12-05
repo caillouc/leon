@@ -1,6 +1,7 @@
 //! Git and GitHub state of a flow.
 
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use leon_domain::{FileDiff, FileStatus, GhRef, Issue, PrState, PullRequest};
 
@@ -98,8 +99,30 @@ fn file(path: &str) -> FileDiff {
 }
 
 #[derive(Default)]
+struct Gate {
+    calls: AtomicUsize,
+    released: AtomicBool,
+}
+
+impl Gate {
+    fn wait(&self) {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !self.released.load(Ordering::SeqCst) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "refresh gate never released"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+}
+
+#[derive(Default)]
 pub(super) struct FakeGitHub {
     reviews: Mutex<Vec<u64>>,
+    list_gate: Option<Arc<Gate>>,
+    link_gate: Option<Arc<Gate>>,
 }
 
 impl GitHub for FakeGitHub {
@@ -138,6 +161,9 @@ impl GitHub for FakeGitHub {
         }))
     }
     fn my_issues(&self) -> Result<Vec<Issue>, PortError> {
+        if let Some(gate) = &self.list_gate {
+            gate.wait();
+        }
         Err(PortError::new("listing my issues", "gh is not logged in"))
     }
     fn my_pull_requests(&self) -> Result<Vec<PullRequest>, PortError> {
@@ -146,6 +172,9 @@ impl GitHub for FakeGitHub {
     /// Read by its number, the pull request is newer than by its branch:
     /// its checks have run since.
     fn pull_request_by_number(&self, repo: &str, number: u64) -> Result<PullRequest, PortError> {
+        if let Some(gate) = &self.link_gate {
+            gate.wait();
+        }
         let pr = self.pull_request(Path::new("/code/api"), "fix-retry")?;
         pr.filter(|pr| pr.repo == repo && pr.number == number)
             .map(|pr| PullRequest {
@@ -168,6 +197,9 @@ impl GitHub for FakeGitHub {
         Ok(vec![file("src/retry.rs")])
     }
     fn issue(&self, repo: &str, number: u64) -> Result<Issue, PortError> {
+        if let Some(gate) = &self.link_gate {
+            gate.wait();
+        }
         Ok(Issue {
             repo: repo.into(),
             number,
@@ -226,6 +258,102 @@ impl GitHub for FakeGitHub {
         assert_eq!((repo, version), ("acme/leon", "0.5.0"));
         Ok(dir.join(name))
     }
+}
+
+/// A periodic list refresh waits for the first command here; a second trigger
+/// must be remembered, not started as another concurrent GitHub process.
+#[tokio::test(flavor = "multi_thread")]
+async fn overlapping_github_list_refreshes_coalesce_until_the_first_finishes() {
+    let storage = Arc::new(FakeStorage::default());
+    storage
+        .add_project("api", Path::new("/code/api"), 0)
+        .unwrap();
+    let backends = Arc::new(FakeBackends::default());
+    let gate = Arc::new(Gate::default());
+    let github = Arc::new(FakeGitHub {
+        list_gate: Some(Arc::clone(&gate)),
+        ..FakeGitHub::default()
+    });
+    let mut configured = ports(
+        Arc::clone(&storage) as Arc<dyn Storage>,
+        Arc::clone(&backends) as Arc<dyn Backends>,
+    );
+    configured.github = Arc::clone(&github) as Arc<dyn GitHub>;
+    let core = start(
+        &tokio::runtime::Handle::current(),
+        configured,
+        Settings::default(),
+    );
+
+    for _ in 0..200 {
+        if gate.calls.load(Ordering::SeqCst) == 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert_eq!(gate.calls.load(Ordering::SeqCst), 1);
+    core.send(Intent::RefreshGitHub);
+    tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    assert_eq!(gate.calls.load(Ordering::SeqCst), 1);
+
+    gate.released.store(true, Ordering::SeqCst);
+    for _ in 0..200 {
+        if gate.calls.load(Ordering::SeqCst) == 2 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert_eq!(gate.calls.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn overlapping_link_refreshes_coalesce_and_run_again_after_viewing_the_flow() {
+    let storage = Arc::new(FakeStorage::default());
+    storage
+        .add_project("api", Path::new("/code/api"), 0)
+        .unwrap();
+    let mut flow = storage
+        .create_flow(ProjectId(1), "Fix the retry bug", 0)
+        .unwrap();
+    let item = GhRef::issue("acme/api", 12);
+    flow.links.push(item);
+    storage.update_flow(&flow).unwrap();
+    let backends = Arc::new(FakeBackends::default());
+    let gate = Arc::new(Gate::default());
+    let github = Arc::new(FakeGitHub {
+        link_gate: Some(Arc::clone(&gate)),
+        ..FakeGitHub::default()
+    });
+    let mut configured = ports(
+        Arc::clone(&storage) as Arc<dyn Storage>,
+        Arc::clone(&backends) as Arc<dyn Backends>,
+    );
+    configured.github = Arc::clone(&github) as Arc<dyn GitHub>;
+    let core = start(
+        &tokio::runtime::Handle::current(),
+        configured,
+        Settings::default(),
+    );
+
+    for _ in 0..200 {
+        if gate.calls.load(Ordering::SeqCst) == 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert_eq!(gate.calls.load(Ordering::SeqCst), 1);
+    core.send(Intent::View(Some(flow.id)));
+    tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    assert_eq!(gate.calls.load(Ordering::SeqCst), 1);
+
+    gate.released.store(true, Ordering::SeqCst);
+    for _ in 0..200 {
+        if gate.calls.load(Ordering::SeqCst) == 2 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert_eq!(gate.calls.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test(flavor = "multi_thread")]

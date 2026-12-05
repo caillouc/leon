@@ -11,12 +11,24 @@ pub(crate) fn split(text: &str) -> (HashMap<String, String>, &str) {
     else {
         return (HashMap::new(), text);
     };
-    let Some(end) = rest.find("\n---") else {
+    let Some((header, body)) = closing(rest) else {
         return (HashMap::new(), text);
     };
-    let header = &rest[..end];
-    let body = rest[end + 4..].trim_start_matches(['\r', '\n', '-']);
     (fields(header), body)
+}
+
+/// Finds a closing `---` delimiter, which must occupy a whole line.
+fn closing(rest: &str) -> Option<(&str, &str)> {
+    let mut start = 0;
+    for line in rest.split_inclusive('\n') {
+        let end = start + line.len();
+        let line = line.strip_suffix('\n').unwrap_or(line);
+        if line.strip_suffix('\r').unwrap_or(line) == "---" {
+            return Some((&rest[..start], rest[end..].trim_start_matches(['\r', '\n'])));
+        }
+        start = end;
+    }
+    None
 }
 
 fn fields(header: &str) -> HashMap<String, String> {
@@ -74,5 +86,28 @@ mod tests {
         let (fields, body) = split("Just text");
         assert!(fields.is_empty());
         assert_eq!(body, "Just text");
+    }
+
+    #[test]
+    fn incomplete_and_indented_header_lines_are_ignored() {
+        let (fields, body) = split("---\nname: coder\n  ignored: value\n---\nBody");
+        assert_eq!(fields.get("name").map(String::as_str), Some("coder"));
+        assert_eq!(fields.len(), 1);
+        assert_eq!(body, "Body");
+
+        let (fields, body) = split("---\nname: coder");
+        assert!(fields.is_empty());
+        assert_eq!(body, "---\nname: coder");
+    }
+
+    #[test]
+    fn closing_marker_is_a_full_line_and_body_keeps_leading_dashes() {
+        let (fields, body) = split("---\nname: coder\n---\n---\nBody");
+        assert_eq!(fields.get("name").map(String::as_str), Some("coder"));
+        assert_eq!(body, "---\nBody");
+
+        let (fields, body) = split("---\nname: coder\n--- is body\n---\nBody");
+        assert_eq!(fields.get("name").map(String::as_str), Some("coder"));
+        assert_eq!(body, "Body");
     }
 }
