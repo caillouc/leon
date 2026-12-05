@@ -732,12 +732,16 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   where a flow went is its working trees (CTX-2), its conversations' last
   folders and the folders they were started in (`Visits`); a member's
   places are found there as above. A member is changed when, in a place
-  the flow reached, `Git::changed_since` (`git rev-list --count
-  --since=@<seconds> HEAD -- .`, then `git status --porcelain
-  --untracked-files=all -- .`; `@<seconds>` checked with git 2.55,
-  2026-12-05) finds commits since the flow's first message or a file not
-  committed, `Touch::Changed` keeping the most commits one place got;
-  checked when a conversation entered a place and nothing
+  the flow reached, `Git::changed_during` (`leon-git/src/changed.rs`: `git
+  rev-list --count --since=@<seconds> --until=@<seconds> HEAD -- .`, then
+  `git status --porcelain -z --untracked-files=all -- .`; `@<seconds>`
+  checked with git 2.55, 2026-12-05) finds commits made while the flow
+  ran, from its first message to its last activity (`Flow::updated_at`,
+  open while a turn of it runs), or a file not committed modified since
+  it started (its modification time; a deleted one's folder's). By time,
+  never by author: agents commit as the user. `Touch::Changed` keeps the
+  most commits one place got; checked when a conversation entered a place
+  and nothing
   changed; else not visited. Read in a job when a Project workspace flow
   is viewed and when a turn of it ends, into `Snapshot::touched`; an older
   reading landing late is dropped. Info draws it with

@@ -74,7 +74,9 @@ pub(crate) fn flow_stats(
         let touched = match &workspace {
             Some(w) => {
                 let visits = Visits::of(flow, of_flow());
-                crate::touched::read(git, w, (&bindings, project), &visits, line.started)
+                // While it ran: from its first message to its last activity.
+                let during = line.started.map(|since| (since, Some(flow.updated_at)));
+                crate::touched::read(git, w, (&bindings, project), &visits, during)
             }
             None => Vec::new(),
         };

@@ -718,11 +718,13 @@ pub trait Git: Send + Sync + 'static {
     /// `day` ended, in local time (a profile's age, PW-15); `None` outside
     /// a repository or before its first commit.
     fn commits_since(&self, dir: &Path, day: leon_domain::Day) -> Option<u32>;
-    /// What changed in `dir` since `since`, Unix milliseconds: how many
-    /// commits of `HEAD` after it changed something there, and whether a
-    /// file there is not committed, untracked ones too (PW-12, PW-15);
-    /// `None` outside a repository.
-    fn changed_since(&self, dir: &Path, since: i64) -> Option<(u32, bool)>;
+    /// What changed in `dir` while a flow ran, from `since` to `until`
+    /// (Unix milliseconds; `None`: up to now): how many commits of `HEAD`
+    /// in that time changed something there, and whether a file there is
+    /// not committed, untracked ones too, and was modified since `since`
+    /// (PW-12, PW-15); `None` outside a repository. By time, never by
+    /// author: agents commit as the user.
+    fn changed_during(&self, dir: &Path, during: (i64, Option<i64>)) -> Option<(u32, bool)>;
 }
 
 /// Talks to one repository host with the user's own login (P7, HOST-1):

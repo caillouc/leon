@@ -8,6 +8,7 @@
 //! is a fetch, to a remote-tracking branch only. Nor prompt for credentials,
 //! nor depend on another adapter.
 
+mod changed;
 mod run;
 mod status;
 mod untracked;
@@ -130,18 +131,8 @@ impl Git for GitCli {
         git_line((self.path)(), dir, &args).ok()?.parse().ok()
     }
 
-    fn changed_since(&self, dir: &Path, since: i64) -> Option<(u32, bool)> {
-        // `@<seconds>` is a time to the second (git 2.55, run 2026-12-05).
-        let since = format!("--since=@{}", since.div_euclid(1000));
-        let args = ["rev-list", "--count", &since, "HEAD", "--", "."];
-        // No commit yet: nothing committed since.
-        let commits = git_line((self.path)(), dir, &args)
-            .ok()
-            .and_then(|n| n.parse::<u32>().ok())
-            .unwrap_or(0);
-        let args = ["status", "--porcelain", "--untracked-files=all", "--", "."];
-        let uncommitted = git((self.path)(), dir, &args).ok()?;
-        Some((commits, !uncommitted.is_empty()))
+    fn changed_during(&self, dir: &Path, during: (i64, Option<i64>)) -> Option<(u32, bool)> {
+        changed::changed_during((self.path)(), dir, during)
     }
 
     fn changes(&self, dir: &Path) -> Result<Vec<FileDiff>, PortError> {
@@ -290,10 +281,11 @@ mod commits_tests {
         assert_eq!(git.commits_since(outside.path(), day), None);
     }
 
-    /// The commits after the time, and a file not committed, in the folder
-    /// only (git 2.55, run 2026-12-05).
+    /// Only what happened while the flow ran: a commit before it or after
+    /// it does not count, nor a file left uncommitted from before it; a
+    /// file modified during it does (git 2.55, run 2026-12-05).
     #[test]
-    fn changed_since_a_time_in_the_folder() {
+    fn changed_during_the_flow_only() {
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path();
         assert!(
@@ -305,31 +297,57 @@ mod commits_tests {
                 .success()
         );
         let git = GitCli::default();
-        // 2026-12-04T00:00:00Z.
-        let since = 1_796_342_400_000;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let now = i64::try_from(now).unwrap();
+        let hour = 3600;
+        // The flow ran from three hours ago to one hour ago.
+        let during = ((now - 3 * hour) * 1000, Some((now - hour) * 1000));
         assert_eq!(
-            git.changed_since(repo, since),
+            git.changed_during(repo, during),
             Some((0, false)),
             "no commit yet"
         );
-        commit(repo, "worker/a", "2026-12-03T10:00:00+0000");
-        commit(repo, "api/b", "2026-12-04T08:00:00+0000");
-        commit(repo, "api/c", "2026-12-04T09:00:00+0000");
+        let at = |secs: i64| format!("{secs} +0000");
+        // In date order, as history goes: git stops at the first commit
+        // older than the start.
+        commit(repo, "worker/before", &at(now - 5 * hour));
+        commit(repo, "api/before", &at(now - 4 * hour));
+        commit(repo, "api/during", &at(now - 2 * hour));
+        commit(repo, "api/after", &at(now - hour / 2));
         assert_eq!(
-            git.changed_since(&repo.join("worker"), since),
+            git.changed_during(&repo.join("api"), during),
+            Some((1, false))
+        );
+        assert_eq!(
+            git.changed_during(&repo.join("worker"), during),
             Some((0, false))
         );
+        // Left uncommitted from before the flow.
+        let old = repo.join("worker/old");
+        std::fs::write(&old, "x").unwrap();
+        let five_hours_ago = std::time::UNIX_EPOCH
+            + std::time::Duration::from_secs((now - 5 * hour).cast_unsigned());
+        std::fs::File::options()
+            .write(true)
+            .open(&old)
+            .unwrap()
+            .set_modified(five_hours_ago)
+            .unwrap();
         assert_eq!(
-            git.changed_since(&repo.join("api"), since),
-            Some((2, false))
+            git.changed_during(&repo.join("worker"), during),
+            Some((0, false))
         );
+        // Modified since the flow started.
         std::fs::write(repo.join("worker/new"), "x").unwrap();
         assert_eq!(
-            git.changed_since(&repo.join("worker"), since),
+            git.changed_during(&repo.join("worker"), during),
             Some((0, true))
         );
         let outside = tempfile::tempdir().unwrap();
-        assert_eq!(git.changed_since(outside.path(), since), None);
+        assert_eq!(git.changed_during(outside.path(), during), None);
     }
 }
 

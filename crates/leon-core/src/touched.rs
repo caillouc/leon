@@ -7,7 +7,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use leon_domain::{Binding, Conversation, Flow, FlowId, ProjectId, ProjectWorkspace, repo_address};
+use leon_domain::{
+    Binding, Conversation, Flow, FlowId, ProjectId, ProjectWorkspace, Status, repo_address,
+};
 
 use crate::app::Core;
 use crate::given::{folder_of, places};
@@ -62,14 +64,15 @@ impl Visits {
 }
 
 /// Each member of `w`, in the shared file's order, with how far the flow
-/// that went to `visits` since `since` (Unix milliseconds, its first
-/// message) went in it. Blocks: git is read.
+/// that went to `visits` went in it while it ran, `during` (Unix
+/// milliseconds: its first message, and its last activity, `None` while
+/// it runs). Blocks: git is read.
 pub(crate) fn read(
     git: &dyn Git,
     w: &ProjectWorkspace,
     here: (&[Binding], ProjectId),
     visits: &Visits,
-    since: Option<i64>,
+    during: Option<(i64, Option<i64>)>,
 ) -> Vec<(String, Touch)> {
     // The flow's working trees, and those of the folders its conversations
     // were started in: a member's place in each is found by its repository.
@@ -91,7 +94,7 @@ pub(crate) fn read(
         .map(|m| {
             let places = places(m, folder_of(here, &m.name), &trees);
             let changed = |place: &Path| {
-                let (commits, uncommitted) = git.changed_since(place, since?)?;
+                let (commits, uncommitted) = git.changed_during(place, during?)?;
                 (commits > 0 || uncommitted).then_some(commits)
             };
             (m.name.clone(), touch(&places, visits, changed))
@@ -147,6 +150,11 @@ impl Core {
             .filter(|c| c.flow == id)
             .collect();
         let first = conversations.iter().map(|c| c.id).min();
+        let running =
+            self.state.conversations.values().any(|s| {
+                s.conversation.flow == id && s.subagents.shown(s.status) == Status::Running
+            });
+        let until = (!running).then_some(flow.updated_at);
         let visits = Visits::of(flow, conversations.into_iter());
         let (project, bindings) = (flow.project, Arc::clone(&self.state.bindings));
         let asked = self.state.touched_asked.entry(id).or_default();
@@ -161,7 +169,8 @@ impl Core {
             let since = first
                 .and_then(|c| storage.entries(c).ok())
                 .and_then(|entries| entries.first().map(|e| e.at));
-            let touched = read(&*git, &w, (&bindings, project), &visits, since);
+            let during = since.map(|since| (since, until));
+            let touched = read(&*git, &w, (&bindings, project), &visits, during);
             let _ = tx.send(Internal::Touched(id, asked, touched));
         });
     }

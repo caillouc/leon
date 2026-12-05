@@ -131,9 +131,9 @@ impl Git for FakeGit {
     fn commits_since(&self, dir: &Path, _day: leon_domain::Day) -> Option<u32> {
         (dir == Path::new("/code/api")).then_some(3)
     }
-    /// Only worktrees have changes since any time: 2 commits and a file not
-    /// committed.
-    fn changed_since(&self, dir: &Path, _since: i64) -> Option<(u32, bool)> {
+    /// Only worktrees have changes while any flow ran: 2 commits and a
+    /// file not committed.
+    fn changed_during(&self, dir: &Path, _during: (i64, Option<i64>)) -> Option<(u32, bool)> {
         self.working_tree(dir)?;
         let worktree = !self.is_main_checkout(dir);
         Some((if worktree { 2 } else { 0 }, worktree))
