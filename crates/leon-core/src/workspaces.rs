@@ -13,13 +13,14 @@ use crate::app::{Core, blocking};
 use crate::intent::MemberChange;
 use crate::repo::Internal;
 
-/// A folder the user added as a member, with what git says of it: the
-/// working tree holding it and that tree's repository address.
+/// A folder the user added as a member, with what git says of it: its
+/// folder in the working tree holding it, as git names it, and that
+/// tree's repository address.
 #[derive(Debug)]
 pub(crate) struct Found {
     workspace: ProjectId,
     dir: PathBuf,
-    root: Option<PathBuf>,
+    folder: Option<String>,
     repository: Option<String>,
 }
 
@@ -234,8 +235,8 @@ impl Core {
                 .and_then(|url| repo_address(&url));
             let found = Found {
                 workspace,
+                folder: git.folder_in_tree(&dir),
                 dir,
-                root,
                 repository,
             };
             let _ = tx.send(Internal::Member(Box::new(found)));
@@ -252,12 +253,12 @@ impl Core {
             .dir
             .file_name()
             .map_or_else(|| "member".to_owned(), |n| n.to_string_lossy().into_owned());
-        let member = Member::of_folder(
-            free_name(&w.members, &wanted),
-            &found.dir,
-            found.root.as_deref(),
-            found.repository,
-        );
+        let member = Member {
+            name: free_name(&w.members, &wanted),
+            repository: found.repository,
+            folder: found.folder,
+            ..Member::default()
+        };
         let mut members = w.members.clone();
         members.push(member.clone());
         if self.write_members(found.workspace, members) {

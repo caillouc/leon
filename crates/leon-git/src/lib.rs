@@ -131,6 +131,12 @@ impl Git for GitCli {
         git_line((self.path)(), dir, &args).ok()?.parse().ok()
     }
 
+    fn folder_in_tree(&self, dir: &Path) -> Option<String> {
+        let prefix = git_line((self.path)(), dir, &["rev-parse", "--show-prefix"]).ok()?;
+        let folder = prefix.trim_end_matches('/');
+        (!folder.is_empty()).then(|| folder.to_owned())
+    }
+
     fn changed_during(&self, dir: &Path, during: (i64, Option<i64>)) -> Option<(u32, bool)> {
         changed::changed_during((self.path)(), dir, during)
     }
@@ -279,6 +285,45 @@ mod commits_tests {
         assert_eq!(git.commits_since(repo, day), Some(2));
         let outside = tempfile::tempdir().unwrap();
         assert_eq!(git.commits_since(outside.path(), day), None);
+    }
+
+    /// A folder's place in its working tree as git names it, also when it
+    /// is reached through a link (git 2.55, run 2026-12-05).
+    #[test]
+    fn a_folder_in_its_working_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("hermes");
+        std::fs::create_dir_all(repo.join("services/worker")).unwrap();
+        assert!(
+            Command::new("git")
+                .args(["init", "--quiet"])
+                .current_dir(&repo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let git = GitCli::default();
+        assert_eq!(git.folder_in_tree(&repo), None);
+        let worker = repo.join("services/worker");
+        assert_eq!(
+            git.folder_in_tree(&worker).as_deref(),
+            Some("services/worker")
+        );
+        let outside = tempfile::tempdir().unwrap();
+        assert_eq!(git.folder_in_tree(outside.path()), None);
+        // Through a link to the repository, where git's own path differs.
+        let linked = dir.path().join("linked");
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(&repo, &linked);
+        #[cfg(windows)]
+        let made = std::os::windows::fs::symlink_dir(&repo, &linked);
+        if made.is_ok() {
+            let through = linked.join("services/worker");
+            assert_eq!(
+                git.folder_in_tree(&through).as_deref(),
+                Some("services/worker")
+            );
+        }
     }
 
     /// Only what happened while the flow ran: a commit before it or after

@@ -718,6 +718,10 @@ pub trait Git: Send + Sync + 'static {
     /// `day` ended, in local time (a profile's age, PW-15); `None` outside
     /// a repository or before its first commit.
     fn commits_since(&self, dir: &Path, day: leon_domain::Day) -> Option<u32>;
+    /// `dir`'s folder in the working tree holding it, `/`-separated, as
+    /// git names it whatever the links on the way; `None` at the tree's
+    /// root or outside a repository (PW-3).
+    fn folder_in_tree(&self, dir: &Path) -> Option<String>;
     /// What changed in `dir` while a flow ran, from `since` to `until`
     /// (Unix milliseconds; `None`: up to now): how many commits of `HEAD`
     /// in that time changed something there, and whether a file there is

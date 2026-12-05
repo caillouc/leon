@@ -131,6 +131,15 @@ impl Git for FakeGit {
     fn commits_since(&self, dir: &Path, _day: leon_domain::Day) -> Option<u32> {
         (dir == Path::new("/code/api")).then_some(3)
     }
+    /// From the fake working tree's root.
+    fn folder_in_tree(&self, dir: &Path) -> Option<String> {
+        let inside = dir.strip_prefix(self.working_tree(dir)?).ok()?;
+        let parts: Vec<_> = inside
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect();
+        (!parts.is_empty()).then(|| parts.join("/"))
+    }
     /// Only worktrees have changes while any flow ran: 2 commits and a
     /// file not committed.
     fn changed_during(&self, dir: &Path, _during: (i64, Option<i64>)) -> Option<(u32, bool)> {

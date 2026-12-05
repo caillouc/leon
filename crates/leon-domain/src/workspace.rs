@@ -77,33 +77,6 @@ pub fn folder_of<'a>((bindings, id): (&'a [Binding], ProjectId), name: &str) -> 
 }
 
 impl Member {
-    /// A member for folder `dir`, inside the checkout at `root` of the
-    /// repository at `repository` when it is in one (`root`, `repository`),
-    /// called `name`.
-    pub fn of_folder(
-        name: String,
-        dir: &Path,
-        root: Option<&Path>,
-        repository: Option<String>,
-    ) -> Self {
-        let folder = root
-            .and_then(|root| dir.strip_prefix(root).ok())
-            .map(|inside| {
-                inside
-                    .components()
-                    .map(|c| c.as_os_str().to_string_lossy())
-                    .collect::<Vec<_>>()
-                    .join("/")
-            })
-            .filter(|f| !f.is_empty());
-        Self {
-            name,
-            repository,
-            folder,
-            ..Self::default()
-        }
-    }
-
     /// Its folder in a checkout of its repository at `root`.
     pub fn in_checkout(&self, root: &Path) -> PathBuf {
         let mut dir = root.to_owned();
@@ -262,19 +235,17 @@ mod tests {
     }
 
     #[test]
-    fn a_member_s_folder_is_kept_inside_its_repository() {
+    fn a_member_s_folder_is_found_in_a_checkout() {
         let root = Path::new("/src/hermes");
-        let cases = [
-            ("/src/hermes", Some(root), None),
-            ("/src/hermes/apps/worker", Some(root), Some("apps/worker")),
-            ("/elsewhere/notes", None, None),
-        ];
-        for (dir, root, folder) in cases {
-            let m = Member::of_folder("m".into(), Path::new(dir), root, None);
-            assert_eq!(m.folder.as_deref(), folder, "{dir}");
-            if let Some(root) = root {
-                assert_eq!(m.in_checkout(root), Path::new(dir), "{dir}");
-            }
+        for (folder, dir) in [
+            (None, "/src/hermes"),
+            (Some("apps/worker"), "/src/hermes/apps/worker"),
+        ] {
+            let m = Member {
+                folder: folder.map(Into::into),
+                ..member("m", None, None)
+            };
+            assert_eq!(m.in_checkout(root), Path::new(dir), "{dir}");
         }
     }
 

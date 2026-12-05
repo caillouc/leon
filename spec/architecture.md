@@ -631,8 +631,10 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   project's `origin`
   (`leon_domain::bind_by_origin`, never by name). The user adds, edits,
   removes and binds members with `Intent::Member` (`MemberChange`); a
-  folder added is read in a job (its working tree and that tree's
-  `origin`). Removing a project unbinds it, in the store's same
+  folder added is read in a job (its folder in its working tree as git
+  names it, `Git::folder_in_tree`, `git rev-parse --show-prefix`, so links
+  and short names on the way do not matter, git 2.55, 2026-12-05; and that
+  tree's `origin`). Removing a project unbinds it, in the store's same
   transaction: its own members, and every member bound to its folder or a
   folder in it.
 - The page (PW-15, PW-4) is `Screen::ProjectWorkspace`, a place of NAV-12,
