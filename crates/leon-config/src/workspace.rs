@@ -110,6 +110,10 @@ impl WorkspaceFiles for WorkspaceToml {
         write_atomic(&path, text.as_bytes())
             .map_err(|e| PortError::new("writing a file", format!("{file}: {e}")))
     }
+
+    fn rename_profile(&self, folder: &Path, from: &str, to: &str) -> Result<(), PortError> {
+        crate::known::rename_profile(folder, from, to)
+    }
 }
 
 /// The `AGENTS.md` a new Project workspace starts with: what the folder is

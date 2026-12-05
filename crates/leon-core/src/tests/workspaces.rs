@@ -80,9 +80,12 @@ impl WorkspaceFiles for FakeFiles {
             .cloned()
             .ok_or_else(|| PortError::new("reading a file", file))
     }
-    /// A profile read back as its item, else a skill's file.
+    /// An item read back as itself, else a skill's file.
     fn write_text(&self, folder: &Path, file: &str, text: &str) -> Result<(), PortError> {
-        if file.starts_with("projects/") {
+        let item = leon_domain::ItemKind::ALL
+            .iter()
+            .any(|k| file.starts_with(&format!("{}/", k.folder())));
+        if item {
             let item = leon_domain::Item::parse(file, text)
                 .map_err(|e| PortError::new("writing a file", e))?;
             return self.write_item(folder, &item);
@@ -91,6 +94,23 @@ impl WorkspaceFiles for FakeFiles {
             .lock()
             .unwrap()
             .insert((folder.to_owned(), file.to_owned()), text.to_owned());
+        Ok(())
+    }
+    /// The profile's item takes its new file; refused over one there.
+    fn rename_profile(&self, folder: &Path, from: &str, to: &str) -> Result<(), PortError> {
+        let mut files = self.files.lock().unwrap();
+        let Some(Ok(w)) = files.get_mut(folder) else {
+            return Err(PortError::new("renaming a profile", "no shared file"));
+        };
+        if w.items.iter().any(|i| i.file == to) {
+            return Err(PortError::new(
+                "renaming a profile",
+                format!("{to} exists already"),
+            ));
+        }
+        for item in w.items.iter_mut().filter(|i| i.file == from) {
+            item.file = to.to_owned();
+        }
         Ok(())
     }
 }

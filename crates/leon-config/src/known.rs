@@ -76,17 +76,17 @@ pub(crate) fn remove_item(folder: &Path, file: &str) -> Result<(), PortError> {
 }
 
 /// The file on disk of `file` of `folder` whose text Leon edits a line of:
-/// a profile (`projects/<name>.md`) or a Markdown file under
-/// `.agents/skills/`. Links are followed, so a linked file is written
-/// through, never replaced; one that resolves outside the folder is
-/// refused (PW-14).
+/// an item (`projects/<name>.md`, `lessons/….md`…) or a Markdown file
+/// under `.agents/skills/`. Links are followed, so a linked file is
+/// written through, never replaced; one that resolves outside the folder
+/// is refused (PW-14, PW-3).
 pub(crate) fn text_path(folder: &Path, file: &str) -> Result<PathBuf, PortError> {
     let fail = |why: String| PortError::new("a Project workspace's file", format!("{file}: {why}"));
     let skill = file
         .strip_prefix(SKILLS)
         .is_some_and(|rest| is_markdown(Path::new(rest)) && !is_machine_path(rest));
-    if !skill && !in_folder(file, ItemKind::Profile.folder()) {
-        return Err(fail(format!("not a profile nor a file of {SKILLS}")));
+    if !skill && !ItemKind::ALL.iter().any(|k| in_folder(file, k.folder())) {
+        return Err(fail(format!("not a file of what it knows nor of {SKILLS}")));
     }
     let root = folder.canonicalize().map_err(|e| fail(e.to_string()))?;
     let real = path(folder, file)
@@ -99,6 +99,25 @@ pub(crate) fn text_path(folder: &Path, file: &str) -> Result<PathBuf, PortError>
             "it resolves outside the Project workspace's folder; Leon writes only in it".to_owned(),
         ))
     }
+}
+
+/// Renames profile `from` of `folder` to `to`, both `projects/<name>.md`;
+/// refused when `to` exists. A link is renamed itself, still pointing
+/// where it did (PW-3).
+pub(crate) fn rename_profile(folder: &Path, from: &str, to: &str) -> Result<(), PortError> {
+    let fail = |why: &dyn std::fmt::Display| {
+        PortError::new("renaming a profile", format!("{from} to {to}: {why}"))
+    };
+    let profiles = ItemKind::Profile.folder();
+    if !in_folder(to, profiles) || !in_folder(from, profiles) {
+        return Err(fail(&format!("not a file of {profiles}/")));
+    }
+    text_path(folder, from)?;
+    let target = path(folder, to);
+    if std::fs::symlink_metadata(&target).is_ok() {
+        return Err(fail(&format!("{to} exists already")));
+    }
+    std::fs::rename(path(folder, from), target).map_err(|e| fail(&e))
 }
 
 /// Whether `file` is a Markdown file right in `kind_folder`.
@@ -312,7 +331,7 @@ mod tests {
             "AGENTS.md",
             ".agents/skills/../../AGENTS.md",
             ".agents/skills/a.txt",
-            "lessons/a.md",
+            "notes/a.md",
             "projects/../AGENTS.md",
         ] {
             assert!(
@@ -321,6 +340,41 @@ mod tests {
             );
             assert!(WorkspaceToml.read_text(dir.path(), bad).is_err(), "{bad}");
         }
+    }
+
+    /// A profile is renamed in `projects/`, never over one that exists, and
+    /// nothing else is renamed (PW-3).
+    #[test]
+    fn a_profile_is_renamed_only_to_a_free_name() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("projects")).unwrap();
+        std::fs::write(dir.path().join("projects/atlas.md"), "atlas\r\n").unwrap();
+        std::fs::write(dir.path().join("projects/stats.md"), "stats").unwrap();
+        let refused = WorkspaceToml
+            .rename_profile(dir.path(), "projects/atlas.md", "projects/stats.md")
+            .unwrap_err();
+        assert!(refused.to_string().contains("exists already"), "{refused}");
+        for (from, to) in [
+            ("projects/atlas.md", "lessons/atlas.md"),
+            ("projects/atlas.md", "projects/../atlas.md"),
+        ] {
+            assert!(
+                WorkspaceToml.rename_profile(dir.path(), from, to).is_err(),
+                "{to}"
+            );
+        }
+        WorkspaceToml
+            .rename_profile(dir.path(), "projects/atlas.md", "projects/results.md")
+            .unwrap();
+        assert!(!dir.path().join("projects/atlas.md").exists());
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("projects/results.md")).unwrap(),
+            "atlas\r\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("projects/stats.md")).unwrap(),
+            "stats"
+        );
     }
 
     /// A link to a file, made where the system lets this run make one:

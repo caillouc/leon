@@ -172,6 +172,46 @@ impl Item {
     pub fn is_kept(&self) -> bool {
         self.status.as_deref().is_none_or(|s| s == "kept")
     }
+
+    /// Whether its `about` names member `name`, alone or in a list.
+    pub fn is_about(&self, name: &str) -> bool {
+        self.about
+            .as_deref()
+            .is_some_and(|about| about.split(',').any(|a| a.trim() == name))
+    }
+}
+
+/// Item `text` with member `old` named `new` in its header's `about`, alone
+/// or in a list, the rest byte for byte; `None` when it does not name
+/// `old` (PW-3).
+pub fn rename_about(text: &str, old: &str, new: &str) -> Option<String> {
+    let mut lines: Vec<String> = text.split_inclusive('\n').map(str::to_owned).collect();
+    if lines.first().map(|l| l.trim_end()) != Some("---") {
+        return None;
+    }
+    let end = lines.iter().skip(1).position(|l| l.trim_end() == "---")? + 1;
+    let at = (1..end).find(|&i| lines[i].starts_with("about:"))?;
+    let mut changed = false;
+    // Its value: the rest of its line, then the lines set in under it.
+    let mut i = at;
+    while i < end && (i == at || lines[i].starts_with([' ', '\t'])) {
+        let line = lines[i].clone();
+        let (head, value) = line.split_at(if i == at { "about:".len() } else { 0 });
+        let renamed: Vec<String> = value
+            .split(',')
+            .map(|part| {
+                if part.trim() == old {
+                    changed = true;
+                    part.replacen(old, new, 1)
+                } else {
+                    part.to_owned()
+                }
+            })
+            .collect();
+        lines[i] = format!("{head}{}", renamed.join(","));
+        i += 1;
+    }
+    changed.then(|| lines.concat())
 }
 
 /// `key: value` in a header; a value of several lines as a literal block.
@@ -228,7 +268,7 @@ pub fn item_file(kind: ItemKind, day: Day, title: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Item, ItemKind, item_file, profile_file};
+    use super::{Item, ItemKind, item_file, profile_file, rename_about};
     use crate::Day;
 
     #[test]
@@ -303,6 +343,36 @@ mod tests {
         for (file, text, why) in cases {
             let error = Item::parse(file, text).unwrap_err();
             assert!(error.contains(why), "{why}: {error}");
+        }
+    }
+
+    /// A member renamed in an item's `about`, alone, in a list, or on a
+    /// line set in under it; only that name changes, line breaks and all
+    /// (PW-3).
+    #[test]
+    fn a_renamed_member_is_renamed_in_about() {
+        let cases = [
+            (
+                "---\r\nkind: lesson\r\nabout: atlas\r\n---\r\nA line.\r\n",
+                Some("---\r\nkind: lesson\r\nabout: results\r\n---\r\nA line.\r\n"),
+            ),
+            (
+                "---\nkind: lesson\nabout: hermes, atlas ,core\n---\natlas line.\n",
+                Some("---\nkind: lesson\nabout: hermes, results ,core\n---\natlas line.\n"),
+            ),
+            (
+                "---\nkind: profile\nabout:\n  atlas\nsource: atlas\n---\nA line.\n",
+                Some("---\nkind: profile\nabout:\n  results\nsource: atlas\n---\nA line.\n"),
+            ),
+            ("---\nkind: lesson\nabout: atlases\n---\nA line.\n", None),
+            ("---\nkind: lesson\n---\nabout: atlas\n", None),
+        ];
+        for (text, renamed) in cases {
+            assert_eq!(
+                rename_about(text, "atlas", "results").as_deref(),
+                renamed,
+                "{text:?}"
+            );
         }
     }
 }

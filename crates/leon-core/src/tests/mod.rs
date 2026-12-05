@@ -192,6 +192,18 @@ impl Storage for FakeStorage {
         }
         Ok(())
     }
+    fn move_noted(
+        &self,
+        id: leon_domain::NotedId,
+        file: &str,
+        text: Option<&str>,
+    ) -> Result<(), PortError> {
+        for n in self.noted.lock().unwrap().iter_mut().filter(|n| n.id == id) {
+            file.clone_into(&mut n.file);
+            n.text = text.map(str::to_owned);
+        }
+        Ok(())
+    }
     fn set_todo_done(&self, id: leon_domain::TodoId, done: bool) -> Result<(), PortError> {
         for todo in self.todos.lock().unwrap().iter_mut().filter(|t| t.id == id) {
             todo.done = done;

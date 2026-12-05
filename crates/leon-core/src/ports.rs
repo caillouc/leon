@@ -122,6 +122,14 @@ pub trait Storage: Send + Sync + 'static {
     fn add_noted(&self, noted: leon_domain::Noted) -> Result<leon_domain::Noted, PortError>;
     /// Marks what a flow noted undone (PW-14).
     fn set_undone(&self, id: leon_domain::NotedId) -> Result<(), PortError>;
+    /// What a flow noted is now kept in `file`, Leon's own file of it now
+    /// `text` (a member renamed, PW-3).
+    fn move_noted(
+        &self,
+        id: leon_domain::NotedId,
+        file: &str,
+        text: Option<&str>,
+    ) -> Result<(), PortError>;
     /// The game's best streak of flags (GAME-1); 0 before the first.
     fn game_best(&self) -> Result<u32, PortError>;
     /// Keeps `best` as the game's best streak.
@@ -308,13 +316,16 @@ pub trait WorkspaceFiles: Send + Sync + 'static {
     /// is gone already (PW-14).
     fn remove_item(&self, folder: &Path, file: &str) -> Result<(), PortError>;
     /// The text, byte for byte, of file `file` of the Project workspace in
-    /// `folder`, `/`-separated from it: a profile (`projects/<name>.md`) or
-    /// a skill's file under `.agents/skills/`; refused when it resolves
-    /// outside the folder (PW-14).
+    /// `folder`, `/`-separated from it: an item (`projects/<name>.md`,
+    /// `lessons/….md`…) or a skill's file under `.agents/skills/`; refused
+    /// when it resolves outside the folder (PW-14, PW-3).
     fn read_text(&self, folder: &Path, file: &str) -> Result<String, PortError>;
     /// Writes `text` whole in that file, through a link to it, never in
     /// its place.
     fn write_text(&self, folder: &Path, file: &str, text: &str) -> Result<(), PortError>;
+    /// Renames profile `from` to `to` (`projects/<name>.md`), refused when
+    /// `to` exists (a member renamed, PW-3).
+    fn rename_profile(&self, folder: &Path, from: &str, to: &str) -> Result<(), PortError>;
 }
 
 /// Where agent definitions come from (EXT-1, P3).

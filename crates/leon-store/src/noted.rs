@@ -74,6 +74,21 @@ pub(crate) fn set_undone(conn: &Connection, id: NotedId) -> Result<(), PortError
         .map_err(err("undoing what a flow noted"))
 }
 
+/// What a flow noted is now kept in `file`, Leon's own file of it `text`.
+pub(crate) fn move_noted(
+    conn: &Connection,
+    id: NotedId,
+    file: &str,
+    text: Option<&str>,
+) -> Result<(), PortError> {
+    conn.execute(
+        "UPDATE noted SET file = ?2, text = ?3 WHERE id = ?1",
+        params![id.0, file, text],
+    )
+    .map(|_| ())
+    .map_err(err("moving what a flow noted"))
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -121,6 +136,14 @@ mod tests {
             .add_noted(noted(other.id, NoteKind::Record, "records/b.md", None))
             .unwrap();
         store.set_undone(lesson.id).unwrap();
+        // Its member renamed: the profile's new file.
+        store
+            .move_noted(fact.id, "projects/results.md", None)
+            .unwrap();
+        let fact = Noted {
+            file: "projects/results.md".into(),
+            ..fact
+        };
         let all = store.noted().unwrap();
         assert_eq!(all.len(), 3);
         assert_eq!(

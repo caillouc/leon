@@ -290,6 +290,107 @@ async fn undo_leaves_what_changed_since() {
     assert!(h.storage.noted.lock().unwrap().iter().all(|n| !n.undone));
 }
 
+/// A member renamed: its profile and the items about it follow, so the
+/// map and its view still give them; what its flow noted before is still
+/// undone; a name a profile has already is refused, nothing renamed
+/// (PW-3).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_renamed_member_takes_its_profile_and_what_is_known() {
+    let (h, league, files) = league().await;
+    flow_in(&h, league, BackendKind::ClaudeCode, 1).await;
+    for n in [
+        note(NoteKind::Fact, "It listens on 8080.", Some("atlas")),
+        note(NoteKind::Lesson, "Run make sync first.", Some("atlas")),
+    ] {
+        call(&h, caller(&h, 0), AppToolCall::Remember(n))
+            .await
+            .unwrap();
+    }
+    let s = until(&h.core, "two noted", |s| s.noted.len() == 2).await;
+    let atlas = s.workspaces[&league].members[0].clone();
+    let rename = |from: &str, member: leon_domain::Member| {
+        Intent::Member(
+            league,
+            crate::MemberChange::Edit {
+                name: from.into(),
+                member,
+            },
+        )
+    };
+    h.core.send(rename(
+        "atlas",
+        leon_domain::Member {
+            name: "scores".into(),
+            ..atlas
+        },
+    ));
+    let s = until(&h.core, "renamed", |s| {
+        s.workspaces[&league].profile("scores").is_some()
+    })
+    .await;
+    let w = &s.workspaces[&league];
+    assert!(w.profile("atlas").is_none());
+    assert!(w.items.iter().all(|i| !i.is_about("atlas")));
+    let profile = w.profile("scores").unwrap();
+    assert_eq!(profile.about.as_deref(), Some("scores"));
+    assert!(profile.detail.contains("It listens on 8080."));
+    assert_eq!(s.noted[0].file, "projects/scores.md");
+    // The map and its view give its profile and its lessons.
+    let here = (s.bindings.as_slice(), league);
+    let given = crate::given::map("League", w, here).text;
+    assert!(
+        given.contains("scores  /code/api  Match results API."),
+        "{given}"
+    );
+    let scores = w.members.iter().find(|m| m.name == "scores").unwrap();
+    let view = crate::given::member_view("League", w, scores, Path::new("/docs/league")).text;
+    assert!(
+        view.contains("Start the local database before the tests."),
+        "{view}"
+    );
+    assert!(view.contains("Run make sync first."), "{view}");
+
+    // Undone after the rename, both go.
+    let before_undo: Vec<_> = s.noted.iter().map(|n| n.id).collect();
+    // A profile with no member, then the undo reads the folder again.
+    let zeus =
+        leon_domain::Item::parse("projects/zeus.md", "---\nkind: profile\n---\nZeus.\n").unwrap();
+    files.write_item(Path::new("/docs/league"), &zeus).unwrap();
+    for id in before_undo {
+        h.core.send(Intent::UndoNoted(id));
+    }
+    let s = until(&h.core, "undone", |s| s.noted.iter().all(|n| n.undone)).await;
+    let w = &s.workspaces[&league];
+    assert!(!w.profile("scores").unwrap().detail.contains("8080"));
+    assert!(w.items.iter().all(|i| i.line != "Run make sync first."));
+
+    // A name a profile has already: refused, nothing renamed.
+    let stats = w.members[2].clone();
+    h.core.send(rename(
+        "stats",
+        leon_domain::Member {
+            name: "zeus".into(),
+            ..stats
+        },
+    ));
+    let s = until(&h.core, "refused", |s| {
+        s.flash
+            .as_ref()
+            .is_some_and(|(_, f)| f.contains("projects/zeus.md exists already"))
+    })
+    .await;
+    let w = &s.workspaces[&league];
+    assert_eq!(w.members[2].name, "stats");
+    assert_eq!(
+        league_files(&files)
+            .items
+            .iter()
+            .filter(|i| i.file == "projects/zeus.md")
+            .count(),
+        1
+    );
+}
+
 /// A refusal reaches the agent and keeps nothing.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refused_note_keeps_nothing() {

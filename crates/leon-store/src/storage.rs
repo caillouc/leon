@@ -252,6 +252,15 @@ impl Storage for Store {
         crate::noted::set_undone(&self.lock(), id)
     }
 
+    fn move_noted(
+        &self,
+        id: leon_domain::NotedId,
+        file: &str,
+        text: Option<&str>,
+    ) -> Result<(), PortError> {
+        crate::noted::move_noted(&self.lock(), id, file, text)
+    }
+
     fn set_project_collapsed(&self, id: ProjectId, collapsed: bool) -> Result<(), PortError> {
         self.lock()
             .execute(

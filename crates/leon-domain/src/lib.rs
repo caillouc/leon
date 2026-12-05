@@ -59,7 +59,7 @@ pub use host::{
     Host, Repository, address_of, clone_folder, known_repo, named_gitlab, repo_address,
     repo_of_address, repo_of_remote, repo_path,
 };
-pub use known::{Item, ItemKind, item_file, profile_file};
+pub use known::{Item, ItemKind, item_file, profile_file, rename_about};
 pub use limits::{LimitWindow, PlanUsage, window_name, with_model_windows};
 pub use mcp::{McpServer, mcp_servers_map, split_command};
 pub use merge_rail::{LinkAfter, Rail, RailState, RailStep, Refused, merge_rail, set_after};

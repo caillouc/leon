@@ -634,7 +634,16 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   without asking each member not bound yet whose repository is a
   project's `origin`
   (`leon_domain::bind_by_origin`, never by name). The user adds, edits,
-  removes and binds members with `Intent::Member` (`MemberChange`); a
+  removes and binds members with `Intent::Member` (`MemberChange`). A
+  member renamed takes its profile and what is known about it
+  (`workspaces/rename.rs`, I50): `projects/<old>.md` becomes
+  `projects/<new>.md` (`WorkspaceFiles::rename_profile`, never over a file
+  there: then nothing is renamed and the member keeps its name), each
+  item whose header is about it names it anew
+  (`leon_domain::rename_about`, only that header line changes, through
+  `read_text`/`write_text`), and its flows' `noted` rows follow
+  (`Storage::move_noted`: the profile's new file, Leon's own file's text
+  renamed the same way), so Undo still works; no git command. A
   folder added is read in a job (its folder in its working tree as git
   names it, `Git::folder_in_tree`, `git rev-parse --show-prefix`, so links
   and short names on the way do not matter, git 2.55, 2026-12-05; and that

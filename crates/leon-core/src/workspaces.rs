@@ -4,6 +4,7 @@
 //! (HOST-4) or by the user.
 
 pub(crate) mod read;
+mod rename;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -172,6 +173,8 @@ impl Core {
             Some(format!("A member's name has no / or \\: {}", member.name))
         } else if member.name != name && w.members.iter().any(|m| m.name == member.name) {
             Some(format!("A member is called {} already", member.name))
+        } else if member.name != name {
+            self.profile_clash(workspace, &member.name)
         } else {
             None
         };
@@ -193,10 +196,12 @@ impl Core {
         if let Some(folder) = folder {
             self.bind(Binding {
                 workspace,
-                member: member.name,
+                member: member.name.clone(),
                 folder,
             });
         }
+        // Its profile and what is known about it follow (PW-3).
+        self.rename_member_files(workspace, name, &member.name);
     }
 
     /// The user takes member `name` out of `workspace`.
