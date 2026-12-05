@@ -464,14 +464,19 @@ impl Core {
             Intent::AddTool(server) => self.add_tool(server),
             Intent::RemoveTool(name) => self.remove_tool(&name),
             Intent::SaveSettings(settings) => self.save_settings(settings),
-            Intent::RequestCopilotReview(_)
-            | Intent::Approve(_)
-            | Intent::Comment(..)
-            | Intent::SetDraft(..)
-            | Intent::ReplyToThread { .. }
-            | Intent::ResolveThread { .. }
-            | Intent::RefreshRepositories
-            | Intent::AddRepositories { .. } => self.on_host(intent),
+            Intent::RequestCopilotReview(item) => self.request_review(item),
+            Intent::Approve(item) => self.approve(item),
+            Intent::Comment(item, body) => self.comment(item, body),
+            Intent::SetDraft(item, draft) => self.set_draft(item, draft),
+            Intent::ReplyToThread {
+                pr,
+                thread,
+                body,
+                resolve,
+            } => self.reply_to_thread(pr, thread, body, resolve),
+            Intent::ResolveThread { pr, thread } => self.resolve_thread(pr, thread),
+            Intent::RefreshRepositories => self.refresh_repositories(),
+            Intent::AddRepositories { repos, parent } => self.add_repositories(repos, &parent),
             Intent::ShowDetail(item) => self.show_detail(item),
             Intent::ShowPrDiff(item) => self.show_pr_diff(item),
         }

@@ -178,9 +178,10 @@ impl GhRef {
                 .split_once('/')
                 .is_some_and(|(_, path)| path.eq_ignore_ascii_case(repo))
         });
+        // A known repository first: a group may hold a dot (`my.org/…`).
         let repo = match known {
-            _ if qualified => repo.to_owned(),
             Some(known) => (*known).to_owned(),
+            None if qualified => repo.to_owned(),
             None if kind == GhKind::PullRequest || parts >= 3 => format!("gitlab.com/{repo}"),
             None => return None,
         };
@@ -494,7 +495,11 @@ mod tests {
     #[test]
     fn agents_name_gitlab_items_by_reference() {
         use super::GhRef;
-        let known = ["gitlab.example.com/team/api", "gitlab.com/acme/web"];
+        let known = [
+            "gitlab.example.com/team/api",
+            "gitlab.com/acme/web",
+            "gitlab.com/my.org/team/app",
+        ];
         let cases = [
             // Written as Leon does: its host first.
             (
@@ -519,6 +524,11 @@ mod tests {
             (
                 "group/sub/repo#12",
                 Some(GhRef::issue("gitlab.com/group/sub/repo", 12)),
+            ),
+            // A group with a dot, known: not read as a host.
+            (
+                "my.org/team/app!12",
+                Some(GhRef::pull_request("gitlab.com/my.org/team/app", 12)),
             ),
             // `owner/name#12` alone: GitHub's issue or pull request, unknown.
             ("owner/name#12", None),

@@ -21,8 +21,8 @@
             "labels": {
               "nodes": [
                 {
-                  "title": "codex",
-                  "color": "#6699cc"
+                  "title": "backend",
+                  "color": "#428bca"
                 }
               ]
             },
@@ -34,8 +34,8 @@
               "nodes": []
             },
             "diffStatsSummary": {
-              "additions": 8,
-              "deletions": 8
+              "additions": 11,
+              "deletions": 9
             },
             "description": "What it changes, and why.",
             "discussions": {
@@ -55,7 +55,7 @@
                         "author": {
                           "username": "dev-b"
                         },
-                        "createdAt": "2026-09-09T10:45:34Z",
+                        "createdAt": "2026-03-01T10:50:00Z",
                         "position": null
                       }
                     ]
@@ -77,7 +77,7 @@
                         "author": {
                           "username": "dev-b"
                         },
-                        "createdAt": "2026-09-15T20:47:23Z",
+                        "createdAt": "2026-03-02T09:00:00Z",
                         "position": null
                       }
                     ]

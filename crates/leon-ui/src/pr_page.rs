@@ -454,13 +454,22 @@ impl Workspace {
             .snapshot
             .acting
             .contains(&Acting::Approve(item.clone()));
+        let approved = self.snapshot.approved.contains(item);
         let item = item.clone();
         button(
             "mr-approve",
-            if approving { "Approving…" } else { "Approve" },
-            cx.listener(move |this, _, _, _| this.act(Intent::Approve(item.clone()))),
+            match (approving, approved) {
+                (true, _) => "Approving…",
+                (false, true) => "Approved",
+                (false, false) => "Approve",
+            },
+            cx.listener(move |this, _, _, _| {
+                if !approved {
+                    this.act(Intent::Approve(item.clone()));
+                }
+            }),
         )
-        .when(approving, |b| b.opacity(0.6))
+        .when(approving || approved, |b| b.opacity(0.6))
         .into_any_element()
     }
 

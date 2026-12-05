@@ -51,7 +51,7 @@ fn recorded_branch_merge_request() {
         threads: vec![],
         author: "dev-b".into(),
         closes: vec![],
-        lines: Some((25_546, 59)),
+        lines: Some((38, 19)),
         conflicts: false,
     };
     assert_eq!(mr, expected);
@@ -71,8 +71,8 @@ fn recorded_labels_keep_their_colour() {
     assert_eq!(
         mr.labels,
         [Label {
-            name: "codex".into(),
-            color: "6699cc".into(),
+            name: "backend".into(),
+            color: "428bca".into(),
         }]
     );
     assert_eq!((mr.state, mr.checks_state()), (PrState::Open, None));
@@ -104,7 +104,7 @@ fn recorded_merge_request_with_open_threads() {
         comments: vec![Comment {
             author: "dev-b".into(),
             body: format!("Comment {n}.1 on this line."),
-            at: at("2024-02-26T20:14:53Z"),
+            at: at("2026-03-01T10:30:00Z"),
         }],
         code: vec![],
     };
@@ -146,7 +146,7 @@ fn recorded_my_merge_requests() {
     assert_eq!(approved.approved_by, ["dev-b"]);
     assert_eq!(approved.rollup, Some(CheckState::Skipped));
     assert!(mrs[5].conflicts);
-    assert_eq!(mrs[3].labels[0].name, "codex");
+    assert_eq!(mrs[3].labels[0].name, "backend");
 }
 
 #[test]
@@ -173,14 +173,14 @@ fn recorded_issue() {
     let expected = Issue {
         repo: format!("{HOST}/acme/repo-7"),
         number: 6,
-        title: "Show the image link in the overview".into(),
+        title: "Issue 6".into(),
         url: format!("https://{HOST}/acme/repo-7/-/work_items/6"),
         closed: false,
         labels: vec![Label {
-            name: "Done".into(),
-            color: "c21e56".into(),
+            name: "ready".into(),
+            color: "5cb85c".into(),
         }],
-        updated_at: at("2022-11-12T01:51:13Z"),
+        updated_at: at("2026-03-01T09:30:00Z"),
         status: None,
         priority: None,
         milestone: None,
@@ -199,7 +199,7 @@ fn recorded_my_issues() {
     let repo = format!("{HOST}/acme/repo-7");
     assert_eq!(numbers, [4, 3, 2, 1].map(|n| (repo.clone(), n)));
     assert_eq!(issues[0].assignees, ["dev-b"]);
-    assert_eq!(issues[0].labels[0].color, "c21e56");
+    assert_eq!(issues[0].labels[0].color, "5cb85c");
 }
 
 /// Shapes no recorded item had: a milestone, comments, issues closed.

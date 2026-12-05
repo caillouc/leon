@@ -100,6 +100,8 @@ struct FakeGitLab {
     cloned: Mutex<Vec<(String, PathBuf)>>,
     /// The git a clone leaves its folder's `origin` in, when a test reads it.
     git: Option<Arc<repo::FakeGit>>,
+    /// A branch's pipeline cannot be read.
+    checks_fail: std::sync::atomic::AtomicBool,
 }
 
 const LAB: &str = "gitlab.com/acme/lab";
@@ -154,6 +156,9 @@ impl GitHub for FakeGitLab {
         branch: &str,
     ) -> Result<Vec<Check>, PortError> {
         assert_eq!((repo, branch), (Some(LAB), "main"));
+        if self.checks_fail.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(PortError::new("reading the branch's pipeline", "offline"));
+        }
         Ok(vec![Check {
             name: "test".into(),
             state: CheckState::Pending,
@@ -319,6 +324,8 @@ async fn gitlab_works_without_the_github_cli() {
     })
     .await;
     assert_eq!(*gitlab.approved.lock().unwrap(), [(LAB.to_owned(), 3)]);
+    // Shown approved at once, not at GitLab's next read (GL-2).
+    assert!(core.snapshot().approved.contains(&item));
 
     // A Copilot review is GitHub's alone: GitLab is never asked.
     core.send(Intent::RequestCopilotReview(item));
@@ -733,4 +740,20 @@ async fn two_repositories_into_one_folder_are_refused_before_cloning() {
         .map(|(r, _)| r.clone())
         .collect();
     assert_eq!(cloned, [NEW]);
+}
+
+/// A branch's checks that cannot be read again are forgotten, never shown
+/// under a branch they are not of (HOST-5).
+#[tokio::test(flavor = "multi_thread")]
+async fn branch_checks_that_cannot_be_read_again_are_forgotten() {
+    let (h, gitlab) = lab();
+    flow_in(&h, 2).await;
+    let dir = Path::new("/code/lab-main");
+    until(&h.core, "pipeline", |s| s.branch_checks.contains_key(dir)).await;
+    gitlab
+        .checks_fail
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let id = h.core.snapshot().flows[0].flow.id;
+    h.core.send(Intent::View(Some(id)));
+    until(&h.core, "forgotten", |s| !s.branch_checks.contains_key(dir)).await;
 }

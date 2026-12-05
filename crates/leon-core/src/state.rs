@@ -122,6 +122,8 @@ pub(crate) struct State {
     pub repositories_error: Option<String>,
     /// The GitLab hosts `glab` is logged in to (HOST-1).
     pub gitlab_hosts: Arc<Vec<String>>,
+    /// The merge requests the user approved from Leon (GL-2).
+    pub approved: Arc<std::collections::HashSet<GhRef>>,
     /// The repositories being cloned, or whose clone failed (HOST-3).
     pub cloning: Arc<HashMap<String, crate::snapshot::Cloning>>,
     /// The issue or pull request whose details are shown.
@@ -345,6 +347,7 @@ impl State {
         }
     }
 
+    #[allow(clippy::too_many_lines, reason = "one line per field")]
     pub(crate) fn snapshot(&self) -> Snapshot {
         let mut flows: Vec<FlowView> = self
             .flows
@@ -424,6 +427,7 @@ impl State {
             repositories: self.repositories.clone(),
             repositories_error: self.repositories_error.clone(),
             gitlab_hosts: Arc::clone(&self.gitlab_hosts),
+            approved: Arc::clone(&self.approved),
             cloning: Arc::clone(&self.cloning),
             detail: self.detail.clone(),
             pr_diff: self.pr_diff.clone(),

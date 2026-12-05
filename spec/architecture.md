@@ -407,7 +407,9 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   host port, implemented by `leon-github` (`gh`) and `leon-gitlab` (`glab`).
   An action one host alone has is a default method that fails on the
   other: `request_copilot_review`, `latest_release` and `download_release`
-  are GitHub's, `approve` GitLab's (GL-2). The core holds both
+  are GitHub's, `approve` GitLab's (GL-2); a merge request approved from
+  Leon shows "Approved" at once (`Snapshot::approved`), before GitLab is
+  read again. The core holds both
   (`Ports::github`, `Ports::gitlab`) and sends each call to its item's host
   (`crates/leon-core/src/hosts.rs`: `Hosts`).
 - A repository is written `owner/name` on GitHub, as before, and
