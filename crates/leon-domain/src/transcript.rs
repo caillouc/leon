@@ -140,21 +140,6 @@ pub fn talks_with_user(entries: &[TimedEntry]) -> bool {
         .any(|e| matches!(e.entry, Entry::User { .. } | Entry::ForYou { .. }))
 }
 
-/// What a transcript holds, as the flow diagram counts it (FLOW-4): its
-/// messages (the user's, the agent's, other agents') and its tool calls.
-pub fn activity(entries: &[TimedEntry]) -> (usize, usize) {
-    entries
-        .iter()
-        .fold((0, 0), |(messages, tools), e| match e.entry {
-            Entry::Tool { .. } => (messages, tools + 1),
-            Entry::User { .. }
-            | Entry::Agent { .. }
-            | Entry::FromAgent { .. }
-            | Entry::ForYou { .. } => (messages + 1, tools),
-            Entry::Notice { .. } | Entry::Error { .. } | Entry::TurnEnd { .. } => (messages, tools),
-        })
-}
-
 /// A transcript entry with its time (Unix milliseconds).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TimedEntry {

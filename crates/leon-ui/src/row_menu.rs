@@ -1,7 +1,8 @@
 //! Right-click menus: a flow's in the left pane (NAV-3, NAV-4, NAV-8:
 //! rename in place, pin, mark as unread, archive, delete), a project's
-//! (remove it from Leon), and a conversation's on its Flow box (NAV-4: mark
-//! it as unread). Deleting and removing ask first.
+//! (copy its flows' stats, USE-2; remove it from Leon), and a
+//! conversation's on its Flow box (NAV-4: mark it as unread). Deleting and
+//! removing ask first.
 
 use gpui::{
     AnyElement, Context, IntoElement, PromptLevel, Stateful, Window, anchored, deferred, div,
@@ -28,13 +29,19 @@ impl Workspace {
         let (target, at) = self.row_menu?;
         let items = match target {
             MenuFor::Flow(id) => self.flow_items(id, cx)?,
-            MenuFor::Project(id) => vec![menu_item(
-                "remove-project",
-                "Remove project…",
-                true,
-                cx,
-                move |this, window, cx| this.confirm_remove_project(id, window, cx),
-            )],
+            MenuFor::Project(id) => vec![
+                menu_item("copy-stats", "Copy stats", false, cx, move |this, _, _| {
+                    this.core.send(Intent::CopyStats(id));
+                }),
+                separator(),
+                menu_item(
+                    "remove-project",
+                    "Remove project…",
+                    true,
+                    cx,
+                    move |this, window, cx| this.confirm_remove_project(id, window, cx),
+                ),
+            ],
             MenuFor::Conversation(id) => vec![menu_item(
                 "unread-conversation",
                 "Mark as unread",
@@ -102,13 +109,7 @@ impl Workspace {
             cx,
             move |this, _, _| this.core.send(Intent::Archive(id, !archived)),
         ));
-        items.push(
-            div()
-                .my_1()
-                .h(crate::theme::rem(1.))
-                .bg(theme::border())
-                .into_any_element(),
-        );
+        items.push(separator());
         items.push(menu_item(
             "delete",
             "Delete…",
@@ -229,6 +230,15 @@ impl Workspace {
         })
         .detach();
     }
+}
+
+/// A hairline between a menu's entries and its dangerous one.
+fn separator() -> AnyElement {
+    div()
+        .my_1()
+        .h(crate::theme::rem(1.))
+        .bg(theme::border())
+        .into_any_element()
 }
 
 /// One entry of a right-click menu: closes the menu, then runs `on_pick`.

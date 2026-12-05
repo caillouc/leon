@@ -69,6 +69,10 @@ pub struct Snapshot {
     /// The latest short message to show the user (an action's result), with
     /// a unique id.
     pub flash: Option<(u64, String)>,
+    /// Text a background job made for the clipboard ("Copy stats",
+    /// USE-2), with the id of the flash message saying so: the UI copies
+    /// each once.
+    pub copy: Option<(u64, Arc<str>)>,
     /// The last doctor report (sections) and when it was made.
     pub doctor: Option<(i64, Arc<Vec<leon_domain::DoctorSection>>)>,
     /// The doctor's checks are running.

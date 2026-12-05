@@ -205,7 +205,8 @@ pub(crate) struct Core {
     /// that ends after a later one does not move its conversation back.
     pub(crate) lookups: u64,
     pub(crate) latest_lookup: HashMap<ConversationId, u64>,
-    next_flash: u64,
+    /// The latest flash message's id; text for the clipboard shares it.
+    pub(crate) next_flash: u64,
 }
 
 /// Runs a blocking store call without stalling the async workers.
@@ -432,6 +433,7 @@ impl Core {
             Intent::EditTodo { id, when, what } => self.edit_todo(id, (&when, &what)),
             Intent::SetReviewed(file, reviewed) => self.set_reviewed(file, reviewed),
             Intent::RemoveProject(id) => self.remove_project(id),
+            Intent::CopyStats(id) => self.copy_stats(id),
             Intent::FoldGroup(key, folded) => self.fold_group(key, folded),
             Intent::GameBest(streak) => self.game_best(streak),
             Intent::Rename(id, title) => self.edit(id, |c| title.trim().clone_into(&mut c.title)),

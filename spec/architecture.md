@@ -62,6 +62,15 @@ How the code is organised. Owned by agents; must follow
   2026-12-04). Without holders (tests),
   the CLI is the app's own child, on pipes. A CLI crash sets that
   conversation to `error`; it never takes the app down.
+- `leon stats`, run in a project's folder (the innermost project holding
+  it, `Project::holding`), prints that project's flow stats (USE-2) on
+  stdout: `leon_core::project_stats` over the store, the text "Copy stats"
+  copies. It opens the database beside a running Leon: in WAL mode SQLite
+  lets it read while Leon writes, and rusqlite waits up to 5 s on a lock
+  (`sqlite3_busy_timeout(db, 5000)` in rusqlite 0.43's
+  `inner_connection.rs`, read 2026-12-05). ⚠️ On a Windows release, a GUI
+  program, its output may show only when redirected (`leon stats >
+  stats.tsv`): not verified.
 - `git` and `gh` spawned per query (P6, P7). GitHub goes through the `gh` CLI,
   not direct HTTPS calls (P7, D6).
 - Every adapter that starts a program gets the user's login-shell `PATH` from
@@ -76,8 +85,8 @@ How the code is organised. Owned by agents; must follow
   (`crates/leon/src/logs.rs`, shown in Doctor), the previous run's moved to
   `leon.log.old` at each start; a running Leon's file cannot be moved, so a
   second one started meanwhile writes after it. Only the app writes there;
-  `leon hold` and `leon mcp` log to their stderr, as everywhere else. A
-  debug build keeps its console and stderr.
+  `leon hold`, `leon mcp` and `leon stats` log to their stderr, as
+  everywhere else. A debug build keeps its console and stderr.
 - Both Windows builds embed `assets/leon.ico` in `leon.exe` as icon resource
   1 (`crates/leon/build.rs`, `leon.rc`). GPUI loads that resource for the
   window class and taskbar (`gpui-pre-windows` 0.3.15, `platform.rs` and
@@ -202,6 +211,15 @@ In code: `Flow` (`FlowId`, SQLite table `flows`) and `Conversation`
    (`crates/leon-core/src/todos.rs`); the UI shows them in Info, behind the
    main pane's top-right button (the To do page, `Screen::Todos`) and as a
    count on flow rows (`crates/leon-ui/src/todos_view.rs`).
+   A flow's figures (`leon_domain::Figures`: conversations, messages, the
+   user's own, tool calls, usage) are added up by one rule for the Flow
+   tab's bar (FLOW-4) and for the stats (USE-2, `leon_domain::FlowStats`:
+   one tab-separated line per flow under `STATS_HEADER`). "Copy stats"
+   (`Intent::CopyStats`) reads them from the store in a job
+   (`crates/leon-core/src/stats.rs`), since only the transcripts of flows
+   opened are in memory, and hands the text to the UI in `Snapshot::copy`
+   with the flash saying so; the UI puts it on the clipboard once
+   (`crates/leon-ui/src/flash.rs`).
    A file marked reviewed in a diff (GIT-8) is a `leon_domain::Reviewed`:
    folder, tab, path and its diff's `FileDiff::fingerprint` (FNV-1a, the
    same across runs), saved in SQLite `reviewed_files` (I34,

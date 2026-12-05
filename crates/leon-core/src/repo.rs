@@ -69,6 +69,9 @@ pub(crate) enum Internal {
     Installed(Result<(), String>),
     /// A short message for the user, from a background job.
     Flash(String),
+    /// A project's flow stats for the clipboard, or why they could not be
+    /// read (USE-2).
+    Stats(Result<String, String>),
     /// What a CLI said of its plan without a turn (DOCTOR-2).
     PlanUsage(leon_domain::BackendKind, crate::ports::PlanSaid),
     /// The models a CLI offers, as it listed them (I31).
@@ -441,6 +444,7 @@ impl Core {
             Internal::PlanUsage(backend, said) => self.plan_said(backend, said),
             Internal::Models(backend, models) => self.models_listed(backend, models),
             Internal::Flash(message) => self.flash(message),
+            Internal::Stats(stats) => self.stats_read(stats),
             Internal::PrDiff(item, files) => {
                 // Only the pull request still shown, not one closed since.
                 if let Some(diff) = self.state.pr_diff.as_mut().filter(|d| d.pr == item) {

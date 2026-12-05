@@ -654,16 +654,18 @@ impl Workspace {
     /// The whole flow at a glance (FLOW-4): its conversations, their
     /// messages and tool calls, and what they used, added up.
     fn flow_totals(&self, conversations: &[&ConversationView]) -> AnyElement {
-        let (mut messages, mut tools, mut usage) = (0, 0, leon_domain::Usage::nothing());
+        let mut figures = leon_domain::Figures::default();
         for c in conversations {
-            if let Some(t) = self.snapshot.transcripts.get(&c.conversation.id) {
-                let (m, k) = leon_domain::activity(&t.entries);
-                messages += m;
-                tools += k;
-                usage = usage.plus(leon_domain::Usage::total(&t.entries));
-            }
+            let t = self.snapshot.transcripts.get(&c.conversation.id);
+            figures.add(t.map_or(&[][..], |t| t.entries.as_slice()));
         }
-        let n = conversations.len();
+        let leon_domain::Figures {
+            conversations: n,
+            messages,
+            tool_calls: tools,
+            usage,
+            ..
+        } = figures;
         let running = conversations
             .iter()
             .filter(|c| c.status == leon_domain::Status::Running)

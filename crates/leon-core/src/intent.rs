@@ -11,6 +11,8 @@ pub enum Intent {
     AddProject(PathBuf),
     /// Remove a project from Leon with its flows; the folder stays.
     RemoveProject(ProjectId),
+    /// Put the stats of every flow of a project on the clipboard (USE-2).
+    CopyStats(ProjectId),
     /// Fold (`true`) or unfold a group — a GitHub list's group, Info's Now
     /// or Where — kept across restarts.
     FoldGroup(String, bool),

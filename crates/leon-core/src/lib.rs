@@ -31,6 +31,7 @@ mod reviewed;
 mod settings;
 mod snapshot;
 mod state;
+mod stats;
 mod todos;
 mod tools;
 mod update;
@@ -46,6 +47,7 @@ pub use snapshot::{
     Acting, ConversationView, Detail, FlowView, GitView, Leon, Notification, PrDiff, Question,
     Snapshot, Subagents, TranscriptView,
 };
+pub use stats::project_stats;
 
 #[cfg(test)]
 mod tests;

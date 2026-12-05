@@ -9,6 +9,7 @@ mod questions;
 mod repo;
 mod reviewed;
 mod rewind;
+mod stats;
 mod todos;
 mod tools;
 mod turns;

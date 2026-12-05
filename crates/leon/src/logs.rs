@@ -2,9 +2,10 @@
 //! console: the app writes to `%LOCALAPPDATA%\leon\logs\leon.log`, where
 //! Windows apps keep theirs, and moves the previous run's to `leon.log.old`
 //! at start (as Zed), so it never grows past two runs. Everywhere else, and
-//! for `leon hold` and `leon mcp`, stderr as before: those helpers never
-//! write to the app's file, so they cannot rotate it nor mix their lines in
-//! (a holder's stderr goes nowhere; a bridge's to its CLI's MCP log).
+//! for `leon hold`, `leon mcp` and `leon stats`, stderr as before: those
+//! helpers never write to the app's file, so they cannot rotate it nor mix
+//! their lines in (a holder's stderr goes nowhere; a bridge's to its CLI's
+//! MCP log).
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;

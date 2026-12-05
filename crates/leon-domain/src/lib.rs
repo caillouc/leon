@@ -22,6 +22,7 @@ mod rewind;
 mod settings;
 mod shortcuts;
 mod sprint;
+mod stats;
 mod todo;
 mod tool_runs;
 mod transcript;
@@ -58,11 +59,12 @@ pub use rewind::{REPLACES, Rewind, dropped};
 pub use settings::{CompanionPower, ConversationDefaults, Editor, OpenOn, Settings, Zoom};
 pub use shortcuts::{LeonScope, Shortcut};
 pub use sprint::{Iteration, current_sprint};
+pub use stats::{Figures, FlowStats, STATS_HEADER, stats_text};
 pub use todo::{Todo, TodoId, open_todos, todo_flows};
 pub use tool_runs::{RunSummary, Shown, fold_turns, run_summary};
 pub use transcript::{
-    Entry, NO_RESULT, RunningTool, TimedEntry, Usage, activity, answers_to, end_unfinished,
-    running_tools, talks_with_user,
+    Entry, NO_RESULT, RunningTool, TimedEntry, Usage, answers_to, end_unfinished, running_tools,
+    talks_with_user,
 };
 pub use unified_diff::parse_diff;
 pub use update::{Release, Update, is_newer};
