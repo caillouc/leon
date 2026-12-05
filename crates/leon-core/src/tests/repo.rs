@@ -18,6 +18,8 @@ pub(super) struct FakeGit {
     pub origins: Mutex<HashMap<PathBuf, Option<String>>>,
     /// How many times each folder's `origin` was read.
     pub origin_reads: Mutex<HashMap<PathBuf, usize>>,
+    /// How many profiles' ages were read.
+    pub age_reads: Mutex<usize>,
 }
 
 impl FakeGit {
@@ -129,6 +131,7 @@ impl Git for FakeGit {
     }
     /// `/code/api` got 3 commits since any day; elsewhere is no repository.
     fn commits_since(&self, dir: &Path, _day: leon_domain::Day) -> Option<u32> {
+        *self.age_reads.lock().unwrap() += 1;
         (dir == Path::new("/code/api")).then_some(3)
     }
     /// From the fake working tree's root.

@@ -591,9 +591,12 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   left out and named in `ProjectWorkspace::unreadable`, the core flashing
   each one once; `WorkspaceFiles::write_item` writes one whole
   (`files::write_atomic`), only as a file of its kind's folder. The core
-  reads a Project workspace again whenever a turn of one of its
-  conversations ends (`Core::reread_workspace_of`), since agents write
-  these files.
+  reads the shared files and items in a job (`workspaces/read.rs`, an
+  older reading landing late dropped), at start, when a project is added
+  and whenever a turn of one of its conversations ends
+  (`Core::reread_workspace_of`), since agents write these files; only
+  `remember` and Undo read at once (`read_workspaces_now`), their answer
+  depending on it.
 - A member's profile (PW-6, I40, I46) is `leon_domain::Profile`, read from
   and written into its item: the line says what the member is, then the
   summary's `Called:`, `Owns:`, `Uses:` lines, then `## ` sections
@@ -619,8 +622,9 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   profile, `Git::commits_since` (`git rev-list --count
   --since=<date>T23:59:59 HEAD -- .` in the member's folder: a date alone
   is read at the current time of day, git 2.55, run 2026-12-05), one call
-  per member in a job after the Project workspaces or the members change,
-  into `Snapshot::profile_ages`; an older reading landing late is dropped.
+  per member in a job, only when a profile's date or a member's folder
+  changed (`State::ages_for`), into `Snapshot::profile_ages`; an older
+  reading landing late is dropped.
   None without git.
 - Which folder a member is on this machine is a `leon_domain::Binding`,
   SQLite `member_folders` (store migration 26), loaded at start. The core
@@ -646,8 +650,10 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   (`known_view.rs`: how many lessons, decisions, feature notes and records
   are kept, status `kept` or none; the map's lines and the folder's own
   `AGENTS.md` and `CLAUDE.md` with theirs, `ProjectWorkspace::guides`, read
-  with the shared file; what the budgets left out,
-  `leon_core::budget`); "Work in progress" (`work_view.rs`: the flows not
+  with the shared file; what the budgets left out and the map's lines,
+  `Snapshot::budgets`, counted by `leon_core::budget` once each time the
+  Project workspace or its members' folders change, never at a render);
+  "Work in progress" (`work_view.rs`: the flows not
   archived by `Attention`, then the latest active, each with its open
   to-dos, the commits each member got from it from `Snapshot::touched`,
   and its requests and branch checks from `Snapshot::prs_of` and
@@ -689,7 +695,8 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   counted); a member's
   view cuts its "Where things are" lines, then its oldest lessons. What
   was left out (`Given::left_out`) is said once for the page by
-  `leon_core::budget`, with the map's lines. Ordinary projects get Leon's
+  `leon_core::budget`, with the map's lines, kept in `Snapshot::budgets`.
+  Ordinary projects get Leon's
   rules alone, the
   same bytes as before.
 - Learning (PW-13, PW-14, I41): `remember` is one more tool of Leon's MCP

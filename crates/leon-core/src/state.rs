@@ -171,6 +171,15 @@ pub(crate) struct State {
     /// The last reading of the profiles' ages asked: an older one landing
     /// after it is dropped.
     pub ages_asked: u64,
+    /// What the last reading of the profiles' ages was for: read again only
+    /// when a profile's date or a member's folder changed.
+    pub ages_for: Vec<((ProjectId, String), std::path::PathBuf, leon_domain::Day)>,
+    /// The last reading of each project's shared file asked: an older one
+    /// landing after it is dropped.
+    pub workspaces_asked: HashMap<ProjectId, u64>,
+    /// What each Project workspace's conversations are given, counted once
+    /// per reading for its page (PW-11, PW-15).
+    pub budgets: Arc<HashMap<ProjectId, crate::Budget>>,
     /// Each Project workspace flow's "Projects touched", once read (PW-12).
     pub touched: Arc<HashMap<FlowId, Vec<(String, crate::Touch)>>>,
     /// The last reading of each flow's "Projects touched" asked: an older
@@ -445,6 +454,7 @@ impl State {
             profile_ages: Arc::clone(&self.profile_ages),
             touched: Arc::clone(&self.touched),
             numbers: Arc::clone(&self.numbers),
+            budgets: Arc::clone(&self.budgets),
         }
     }
 

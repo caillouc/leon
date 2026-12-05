@@ -142,6 +142,9 @@ pub struct Snapshot {
     /// asked for them, oldest first, as "Copy stats" reads them, or why
     /// they could not be read (USE-2, PW-15).
     pub numbers: Arc<HashMap<ProjectId, Result<Vec<leon_domain::FlowStats>, String>>>,
+    /// What each Project workspace's conversations are given: the map's
+    /// lines and what the budgets left out (PW-11, PW-15).
+    pub budgets: Arc<HashMap<ProjectId, crate::Budget>>,
     /// Desktop notifications to show (NOTIF-1), oldest first. Each has a
     /// unique id so the UI shows it once.
     pub notifications: Arc<Vec<Notification>>,

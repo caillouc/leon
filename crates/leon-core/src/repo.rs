@@ -86,6 +86,12 @@ pub(crate) enum Internal {
     /// A project's flow stats for the clipboard, or why they could not be
     /// read (USE-2).
     Stats(Result<String, String>),
+    /// Projects' shared files, read in a job: the readings asked, and each
+    /// project's (PW-2).
+    Workspaces(
+        HashMap<leon_domain::ProjectId, u64>,
+        Vec<crate::workspaces::read::WorkspaceRead>,
+    ),
     /// A folder the user added as a member of a Project workspace, with
     /// what git says of it (PW-4).
     Member(Box<crate::workspaces::Found>),
@@ -522,6 +528,7 @@ impl Core {
             Internal::Stats(stats) => self.stats_read(stats),
             Internal::Member(found) => self.member_found(*found),
             Internal::Ages(asked, ages) => self.ages_read(asked, ages),
+            Internal::Workspaces(asked, read) => self.workspaces_read(&asked, read),
             Internal::Touched(id, asked, touched) => self.touched_read(id, asked, touched),
             Internal::Numbers(project, asked, read) => self.numbers_read(project, &asked, read),
             Internal::PrDiff(item, files) => {

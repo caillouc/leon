@@ -61,6 +61,13 @@ pub(crate) fn league(members: &[&str], profiles: &[&str]) -> Snapshot {
             .collect(),
         ..ProjectWorkspace::default()
     };
+    let bindings = vec![Binding {
+        workspace: ProjectId(1),
+        member: "atlas".into(),
+        folder: "/src/api".into(),
+    }];
+    // As the core counts it when it reads the Project workspace.
+    let budget = leon_core::budget("league", &league, (&bindings, ProjectId(1)));
     Snapshot {
         projects: Arc::new(vec![
             project(1, "league", "/docs/league"),
@@ -68,11 +75,8 @@ pub(crate) fn league(members: &[&str], profiles: &[&str]) -> Snapshot {
             project(3, "web", "/src/web"),
         ]),
         workspaces: Arc::new(HashMap::from([(ProjectId(1), league)])),
-        bindings: Arc::new(vec![Binding {
-            workspace: ProjectId(1),
-            member: "atlas".into(),
-            folder: "/src/api".into(),
-        }]),
+        bindings: Arc::new(bindings),
+        budgets: Arc::new(HashMap::from([(ProjectId(1), budget)])),
         ..Snapshot::default()
     }
 }

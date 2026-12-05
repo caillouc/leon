@@ -242,6 +242,80 @@ async fn an_added_project_s_origin_is_read_once_for_binding_and_its_host() {
     assert_eq!(git.origin_reads.lock().unwrap()[Path::new("/code/api")], 1);
 }
 
+/// Reading the Project workspace counts what its map gives once, for its
+/// page; a profile's age is read again only when a profile's date or a
+/// member's folder changed, not at each change that leaves them be
+/// (PW-11, PW-15).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_budget_is_kept_and_ages_read_only_when_they_can_change() {
+    let storage = Arc::new(FakeStorage::default());
+    storage
+        .add_project("api", Path::new("/code/api"), 0)
+        .unwrap();
+    let league = storage
+        .add_project("league", Path::new("/docs/league"), 0)
+        .unwrap()
+        .id;
+    let files = Arc::new(FakeFiles::default());
+    let atlas = member("atlas", Some("gitlab.com/acme/api"), None);
+    files.put(
+        "/docs/league",
+        ProjectWorkspace {
+            name: "League".into(),
+            members: vec![atlas.clone()],
+            items: vec![
+                leon_domain::Item::parse(
+                    "projects/atlas.md",
+                    "---\nkind: profile\ndate: 2026-12-01\n---\nMatch results API.\n",
+                )
+                .unwrap(),
+            ],
+            ..ProjectWorkspace::default()
+        },
+    );
+    let git = Arc::new(super::repo::FakeGit::on_gitlab());
+    let core = start(
+        &tokio::runtime::Handle::current(),
+        Ports {
+            workspace_files: Arc::clone(&files) as Arc<dyn WorkspaceFiles>,
+            git: Arc::clone(&git) as Arc<dyn crate::ports::Git>,
+            ..ports(
+                Arc::clone(&storage) as Arc<dyn Storage>,
+                Arc::new(FakeBackends::default()),
+            )
+        },
+        Settings::default(),
+    );
+    let s = until(&core, "the age", |s| !s.profile_ages.is_empty()).await;
+    let w = &s.workspaces[&league];
+    assert_eq!(
+        s.budgets[&league],
+        crate::budget("League", w, (&s.bindings, league))
+    );
+    assert_eq!(*git.age_reads.lock().unwrap(), 1);
+    // Its role changed: no date nor folder did.
+    core.send(Intent::Member(
+        league,
+        MemberChange::Edit {
+            name: "atlas".into(),
+            member: Member {
+                role: Some("API".into()),
+                ..atlas
+            },
+        },
+    ));
+    // Its folder changed.
+    core.send(Intent::Member(
+        league,
+        MemberChange::Bind("atlas".into(), "/code/web".into()),
+    ));
+    until(&core, "no age at its new folder", |s| {
+        s.profile_ages.is_empty()
+    })
+    .await;
+    assert_eq!(*git.age_reads.lock().unwrap(), 2);
+}
+
 /// Created from a folder, it gets its files and its project; a member
 /// added as a folder is named after it, keeps where it is in its
 /// repository and is bound here; renamed, its folder follows; taken out,

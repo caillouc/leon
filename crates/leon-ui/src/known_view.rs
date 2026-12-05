@@ -26,11 +26,12 @@ pub(crate) struct Known {
     pub left_out: Option<String>,
 }
 
-/// What Project workspace `id` knows; `None` when it is none.
+/// What Project workspace `id` knows; `None` when it is none. What its
+/// conversations are given is the count the core kept when it read the
+/// Project workspace, never worked out again here.
 pub(crate) fn known(snapshot: &Snapshot, id: ProjectId) -> Option<Known> {
-    let project = snapshot.projects.iter().find(|p| p.id == id)?;
     let w = snapshot.workspaces.get(&id)?;
-    let budget = leon_core::budget(w.name_or(&project.name), w, (&snapshot.bindings, id));
+    let budget = snapshot.budgets.get(&id)?;
     let kinds = [
         (ItemKind::Lesson, "lesson"),
         (ItemKind::Decision, "decision"),
@@ -59,7 +60,7 @@ pub(crate) fn known(snapshot: &Snapshot, id: ProjectId) -> Option<Known> {
     Some(Known {
         kept: format!("Kept: {}", kept.join(" · ")),
         reading: format!("Every conversation started here reads {}", read.join(" · ")),
-        left_out: budget.left_out,
+        left_out: budget.left_out.clone(),
     })
 }
 
@@ -119,7 +120,7 @@ mod tests {
     use std::collections::HashMap;
     use std::sync::Arc;
 
-    use leon_core::Snapshot;
+    use leon_core::{Budget, Snapshot};
     use leon_domain::{Item, ProjectId};
 
     use super::known;
@@ -158,29 +159,30 @@ mod tests {
         );
     }
 
-    /// The map's lines, then the folder's own guides, or that it has none.
+    /// The map's lines as the core counted them, then the folder's own
+    /// guides, or that it has none.
     #[test]
     fn what_every_conversation_reads() {
-        let map = |snapshot: &Snapshot| {
-            let w = &snapshot.workspaces[&ProjectId(1)];
-            leon_core::budget("league", w, (&snapshot.bindings, ProjectId(1))).map_lines
+        let counted = |mut snapshot: Snapshot| {
+            snapshot.budgets = Arc::new(HashMap::from([(
+                ProjectId(1),
+                Budget {
+                    map_lines: 42,
+                    left_out: None,
+                },
+            )]));
+            snapshot
         };
-        let none = with(&[], &[]);
-        let n = map(&none);
         let cases = [
             (
-                none,
-                format!(
-                    "Every conversation started here reads the map Leon gives, {n} of 75 lines \
-                     · no AGENTS.md or CLAUDE.md"
-                ),
+                counted(with(&[], &[])),
+                "Every conversation started here reads the map Leon gives, 42 of 75 lines \
+                 · no AGENTS.md or CLAUDE.md",
             ),
             (
-                with(&[], &[("AGENTS.md", 120), ("CLAUDE.md", 1)]),
-                format!(
-                    "Every conversation started here reads the map Leon gives, {n} of 75 lines \
-                     · AGENTS.md, 120 lines · CLAUDE.md, 1 line"
-                ),
+                counted(with(&[], &[("AGENTS.md", 120), ("CLAUDE.md", 1)])),
+                "Every conversation started here reads the map Leon gives, 42 of 75 lines \
+                 · AGENTS.md, 120 lines · CLAUDE.md, 1 line",
             ),
         ];
         for (snapshot, reading) in cases {

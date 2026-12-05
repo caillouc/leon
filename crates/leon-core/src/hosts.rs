@@ -199,9 +199,9 @@ impl Core {
                 None => _ = repos.remove(&id),
             }
         }
-        // A member bound now has its profile's age to read (PW-15).
+        // A member bound now: its page's counts and its profile's age.
         if self.bind_by_origin() {
-            self.read_ages();
+            self.workspaces_changed();
         }
         self.refresh_lists();
     }

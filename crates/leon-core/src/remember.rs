@@ -36,7 +36,7 @@ impl Core {
             .workspace_of(flow)
             .ok_or("Not kept: this flow is not one of a Project workspace.")?;
         // Read again: agents may have written what it knows since.
-        self.read_workspaces(std::slice::from_ref(&project));
+        self.read_workspaces_now(std::slice::from_ref(&project));
         let w = self
             .state
             .workspaces
@@ -84,7 +84,7 @@ impl Core {
             // The file is kept; only its "Undo" is missing.
             Err(error) => tracing::error!(flow = flow.0, %error, "keeping what was noted"),
         }
-        self.read_workspaces(std::slice::from_ref(&project));
+        self.read_workspaces_now(std::slice::from_ref(&project));
         let (file, line) = kept.place();
         let place = if line.is_some() {
             format!("under \"Learned\" in {file}")
@@ -174,7 +174,7 @@ impl Core {
         {
             n.undone = true;
         }
-        self.read_workspaces(std::slice::from_ref(&project));
+        self.read_workspaces_now(std::slice::from_ref(&project));
     }
 
     /// Removes what `noted` wrote in Project workspace `project`, read
