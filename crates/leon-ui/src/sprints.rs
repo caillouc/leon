@@ -127,14 +127,16 @@ impl Workspace {
     }
 }
 
-/// Whether the issue is in the sprint shown; every issue when none is.
+/// Whether the issue is in the sprint shown; every issue when none is. A
+/// GitLab issue always is: sprints are GitHub's board fields (GL-3).
 pub(crate) fn in_sprint(issue: &Issue, shown: Option<&SprintKey>) -> bool {
-    shown.is_none_or(|(field, title)| {
-        issue
-            .iterations
-            .iter()
-            .any(|i| &i.field == field && &i.title == title)
-    })
+    leon_domain::Host::of(&issue.repo) == leon_domain::Host::GitLab
+        || shown.is_none_or(|(field, title)| {
+            issue
+                .iterations
+                .iter()
+                .any(|i| &i.field == field && &i.title == title)
+        })
 }
 
 /// Every sprint of the issues once, latest first.
@@ -237,7 +239,7 @@ pub(crate) fn tinted_chip(text: &str, color: Rgba) -> Div {
 mod tests {
     use leon_domain::{Day, Iteration};
 
-    use super::{dates, sprint_name};
+    use super::{dates, in_sprint, sprint_name};
 
     fn sprint(start: &str, days: u32) -> Iteration {
         Iteration {
@@ -269,5 +271,36 @@ mod tests {
             sprint_name(&sprint("2026-11-23", 14), today, true),
             "Sprint: Sprint 23 · Nov 23 – Dec 6"
         );
+    }
+
+    /// A sprint shown filters GitHub's issues, never GitLab's (GL-3).
+    #[test]
+    fn the_sprint_filter_never_hides_gitlab_issues() {
+        let issue = |repo: &str, iterations: Vec<Iteration>| leon_domain::Issue {
+            repo: repo.into(),
+            number: 1,
+            title: String::new(),
+            url: String::new(),
+            closed: false,
+            labels: vec![],
+            updated_at: 0,
+            status: None,
+            priority: None,
+            milestone: None,
+            iterations,
+            assignees: vec![],
+            body: String::new(),
+            comments: vec![],
+        };
+        let shown = ("Sprint".to_owned(), "Sprint 23".to_owned());
+        let cases = [
+            (issue("acme/api", vec![sprint("2026-11-09", 12)]), true),
+            (issue("acme/api", vec![]), false),
+            (issue("gitlab.com/acme/api", vec![]), true),
+        ];
+        for (issue, expected) in cases {
+            assert_eq!(in_sprint(&issue, Some(&shown)), expected, "{}", issue.repo);
+            assert!(in_sprint(&issue, None));
+        }
     }
 }

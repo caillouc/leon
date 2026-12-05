@@ -566,7 +566,10 @@ impl Render for Workspace {
                         .child(self.render_right(window, cx))
                 },
             )
-            .children(self.render_detail(cx))
+            .children({
+                self.name_comment_host(window, cx);
+                self.render_detail(cx)
+            })
             // Over the details: a pull request's changes open from its view.
             .children(self.render_drawer(window, cx))
             .children(self.render_row_menu(cx))

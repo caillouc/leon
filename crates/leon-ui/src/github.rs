@@ -69,6 +69,8 @@ pub(crate) struct GhState {
     pub sprint: SprintFilter,
     /// The comment box of the details drawer.
     pub comment: Entity<TextareaState>,
+    /// The host its placeholder names.
+    comment_host: Host,
 }
 
 impl GhState {
@@ -78,13 +80,29 @@ impl GhState {
             comment: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .auto_grow(2, 8)
-                    .placeholder("Comment on GitHub")
+                    .placeholder(host_words::comment_on(Host::GitHub))
             }),
+            comment_host: Host::GitHub,
         }
     }
 }
 
 impl Workspace {
+    /// The comment box names the host of the item shown in the details:
+    /// "Comment on GitLab" on a merge request. Set only when it changes:
+    /// setting it redraws the box.
+    pub(crate) fn name_comment_host(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(host) = self.snapshot.detail.as_ref().map(|d| d.item().host()) else {
+            return;
+        };
+        if self.gh.comment_host != host {
+            self.gh.comment_host = host;
+            self.gh.comment.update(cx, |state, cx| {
+                state.set_placeholder(host_words::comment_on(host), window, cx);
+            });
+        }
+    }
+
     /// The GitHub section of the left pane.
     pub(crate) fn render_github_rows(&self, cx: &mut Context<Self>) -> AnyElement {
         let hosts = self.list_hosts();

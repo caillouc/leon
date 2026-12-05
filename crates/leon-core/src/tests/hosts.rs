@@ -353,3 +353,23 @@ async fn a_branch_without_a_request_shows_its_pipeline() {
     assert_eq!(s.branch_checks[dir][0].state, CheckState::Pending);
     assert!(!s.prs.contains_key(dir));
 }
+
+/// A project added mid-run is on its host at once, and removed, no longer
+/// (HOST-1): its host's lists and Doctor follow.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_added_or_removed_mid_run_changes_the_hosts_in_use() {
+    let h = harness();
+    until(&h.core, "github's repo", |s| s.project_repos.len() == 1).await;
+    h.core.send(Intent::AddProject(PathBuf::from("/code/lab")));
+    let s = until(&h.core, "gitlab's repo", |s| s.project_repos.len() == 2).await;
+    let lab = s
+        .projects
+        .iter()
+        .find(|p| p.path == Path::new("/code/lab"))
+        .unwrap()
+        .id;
+    assert_eq!(s.project_repos[&lab], LAB);
+    h.core.send(Intent::RemoveProject(lab));
+    let s = until(&h.core, "removed", |s| s.project_repos.len() == 1).await;
+    assert!(!s.project_repos.contains_key(&lab));
+}

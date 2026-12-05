@@ -64,11 +64,19 @@ pub(crate) fn open_on(host: Host) -> &'static str {
     }
 }
 
+/// The comment box's placeholder: "Comment on GitHub", "Comment on GitLab".
+pub(crate) fn comment_on(host: Host) -> &'static str {
+    match host {
+        Host::GitHub => "Comment on GitHub",
+        Host::GitLab => "Comment on GitLab",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use leon_domain::{GhRef, Host};
 
-    use super::{Offer, hosts, names, offers, open_on, requests, requests_label};
+    use super::{Offer, comment_on, hosts, names, offers, open_on, requests, requests_label};
 
     #[test]
     fn each_host_has_its_words() {
@@ -101,6 +109,8 @@ mod tests {
         );
         assert_eq!(GhRef::issue("gitlab.com/acme/api", 7).short(), "api#7");
         assert_eq!(open_on(Host::GitLab), "Open on GitLab");
+        assert_eq!(comment_on(Host::GitLab), "Comment on GitLab");
+        assert_eq!(comment_on(Host::GitHub), "Comment on GitHub");
     }
 
     #[test]
