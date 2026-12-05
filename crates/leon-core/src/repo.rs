@@ -1,4 +1,4 @@
-//! Git and host state of flows (GIT-*, GH-*, GL-*, NAV-6, CONV-14).
+//! Git and host state of flows (GIT-*, GH-*, GL-*, NAV-6, CONV-22).
 //!
 //! Every git, gh or glab call runs on the blocking pool; its result comes
 //! back to the core actor as an [`Internal`] message, so the actor never

@@ -213,7 +213,7 @@ subscription: Claude Code, Codex and Copilot CLI (D7).
   line each ("Subagent · <what it is for>: <its current step>"). One sent to
   the background keeps its conversation, and so its flow, shown as working
   after the answer has ended, until the CLI says it finished.
-- **CONV-14** The worktree / branch name of the flow is visible (the
+- **CONV-22** The worktree / branch name of the flow is visible (the
   folder picked in the right pane, CTX-2); one click copies it. *(proposal: in the main-pane header)*
 
 ### Agents working together
@@ -507,8 +507,8 @@ GL-1 to GL-4. A project stays a local folder that needs neither.
   the page says "repositories" for both hosts. Each shows whether it is
   here: a project of Leon's, or a member's folder, whose `origin` is that
   repository (HOST-4). One or several are picked and added as projects,
-  each cloned first when it is not here (HOST-3). *(proposal: reached from
-  where a project is added, NAV-2)*
+  each cloned first when it is not here (HOST-3). The page is reached from
+  where a project is added (NAV-2).
 - **HOST-3** Cloning: Leon runs the host's own clone (`gh repo clone`, `glab
   repo clone`), with the protocol and login the user set in that CLI, into a
   parent folder the user picks, the last one offered again. It shows that
@@ -665,7 +665,7 @@ PW-16 to PW-18, then PW-19.
   among the user's projects or added as folders, each with a name (its
   folder's, to change), an optional role and group. The baseline: import
   what exists (PW-7), discover the projects (PW-8), or write the profiles
-  by hand. *(proposal: started from where a project is added, NAV-2)*
+  by hand. Creating one starts from where a project is added (NAV-2).
 - **PW-5** What is known is kept as one Markdown file per item, at the
   folder's root: `projects/` (a profile per member, PW-6), `lessons/`,
   `decisions/`, `features/` (a note per feature that crosses members) and
@@ -768,6 +768,29 @@ PW-16 to PW-18, then PW-19.
   when it wrote one (CONV-21). The page lists the records, newest first,
   each opening its flow.
 
+### Verification and review *(proposal)*
+
+- **FLOW-8** The user sets out what must work in the first message or a
+  linked issue. For each criterion, the user can see what the agent
+  checked, in which working directory, and the result, with the command
+  and output (CONV-20) or the host's check (CTX-1, HOST-5) where available.
+  Distinguish passed, failed and unverified. A stopped run, a missing tool
+  or a check on an earlier version of the changed code leaves the current
+  result unverified. For an upload fix, for example, check that the file
+  opens after reloading the page. A success message alone proves too little.
+- **FLOW-9** On request, a fresh conversation in the same flow reviews
+  the current diff against those criteria (FLOW-7, GIT-2, GIT-3). Give it
+  the working directory, the criteria and the evidence, without the
+  author's reasoning. Each finding names the affected lines, what can
+  go wrong and how to reproduce it. The user sends selected findings to
+  the author as one pending review (GIT-5). After a fix, rerun the affected
+  checks and review the changed lines (GIT-8). A clean review alone
+  neither passes a check nor approves a change.
+
+Both steps should work in an ordinary local project. A Project workspace
+adds each member's build and test instructions (PW-6, PW-10) and can keep
+the evidence in a record (PW-13, PW-19).
+
 ### Later
 
 - **SCHED-1** Scheduled tasks — nice to have, last milestone.
@@ -805,7 +828,7 @@ PW-16 to PW-18, then PW-19.
 
 ### Platform and quality
 
-- **PLAT-1** Builds and runs on macOS and Linux.
+- **PLAT-1** Builds and runs on macOS, Linux and Windows.
 - **QUAL-1** Fast and very responsive — Zed is the reference.
 - **QUAL-2** Small footprint.
 - **QUAL-3** Clean, modern UI: one coherent colour theme, no emoji in the UI;
@@ -882,8 +905,8 @@ PW-16 to PW-18, then PW-19.
 
 ```
 ┌──────────────────────┬────────────────────────────────────┬─────────────────────┐
-│ PINNED               │ Fix login · pc-fix-login [copy]    │ Changes | Branch |  │
-│   Release notes    • │ [Flow] Planner  Coder  Reviewer    │ PR | Info           │
+│ PINNED               │ Fix login · pc-fix-login [copy]    │ Info | Changes |    │
+│   Release notes    • │ [Flow] Planner  Coder  Reviewer    │ Branch              │
 │ PROJECT-A            │                                    │                     │
 │   Fix login   (run)• │ transcript (streamed)              │ files               │
 │   Add cache  (done)  │ subagents: 2 started, 1 running    │ ─────               │
@@ -929,26 +952,65 @@ PW-16 to PW-18, then PW-19.
 
 ## Milestones *(proposal)*
 
-| # | Milestone | Features |
-|---|---|---|
-| M0 | UI spike (P1), workspace, CI macOS + Linux, empty three-pane window, config, storage | PLAT-1, QUAL-* |
-| M1 | Claude Code end to end: conversation with an agent, stream, stop, cards, resume | CONV-* |
-| M2 | Codex, to prove the CLI abstraction early | CONV-3 |
-| M3 | Left pane: groups, pins, unread, status, rename/archive/delete/search, notifications | NAV-*, NOTIF-1 |
-| M4 | Agents working together: tabs, counts, flow diagram | FLOW-*, CONV-13 |
-| M5 | Git: uncommitted, branch diff, auto-fold, review comments | GIT-1…5 |
-| M6 | GitHub | NAV-6, GH-* |
-| M7 | Shared agents, skills, tools | EXT-* |
-| M8 | Copilot CLI | CONV-3 |
-| M9 | Usage stats | USE-1 |
-| M10 | Scheduled tasks, git buttons | SCHED-1, GIT-6 |
-| M11 | Project workspace: it knows its members and learns | USE-2, PW-1…15 |
-| M12 | Project workspace: it stays true | PW-16…18 |
-| M13 | Project workspace: it keeps its own log | PW-19 |
-| M14 | GitLab; repositories listed and cloned from their host | HOST-1…5, GL-1…4 |
+Status on 2026-12-05.
+
+| # | Milestone | Features | Status |
+|---|---|---|---|
+| M0 | UI spike (P1), workspace, CI macOS, Linux and Windows, empty three-pane window, config, storage | PLAT-1, QUAL-*, OSS-1 | Done; Windows built, not released |
+| M1 | Claude Code end to end: conversation with an agent, stream, stop, cards, resume | CONV-1, CONV-2, CONV-4…12, CONV-14, CONV-15, CONV-19, CONV-21 | Done |
+| M2 | Codex, to prove the CLI abstraction early | CONV-3 | Done |
+| M3 | Left pane: groups, pins, unread, status, rename/archive/delete/search, notifications | NAV-1…5, NAV-7…12, NOTIF-1 | Done |
+| M4 | Follow parallel conversations, hand-offs and working directories in the flow diagram | FLOW-1…7, CONV-13, CONV-16…17, CTX-1…3 | Done |
+| M5 | Git: uncommitted, branch diff, auto-fold, review comments | GIT-1…5, GIT-7, GIT-8 | Done |
+| M6 | GitHub | NAV-6, GH-* | Done |
+| M7 | Shared agents and skills, connectors available to each CLI | EXT-*, TOOLS-1, CONV-9, CONV-18, CONV-20 | Done |
+| M8 | Copilot CLI | CONV-3 | Done |
+| M9 | Usage stats | USE-1 | Done |
+| — | Built outside the milestones: to-dos, Doctor and updates, Settings, the game | TODO-1…4, DOCTOR-1…3, SETTINGS-1…4, GAME-1, GAME-2 | Done |
+| M10 | Ask the agent for frequent git operations | GIT-6 | Not started |
+| M11 | Project workspace: it knows its members and learns | USE-2, PW-1…15 | Built, not released |
+| M12 | Project workspace: it stays true | PW-16…18 | Not started |
+| M13 | Project workspace: it keeps its own log | PW-19 | Not started |
+| M14 | GitLab, discovery and cloning on both hosts | HOST-1…5, GL-1…4 | Built, not released |
+| M15 | See which parts of a change have been verified | FLOW-8 | Proposal |
+| M16 | Review the diff independently and recheck fixes | FLOW-9 | Proposal |
+| Last | Scheduled tasks, once the [open questions](#open) are settled | SCHED-1 | Open questions |
+
+### What to check along the way
+
+- **M3–M5.** Two agents create separate worktrees of one repository (D3).
+  Both ask a question. Answering one leaves the other marked "Needs you".
+  Fold the project and its colour still signals the question. Open Changes
+  from each conversation and check that only its worktree's diff appears
+  (CTX-2). Reports between agents stay quiet (NAV-4, NAV-5, NOTIF-1).
+- **M7–M8.** Try the same task on Claude Code, Codex and Copilot CLI with
+  the user's own skills and tools. For a web project, give the agent a
+  reference screen, name the interaction to borrow and ask it to compare
+  the result with the project's design rules in a browser. Turn a failure
+  into a repeatable test in the project. Without a design or browser
+  connector, the user can still paste a reference and run local tests.
+  Check which permissions the CLI asks for. An agent's `tools` list
+  does not restrict MCP tools (EXT-7).
+- **M11–M14.** Start with a change to an API used by one of several
+  members. From the map, the agent should find the owner and the caller
+  without exploring the other members. Change the contract and leave the
+  caller unvisited. Leon should flag it and wait for the user to ask for
+  the check (PW-17). Record the user's choice about compatibility. In a
+  later flow, follow the short map to the decision and the record of what
+  was checked (PW-9…11, PW-19). Try this with local repositories alone,
+  then with linked issues and changes in merge order on GitHub and GitLab
+  (GH-10, GL-4).
+
+After M11, compare similar tasks with and without the map. Use USE-2 for
+members visited, user messages, tokens and reported cost. Separately time
+the user's review and corrections. Did the user spend less time getting
+a change that meets the same acceptance criteria?
 
 ## Open
 
-- Scheduled tasks: trigger, what runs, where results land, app open or not?
-  *(still to define)*
+- **SCHED-1.** What triggers a run, where does it run when Leon is closed
+  or the machine is off, and which flow gets the result? What limits its
+  folders, credentials, tools, time and spend? Which actions wait for a
+  person, and how does the user stop or recover a failed run? A first
+  candidate is a read-only report of failed checks on the user's branches.
 - Remote projects over SSH, as in Zed *(maybe, later)*.

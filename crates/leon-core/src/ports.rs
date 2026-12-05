@@ -695,7 +695,7 @@ pub fn inherited_path() -> Option<&'static std::ffi::OsString> {
     None
 }
 
-/// Reads a working directory's git state (GIT-1..3, CONV-14). The app never
+/// Reads a working directory's git state (GIT-1..3, CONV-22). The app never
 /// changes a repository (D4): the one write is [`Git::fetch`], which only
 /// brings a remote-tracking branch up to date (I22). Calls may block.
 pub trait Git: Send + Sync + 'static {

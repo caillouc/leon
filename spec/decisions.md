@@ -54,7 +54,8 @@ lead to a new input box and etc. This new naming/concept can appear in the
 leon's UI if needed". Entries above and below written before this use
 "conversation" for a flow and "agent session" for a conversation.
 
-**D9 — Answers to the open questions (2026-11-24).** In the maintainer's
+**D9 — Answers to the open questions (2026-11-24, changed 2026-12-05).**
+In the maintainer's
 words: right pane, "current right panel is fine"; talking to the coder
 directly, "keep current behavior"; queueing the next message while an
 answer runs, "if possible yes" (CONV-19); a notification when an agent asks
@@ -64,7 +65,8 @@ based on a subscription" (USE-1); GitHub review comments, "all good here.
 keep current code"; scheduled tasks, "still to define"; theme, "keep this
 single theme for now"; command palette or several windows, "no"; resuming
 sessions started in a terminal, "no"; Windows, Linux arm64, remote/SSH,
-"maybe remote yes"; GitHub Enterprise or several accounts, "no for now";
+"maybe remote yes" (Windows changed by D12); GitHub Enterprise or several
+accounts, "no for now";
 the UI word for the CLI choice, "same as today"; manual file editing in the
 app, "no"; Claude's plan mode, "no need for the plan permission mode of
 claude" (no longer offered in the permission picker).
@@ -93,6 +95,12 @@ simple project) without impacting the github usage". Asked how far it goes:
 "Everything at once, merge requests, pipelines and issues included". Asked
 whether GitHub gets the same listing and cloning: "Yes: discover and clone
 from GitHub the same way, through gh" (HOST-1 to HOST-5, GL-1 to GL-4).
+
+**D12 — Leon runs on Windows too.** (2026-12-05)
+PLAT-1 lists Windows with macOS and Linux, in place of D9's "maybe" for
+it; Linux arm64 and remote/SSH stay as D9 has them. In the maintainer's
+words, once Windows was built: "keep Windows in PLAT-1". How Leon runs
+there: architecture.md.
 
 ## Accepted on 2026-11-17
 

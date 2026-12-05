@@ -50,7 +50,7 @@ pub struct Snapshot {
     pub reviewed: Arc<Vec<leon_domain::Reviewed>>,
     /// What each backend's pickers offer (CONV-4).
     pub options: Arc<HashMap<BackendKind, BackendOptions>>,
-    /// Git state of each folder of a flow (GIT-*, CONV-14, CTX-2).
+    /// Git state of each folder of a flow (GIT-*, CONV-22, CTX-2).
     pub git: Arc<HashMap<PathBuf, GitView>>,
     /// Pull request of each folder's branch (NAV-6, GH-1, CTX-2).
     pub prs: Arc<HashMap<PathBuf, PullRequest>>,
@@ -343,7 +343,7 @@ pub struct GitView {
     /// Its repository on its host, from `origin` (CTX-2, HOST-1):
     /// `owner/name` on GitHub, `<host>/<path>` on GitLab.
     pub repo: Option<String>,
-    /// Current branch (CONV-14).
+    /// Current branch (CONV-22).
     pub branch: Option<String>,
     /// The repository's own checkout, not a worktree of it: the right pane
     /// names it "main · <branch>" (CTX-2).
