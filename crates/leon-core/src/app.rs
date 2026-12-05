@@ -440,6 +440,7 @@ impl Core {
             Intent::SetReviewed(file, reviewed) => self.set_reviewed(file, reviewed),
             Intent::RemoveProject(id) => self.remove_project(id),
             Intent::CopyStats(id) => self.copy_stats(id),
+            Intent::ReadNumbers(id) => self.read_numbers(id),
             Intent::FoldGroup(key, folded) => self.fold_group(key, folded),
             Intent::GameBest(streak) => self.game_best(streak),
             Intent::Rename(id, title) => self.edit(id, |c| title.trim().clone_into(&mut c.title)),

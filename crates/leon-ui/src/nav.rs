@@ -96,12 +96,12 @@ impl Workspace {
             Screen::Doctor => self.core.send(Intent::RunDoctor),
             Screen::Repositories => self.core.send(Intent::RefreshRepositories),
             Screen::Settings => self.load_settings_form(window, cx),
+            Screen::ProjectWorkspace(id) => self.core.send(Intent::ReadNumbers(id)),
             Screen::Nothing
             | Screen::Flow(_)
             | Screen::NewFlow
             | Screen::GitHub(_)
-            | Screen::Todos
-            | Screen::ProjectWorkspace(_) => {}
+            | Screen::Todos => {}
         }
         cx.notify();
     }

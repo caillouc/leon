@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use leon_domain::{Binding, Item, Member, ProjectId, ProjectWorkspace};
 
-use super::{MAP_LINES, MEMBER_LINES, left_out, map, member_view, used_by};
+use super::{MAP_LINES, MEMBER_LINES, budget, map, member_view, used_by};
 
 const LEAGUE: ProjectId = ProjectId(2);
 
@@ -248,11 +248,17 @@ fn a_member_s_view_shrinks_by_itself_within_its_budget() {
     }
 }
 
+/// The map's lines, and what was left out said once.
 #[test]
 fn what_was_left_out_is_said_once() {
-    assert_eq!(left_out("League", &league(), (&bound(), LEAGUE)), None);
+    let said = budget("League", &league(), (&bound(), LEAGUE));
+    let given = map("League", &league(), (&bound(), LEAGUE));
+    assert_eq!(said.map_lines, given.text.lines().count());
+    assert_eq!(said.left_out, None);
+    let crowd = budget("Crowd", &crowd(20, 0, 5), (&[], LEAGUE));
+    assert!(crowd.map_lines <= MAP_LINES, "{}", crowd.map_lines);
     assert_eq!(
-        left_out("Crowd", &crowd(20, 0, 5), (&[], LEAGUE)).as_deref(),
+        crowd.left_out.as_deref(),
         Some("Left out to stay within the budget: the map: what each member owns and uses.")
     );
 }

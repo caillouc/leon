@@ -130,18 +130,18 @@ impl Git for GitCli {
         git_line((self.path)(), dir, &args).ok()?.parse().ok()
     }
 
-    fn changed_since(&self, dir: &Path, since: i64) -> Option<bool> {
+    fn changed_since(&self, dir: &Path, since: i64) -> Option<(u32, bool)> {
         // `@<seconds>` is a time to the second (git 2.55, run 2026-12-05).
         let since = format!("--since=@{}", since.div_euclid(1000));
         let args = ["rev-list", "--count", &since, "HEAD", "--", "."];
         // No commit yet: nothing committed since.
-        let committed = git_line((self.path)(), dir, &args)
+        let commits = git_line((self.path)(), dir, &args)
             .ok()
             .and_then(|n| n.parse::<u32>().ok())
-            .is_some_and(|n| n > 0);
+            .unwrap_or(0);
         let args = ["status", "--porcelain", "--untracked-files=all", "--", "."];
         let uncommitted = git((self.path)(), dir, &args).ok()?;
-        Some(committed || !uncommitted.is_empty())
+        Some((commits, !uncommitted.is_empty()))
     }
 
     fn changes(&self, dir: &Path) -> Result<Vec<FileDiff>, PortError> {
@@ -290,8 +290,8 @@ mod commits_tests {
         assert_eq!(git.commits_since(outside.path(), day), None);
     }
 
-    /// A commit after the time, or a file not committed, in the folder only
-    /// (git 2.55, run 2026-12-05).
+    /// The commits after the time, and a file not committed, in the folder
+    /// only (git 2.55, run 2026-12-05).
     #[test]
     fn changed_since_a_time_in_the_folder() {
         let dir = tempfile::tempdir().unwrap();
@@ -307,13 +307,27 @@ mod commits_tests {
         let git = GitCli::default();
         // 2026-12-04T00:00:00Z.
         let since = 1_796_342_400_000;
-        assert_eq!(git.changed_since(repo, since), Some(false), "no commit yet");
+        assert_eq!(
+            git.changed_since(repo, since),
+            Some((0, false)),
+            "no commit yet"
+        );
         commit(repo, "worker/a", "2026-12-03T10:00:00+0000");
         commit(repo, "api/b", "2026-12-04T08:00:00+0000");
-        assert_eq!(git.changed_since(&repo.join("worker"), since), Some(false));
-        assert_eq!(git.changed_since(&repo.join("api"), since), Some(true));
+        commit(repo, "api/c", "2026-12-04T09:00:00+0000");
+        assert_eq!(
+            git.changed_since(&repo.join("worker"), since),
+            Some((0, false))
+        );
+        assert_eq!(
+            git.changed_since(&repo.join("api"), since),
+            Some((2, false))
+        );
         std::fs::write(repo.join("worker/new"), "x").unwrap();
-        assert_eq!(git.changed_since(&repo.join("worker"), since), Some(true));
+        assert_eq!(
+            git.changed_since(&repo.join("worker"), since),
+            Some((0, true))
+        );
         let outside = tempfile::tempdir().unwrap();
         assert_eq!(git.changed_since(outside.path(), since), None);
     }

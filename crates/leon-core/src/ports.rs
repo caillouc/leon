@@ -715,11 +715,11 @@ pub trait Git: Send + Sync + 'static {
     /// `day` ended, in local time (a profile's age, PW-15); `None` outside
     /// a repository or before its first commit.
     fn commits_since(&self, dir: &Path, day: leon_domain::Day) -> Option<u32>;
-    /// Whether something in `dir` changed since `since`, Unix milliseconds:
-    /// a commit of `HEAD` after it changed something there, or a file there
-    /// is not committed, untracked ones too (PW-12); `None` outside a
-    /// repository.
-    fn changed_since(&self, dir: &Path, since: i64) -> Option<bool>;
+    /// What changed in `dir` since `since`, Unix milliseconds: how many
+    /// commits of `HEAD` after it changed something there, and whether a
+    /// file there is not committed, untracked ones too (PW-12, PW-15);
+    /// `None` outside a repository.
+    fn changed_since(&self, dir: &Path, since: i64) -> Option<(u32, bool)>;
 }
 
 /// Talks to one repository host with the user's own login (P7, HOST-1):

@@ -166,7 +166,8 @@ async fn projects_touched_and_the_stats_read_them() {
         ]
     };
     assert_eq!(s.touched[&checked], members(Touch::Checked));
-    assert_eq!(s.touched[&changed], members(Touch::Changed));
+    // With the commits its worktree got.
+    assert_eq!(s.touched[&changed], members(Touch::Changed { commits: 2 }));
     let stats = crate::project_stats(&*h.storage, &*files, &*h.git, league).unwrap();
     let columns: Vec<Vec<&str>> = stats
         .lines()

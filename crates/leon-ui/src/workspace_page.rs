@@ -1,10 +1,12 @@
 //! A Project workspace's page (PW-15, PW-4), in the main pane, a place of
-//! NAV-12 like To do: its first steps until every member has a profile,
-//! then its members (`members_view`), each with its folder here or "not
-//! on this machine", its profile's summary and age; the members' folders
-//! drawer binds them (PW-3); Import and Discover start the baseline
-//! (`baseline_view`, PW-7, PW-8); what is known: what its flows learned,
-//! with "Tidy what is known" (`learned_info`, PW-14).
+//! NAV-12 like To do, one card each with its own view-model: the first
+//! steps until every member has a profile (`first_steps`); its members
+//! (here, each drawn by `members_view`), with its folder here or "not on
+//! this machine", its profile's summary and age, the members' folders
+//! drawer binding them (PW-3), Import and Discover starting the baseline
+//! (`baseline_view`, PW-7, PW-8); what is known (`known_view`, with what
+//! its flows learned, `learned_info`, PW-14); its work in progress
+//! (`work_view`); and the numbers month by month (`numbers_view`, USE-2).
 
 use std::path::{Path, PathBuf};
 
@@ -12,14 +14,13 @@ use gpui::{AnyElement, Context, FontWeight, IntoElement, SharedString, div, prel
 use leon_core::{Baseline, Intent, MemberChange, Snapshot};
 use leon_domain::{Member, ProjectId};
 
-use crate::icons::{Icon, icon};
+use crate::first_steps::{Step, steps, steps_card};
 use crate::picker::Look;
 use crate::theme::{self, rem};
 use crate::widgets::{centered, empty, pane_header, text_action};
 use crate::workspace::Workspace;
 
-/// What the page shows. Later steps add beside these: what is known, the
-/// work in progress and the numbers.
+/// What the page's head, first steps and members show.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Page {
     /// Its name, else its project's.
@@ -33,16 +34,6 @@ pub(crate) struct Page {
     /// The user's projects that can join: neither this one nor one a
     /// member is bound to, `(name, folder)`.
     pub addable: Vec<(String, PathBuf)>,
-    /// What the budgets of what agents are given left out (PW-11).
-    pub left_out: Option<String>,
-}
-
-/// One of the first steps (PW-4).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Step {
-    pub title: &'static str,
-    pub detail: String,
-    pub done: bool,
 }
 
 /// A member as the page lists it.
@@ -79,34 +70,6 @@ pub(crate) fn page(snapshot: &Snapshot, id: ProjectId) -> Option<Page> {
             }
         })
         .collect();
-    let total = members.len();
-    let written = members.iter().filter(|m| !m.summary.is_empty()).count();
-    let steps = (total == 0 || written < total).then(|| {
-        [
-            Step {
-                title: "The folder",
-                detail: project.path.display().to_string(),
-                done: true,
-            },
-            Step {
-                title: "The members",
-                detail: match total {
-                    0 => "Add your projects, or folders inside them".to_owned(),
-                    1 => "1 member".to_owned(),
-                    n => format!("{n} members"),
-                },
-                done: total > 0,
-            },
-            Step {
-                title: "The baseline",
-                detail: format!(
-                    "Import what exists, discover the projects, or write each member's \
-                     profile by hand in projects/<name>.md: {written} of {total} written"
-                ),
-                done: false,
-            },
-        ]
-    });
     let bound: Vec<&Path> = members.iter().filter_map(|m| m.folder.as_deref()).collect();
     let addable = snapshot
         .projects
@@ -114,12 +77,10 @@ pub(crate) fn page(snapshot: &Snapshot, id: ProjectId) -> Option<Page> {
         .filter(|p| p.id != id && !bound.contains(&p.path.as_path()))
         .map(|p| (p.name.clone(), p.path.clone()))
         .collect();
-    let title = w.name_or(&project.name).to_owned();
     Some(Page {
-        left_out: leon_core::left_out(&title, w, (&snapshot.bindings, id)),
-        title,
+        title: w.name_or(&project.name).to_owned(),
         folder: project.path.clone(),
-        steps,
+        steps: steps(&project.path, &members),
         members,
         addable,
     })
@@ -176,7 +137,9 @@ impl Workspace {
                                     .map(|steps| steps_card(steps, Self::baseline_actions(id, cx))),
                             )
                             .child(self.members_card(id, &page, cx))
-                            .child(self.known_card(id, page.left_out.clone(), cx)),
+                            .children(self.known_card(id, cx))
+                            .child(self.work_card(id, cx))
+                            .child(crate::numbers_view::numbers_card(&self.snapshot, id)),
                     )),
             )
             .into_any_element()
@@ -243,53 +206,6 @@ impl Workspace {
     }
 }
 
-/// The first steps: each done (green check) or to do (muted square), its
-/// title and where it stands; the baseline's with `baseline`, its actions.
-fn steps_card(steps: &[Step; 3], baseline: AnyElement) -> AnyElement {
-    let mut baseline = Some(baseline);
-    let rows = steps
-        .iter()
-        .enumerate()
-        .map(|(i, step)| {
-            let (glyph, color) = if step.done {
-                (Icon::Passed, theme::ok())
-            } else {
-                (Icon::Pending, theme::fg_muted())
-            };
-            row()
-                .flex()
-                .items_start()
-                .gap_3()
-                .child(div().flex_none().pt(rem(2.)).child(icon(glyph, color, 16.)))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(rem(3.))
-                        .child(
-                            div()
-                                .text_size(rem(13.5))
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(format!("{}. {}", i + 1, step.title)),
-                        )
-                        .child(
-                            div()
-                                .text_size(rem(12.5))
-                                .text_color(theme::fg_muted())
-                                // The folder is a path.
-                                .when(i == 0, |d| d.font_family(theme::MONO))
-                                .child(step.detail.clone()),
-                        )
-                        .children(if i == 2 { baseline.take() } else { None }),
-                )
-                .into_any_element()
-        })
-        .collect();
-    card("First steps", None, rows)
-}
-
 /// A card, as the To do page's groups: its title (14 semibold) with
 /// `actions` on its right, then its rows.
 pub(crate) fn card(
@@ -333,102 +249,30 @@ pub(crate) fn row() -> gpui::Div {
         .border_color(theme::border())
 }
 
+/// A row of a card saying one thing, 12.5 muted.
+pub(crate) fn note_row(text: impl Into<SharedString>) -> AnyElement {
+    row()
+        .text_size(rem(12.5))
+        .text_color(theme::fg_muted())
+        .child(text.into())
+        .into_any_element()
+}
+
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
     use std::path::PathBuf;
-    use std::sync::Arc;
 
-    use leon_core::Snapshot;
-    use leon_domain::{Binding, Item, Member, Project, ProjectId, ProjectWorkspace, profile_file};
+    use leon_domain::ProjectId;
 
     use super::{MemberRow, page};
-
-    /// A case: the members, those with a profile, each step done or not
-    /// (`None`: no steps).
-    type Case<'a> = (&'a [&'a str], &'a [&'a str], Option<[bool; 3]>);
-
-    fn project(id: i64, name: &str, path: &str) -> Project {
-        Project {
-            id: ProjectId(id),
-            name: name.into(),
-            path: path.into(),
-            collapsed: false,
-        }
-    }
-
-    fn member(name: &str) -> Member {
-        Member {
-            name: name.into(),
-            ..Member::default()
-        }
-    }
-
-    /// League (1) lists `members`, `profiles` written; api (2) is bound
-    /// as `atlas`; web (3) is not a member.
-    fn snapshot(members: &[&str], profiles: &[&str]) -> Snapshot {
-        let league = ProjectWorkspace {
-            name: String::new(),
-            members: members.iter().map(|m| member(m)).collect(),
-            items: profiles
-                .iter()
-                .map(|p| {
-                    let text = format!("---\nkind: profile\n---\nWhat {p} is.\n");
-                    Item::parse(&profile_file(p), &text).unwrap()
-                })
-                .collect(),
-            ..ProjectWorkspace::default()
-        };
-        Snapshot {
-            projects: Arc::new(vec![
-                project(1, "league", "/docs/league"),
-                project(2, "api", "/src/api"),
-                project(3, "web", "/src/web"),
-            ]),
-            workspaces: Arc::new(HashMap::from([(ProjectId(1), league)])),
-            bindings: Arc::new(vec![Binding {
-                workspace: ProjectId(1),
-                member: "atlas".into(),
-                folder: "/src/api".into(),
-            }]),
-            ..Snapshot::default()
-        }
-    }
-
-    /// The three steps of a new Project workspace, then none once every
-    /// member has a profile.
-    #[test]
-    fn the_first_steps_follow_the_members_and_their_profiles() {
-        let cases: [Case; 4] = [
-            (&[], &[], Some([true, false, false])),
-            (&["atlas", "stats"], &[], Some([true, true, false])),
-            (&["atlas", "stats"], &["atlas"], Some([true, true, false])),
-            (&["atlas", "stats"], &["atlas", "stats"], None),
-        ];
-        for (members, profiles, done) in cases {
-            let page = page(&snapshot(members, profiles), ProjectId(1)).unwrap();
-            let shown = page.steps.as_ref().map(|s| s.clone().map(|step| step.done));
-            assert_eq!(shown, done, "{members:?} {profiles:?}");
-        }
-        let page = page(&snapshot(&["atlas", "stats"], &["atlas"]), ProjectId(1)).unwrap();
-        let steps = page.steps.unwrap();
-        assert_eq!(
-            steps[0].detail,
-            PathBuf::from("/docs/league").display().to_string()
-        );
-        assert!(
-            steps[2].detail.ends_with("1 of 2 written"),
-            "{}",
-            steps[2].detail
-        );
-    }
+    use crate::test_data::{league, member};
 
     /// Each member with its folder here, or none: not on this machine, and
     /// its profile's summary; the projects to add leave out this one and
     /// those bound already.
     #[test]
     fn members_show_their_folder_here() {
-        let page = page(&snapshot(&["atlas", "stats"], &["atlas"]), ProjectId(1)).unwrap();
+        let page = page(&league(&["atlas", "stats"], &["atlas"]), ProjectId(1)).unwrap();
         assert_eq!(page.title, "league");
         assert_eq!(
             page.members,
@@ -453,25 +297,11 @@ mod tests {
         );
     }
 
+    /// An ordinary project has no page, nor any of its cards.
     #[test]
     fn an_ordinary_project_has_no_page() {
-        assert_eq!(page(&snapshot(&[], &[]), ProjectId(2)), None);
-    }
-
-    /// Past the map's budget the page says what was left out (PW-11).
-    #[test]
-    fn the_page_says_what_the_budget_left_out() {
-        let small = page(&snapshot(&["atlas", "stats"], &["atlas"]), ProjectId(1)).unwrap();
-        assert_eq!(small.left_out, None);
-        let names: Vec<String> = (0..71).map(|n| format!("m{n}")).collect();
-        let names: Vec<&str> = names.iter().map(String::as_str).collect();
-        let crowd = page(&snapshot(&names, &[]), ProjectId(1)).unwrap();
-        assert_eq!(
-            crowd.left_out.as_deref(),
-            Some(
-                "Left out to stay within the budget: the map: each member's own line: \
-                 they are given by group."
-            )
-        );
+        let snapshot = league(&[], &[]);
+        assert_eq!(page(&snapshot, ProjectId(2)), None);
+        assert_eq!(crate::known_view::known(&snapshot, ProjectId(2)), None);
     }
 }

@@ -231,7 +231,7 @@ impl Workspace {
     /// One to-do, under a line: its box, which marks it done or open again,
     /// its text, on the To do page how long it has been open ("3d"), and on
     /// hover a red bin that removes it.
-    fn todo_row(&self, todo: &Todo, place: &str, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn todo_row(&self, todo: &Todo, place: &str, cx: &mut Context<Self>) -> AnyElement {
         let (id, done) = (todo.id, todo.done);
         let group = SharedString::from(format!("todo-{place}-{}", id.0));
         let page = place == PAGE;

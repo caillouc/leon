@@ -30,11 +30,11 @@ pub(crate) fn touched_rows(snapshot: &Snapshot, id: FlowId) -> Option<Vec<Touche
             .map(|(member, touch)| TouchedRow {
                 member: member.clone(),
                 state: match touch {
-                    Touch::Changed => "changed",
+                    Touch::Changed { .. } => "changed",
                     Touch::Checked => "checked",
                     Touch::NotVisited => "not visited",
                 },
-                changed: *touch == Touch::Changed,
+                changed: matches!(touch, Touch::Changed { .. }),
             })
             .collect(),
     )
@@ -102,7 +102,7 @@ mod tests {
             touched: Arc::new(HashMap::from([(
                 FlowId(1),
                 vec![
-                    ("atlas".to_owned(), Touch::Changed),
+                    ("atlas".to_owned(), Touch::Changed { commits: 1 }),
                     ("hermes".to_owned(), Touch::Checked),
                     ("stats".to_owned(), Touch::NotVisited),
                 ],

@@ -171,6 +171,9 @@ pub(crate) struct State {
     /// The last reading of each flow's "Projects touched" asked: an older
     /// one landing after it is dropped.
     pub touched_asked: HashMap<FlowId, u64>,
+    /// The figures of each flow of a project whose Project workspace's page
+    /// asked for them, oldest first, or why they could not be read (PW-15).
+    pub numbers: Arc<HashMap<ProjectId, Result<Vec<leon_domain::FlowStats>, String>>>,
 }
 
 impl State {
@@ -434,6 +437,7 @@ impl State {
             bindings: Arc::clone(&self.bindings),
             profile_ages: Arc::clone(&self.profile_ages),
             touched: Arc::clone(&self.touched),
+            numbers: Arc::clone(&self.numbers),
         }
     }
 

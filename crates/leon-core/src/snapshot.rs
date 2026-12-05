@@ -132,6 +132,10 @@ pub struct Snapshot {
     /// Each Project workspace flow's members, in the shared file's order,
     /// with how far the flow went in them, once read (PW-12).
     pub touched: Arc<HashMap<leon_domain::FlowId, Vec<(String, crate::Touch)>>>,
+    /// The figures of each flow of a project whose Project workspace's page
+    /// asked for them, oldest first, as "Copy stats" reads them, or why
+    /// they could not be read (USE-2, PW-15).
+    pub numbers: Arc<HashMap<ProjectId, Result<Vec<leon_domain::FlowStats>, String>>>,
     /// Desktop notifications to show (NOTIF-1), oldest first. Each has a
     /// unique id so the UI shows it once.
     pub notifications: Arc<Vec<Notification>>,

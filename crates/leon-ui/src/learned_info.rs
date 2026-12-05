@@ -1,15 +1,14 @@
 //! "Learned" (PW-14): what a Project workspace flow's agents noted with
 //! `remember`, newest first, each with "Undo": in the flow's Info under its
-//! to-dos, and on the Project workspace's page with "Tidy what is known".
+//! to-dos, and on the Project workspace's page (`known_view`).
 
 use gpui::{AnyElement, Context, IntoElement, SharedString, div, prelude::*};
-use leon_core::{Baseline, Intent, Snapshot};
+use leon_core::{Intent, Snapshot};
 use leon_domain::{FlowId, Noted, NotedId, ProjectId};
 
 use crate::theme::{self, rem};
-use crate::widgets::{empty, label, text_action};
+use crate::widgets::{label, text_action};
 use crate::workspace::Workspace;
-use crate::workspace_page::{card, row};
 
 /// One thing noted, as "Learned" shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,7 +60,7 @@ pub(crate) fn workspace_learned(snapshot: &Snapshot, id: ProjectId) -> Vec<Learn
 
 impl Workspace {
     /// "Undo" on what was noted: its file or line goes.
-    fn undo(id: NotedId, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn undo(id: NotedId, cx: &mut Context<Self>) -> AnyElement {
         text_action(
             SharedString::from(format!("undo-noted-{}", id.0)),
             "Undo",
@@ -110,67 +109,6 @@ impl Workspace {
                 }))
                 .into_any_element(),
         )
-    }
-
-    /// The page's "What is known": what its flows learned, newest first,
-    /// then what the budgets left out; "Tidy what is known" on its head.
-    pub(crate) fn known_card(
-        &self,
-        id: ProjectId,
-        left_out: Option<String>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let tidy = text_action(
-            "workspace-tidy",
-            "Tidy what is known",
-            cx.listener(move |this, _, _, cx| {
-                this.members.baseline = Some((id, Baseline::Tidy));
-                cx.notify();
-            }),
-        );
-        let learned = workspace_learned(&self.snapshot, id);
-        let mut rows: Vec<AnyElement> = if learned.is_empty() {
-            vec![
-                row()
-                    .child(empty("Nothing learned yet."))
-                    .into_any_element(),
-            ]
-        } else {
-            learned
-                .into_iter()
-                .map(|r| {
-                    row()
-                        .flex()
-                        .items_start()
-                        .gap_3()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .gap(rem(3.))
-                                .child(div().text_size(rem(13.5)).child(r.line))
-                                .child(
-                                    div()
-                                        .text_size(rem(12.5))
-                                        .text_color(theme::fg_muted())
-                                        .child(format!("{} · {} · {}", r.kind, r.file, r.flow)),
-                                ),
-                        )
-                        .child(Self::undo(r.id, cx))
-                        .into_any_element()
-                })
-                .collect()
-        };
-        rows.extend(left_out.map(|said| {
-            row()
-                .text_size(rem(12.5))
-                .text_color(theme::fg_muted())
-                .child(said)
-                .into_any_element()
-        }));
-        card("What is known", Some(tidy.into_any_element()), rows)
     }
 }
 

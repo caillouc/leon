@@ -230,7 +230,10 @@ In code: `Flow` (`FlowId`, SQLite table `flows`) and `Conversation`
    the user undid (PW-14, SQLite `noted`). It hands the text to the UI in
    `Snapshot::copy`
    with the flash saying so; the UI puts it on the clipboard once
-   (`crates/leon-ui/src/flash.rs`).
+   (`crates/leon-ui/src/flash.rs`). A Project workspace's page reads the
+   same flows through the same function (`Intent::ReadNumbers`, into
+   `Snapshot::numbers`) and adds them up by the month each started in,
+   UTC (`leon_domain::by_month`, PW-15).
    A file marked reviewed in a diff (GIT-8) is a `leon_domain::Reviewed`:
    folder, tab, path and its diff's `FileDiff::fingerprint` (FNV-1a, the
    same across runs), saved in SQLite `reviewed_files` (I34,
@@ -600,14 +603,28 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   `origin`). Removing a project unbinds it, in the store's same
   transaction: its own members, and every member bound to its folder or a
   folder in it.
-- The page (PW-15, PW-4) is `Screen::ProjectWorkspace`, a place of NAV-12:
-  its view-model, `leon_ui::workspace_page::page`, is built from the
-  snapshot's `workspaces`, `bindings` and `profile_ages` (the first steps,
-  each member with its folder here or none, its profile's summary and age,
-  `members_view::profile_parts`, the projects that can join, what the
-  budgets left out), and later
-  steps add fields to it; `members_view.rs` draws the members, their parts
-  edited in place, and the members' folders drawer; `baseline_view.rs` the
+- The page (PW-15, PW-4) is `Screen::ProjectWorkspace`, a place of NAV-12,
+  one card per view-model, each built from the snapshot:
+  `leon_ui::workspace_page::page` (from `workspaces`, `bindings` and
+  `profile_ages`: each member with its folder here or none, its profile's
+  summary and age, `members_view::profile_parts`, the projects that can
+  join) and its first steps (`first_steps.rs`); "What is known"
+  (`known_view.rs`: how many lessons, decisions, feature notes and records
+  are kept, status `kept` or none; the map's lines and the folder's own
+  `AGENTS.md` and `CLAUDE.md` with theirs, `ProjectWorkspace::guides`, read
+  with the shared file; what the budgets left out,
+  `leon_core::budget`); "Work in progress" (`work_view.rs`: the flows not
+  archived by `Attention`, then the latest active, each with its open
+  to-dos, the commits each member got from it from `Snapshot::touched`,
+  and its requests and branch checks from `Snapshot::prs_of` and
+  `branch_checks_of`, drawn with the To do page's, Info's and the lists'
+  rows); "The numbers" (`numbers_view.rs`: `leon_domain::by_month` over
+  `Snapshot::numbers`). Opening the page sends `Intent::ReadNumbers`: one
+  job reads every flow of the project with `stats::flow_stats`, the
+  function "Copy stats" and `leon stats` read through, and its result
+  also gives each flow's "Projects touched" (an older reading landing late
+  is dropped). `members_view.rs` draws the members, their parts edited in
+  place, and the members' folders drawer; `baseline_view.rs` the
   baseline's actions and the card that says what will run before
   "Start". "+ Add project" opens a menu:
   adding a folder, or creating a Project workspace in a folder the system's
@@ -636,7 +653,8 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   (past one line per group, the last groups are only counted); a member's
   view cuts its "Where things are" lines, then its oldest lessons. What
   was left out (`Given::left_out`) is said once for the page by
-  `leon_core::left_out`. Ordinary projects get Leon's rules alone, the
+  `leon_core::budget`, with the map's lines. Ordinary projects get Leon's
+  rules alone, the
   same bytes as before.
 - Learning (PW-13, PW-14, I41): `remember` is one more tool of Leon's MCP
   server (`crates/leon-app-tools/src/remember_tool.rs`), offered to the
@@ -675,8 +693,9 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   the flow reached, `Git::changed_since` (`git rev-list --count
   --since=@<seconds> HEAD -- .`, then `git status --porcelain
   --untracked-files=all -- .`; `@<seconds>` checked with git 2.55,
-  2026-12-05) finds a commit since the flow's first message or a file not
-  committed; checked when a conversation entered a place and nothing
+  2026-12-05) finds commits since the flow's first message or a file not
+  committed, `Touch::Changed` keeping the most commits one place got;
+  checked when a conversation entered a place and nothing
   changed; else not visited. Read in a job when a Project workspace flow
   is viewed and when a turn of it ends, into `Snapshot::touched`; an older
   reading landing late is dropped. Info draws it with

@@ -1,5 +1,6 @@
 //! A project's flow stats (USE-2): "Copy stats" hands the UI what
-//! `leon stats` prints.
+//! `leon stats` prints, and a Project workspace's page gets the same
+//! figures (PW-15).
 
 use super::*;
 use crate::project_stats;
@@ -74,5 +75,21 @@ async fn copy_stats_gives_what_the_command_prints() {
              Empty\t\t\tno\t0\t0\t0\t0\t0\t0\t0.00\t0\t0\n",
             leon_domain::STATS_HEADER
         )
+    );
+
+    // The page's numbers: the same flows, the same totals.
+    core.send(Intent::ReadNumbers(api));
+    let s = until(&core, "the numbers", |s| s.numbers.contains_key(&api)).await;
+    let numbers = s.numbers[&api].as_ref().unwrap();
+    assert_eq!(leon_domain::stats_text(numbers), printed);
+    let months = leon_domain::by_month(numbers);
+    assert_eq!(months.len(), 1, "the flow never started is in no month");
+    assert_eq!(
+        (
+            months[0].month,
+            months[0].flows,
+            months[0].figures.usage.input_tokens
+        ),
+        ((1970, 1), 1, 100)
     );
 }

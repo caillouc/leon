@@ -36,11 +36,19 @@ impl WorkspaceFiles for WorkspaceToml {
         };
         Some(parse_workspace(&text).map(|(name, members)| {
             let (items, unreadable) = crate::known::read_items(folder);
+            let guides = ["AGENTS.md", "CLAUDE.md"]
+                .into_iter()
+                .filter_map(|name| {
+                    let text = std::fs::read_to_string(folder.join(name)).ok()?;
+                    Some((name.to_owned(), text.lines().count()))
+                })
+                .collect();
             ProjectWorkspace {
                 name,
                 members,
                 items,
                 unreadable,
+                guides,
             }
         }))
     }
@@ -377,6 +385,14 @@ mod tests {
         }
         let read = WorkspaceToml.read(&folder).unwrap().unwrap();
         assert_eq!((read.name.as_str(), read.members.len()), ("League", 0));
+        // The folder's own guides, with their lines.
+        assert_eq!(read.guides, [("AGENTS.md".to_owned(), 1)]);
+        std::fs::write(folder.join("CLAUDE.md"), "# Rules\n\nOne.\n").unwrap();
+        let read = WorkspaceToml.read(&folder).unwrap().unwrap();
+        assert_eq!(
+            read.guides,
+            [("AGENTS.md".to_owned(), 1), ("CLAUDE.md".to_owned(), 3)]
+        );
 
         // Members written, then a profile by hand: the file holds no path
         // of this machine, the profile is seen.

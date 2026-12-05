@@ -1,5 +1,6 @@
-//! A flow's figures: what the Flow tab's bar sums (FLOW-4), and the one
-//! line per flow that "Copy stats" and `leon stats` give (USE-2).
+//! A flow's figures: what the Flow tab's bar sums (FLOW-4), the one line
+//! per flow that "Copy stats" and `leon stats` give (USE-2), and the same
+//! figures month by month for a Project workspace's page (PW-15).
 
 use std::fmt::Write as _;
 
@@ -49,6 +50,18 @@ impl Figures {
                 Entry::TurnEnd { usage: Some(u) } => self.usage = self.usage.plus(*u),
                 Entry::TurnEnd { usage: None } | Entry::Notice { .. } | Entry::Error { .. } => {}
             }
+        }
+    }
+
+    /// Two flows' figures added up; the cost is known only when both are.
+    #[must_use]
+    pub fn plus(self, other: Self) -> Self {
+        Self {
+            conversations: self.conversations + other.conversations,
+            messages: self.messages + other.messages,
+            yours: self.yours + other.yours,
+            tool_calls: self.tool_calls + other.tool_calls,
+            usage: self.usage.plus(other.usage),
         }
     }
 }
@@ -142,6 +155,56 @@ pub fn stats_text(flows: &[FlowStats]) -> String {
         let _ = writeln!(text, "{}", flow.line());
     }
     text
+}
+
+/// The figures of the flows started in one month, UTC (PW-15).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct MonthStats {
+    /// The year and the month, 1 to 12.
+    pub month: (i64, i64),
+    /// How many flows started in it.
+    pub flows: usize,
+    /// How many of them were given a Project workspace's map (PW-9).
+    pub map: usize,
+    /// Their members visited, added up (PW-12).
+    pub members_visited: usize,
+    /// What their conversations did, added up.
+    pub figures: Figures,
+    /// What their agents noted, added up (PW-14).
+    pub noted: usize,
+    /// How much of that the user undid.
+    pub undone: usize,
+}
+
+/// `flows`' figures added up by the month each started in, newest month
+/// first; a flow never started is in none.
+pub fn by_month(flows: &[FlowStats]) -> Vec<MonthStats> {
+    let mut months: Vec<MonthStats> = Vec::new();
+    for flow in flows {
+        let Some(started) = flow.started else {
+            continue;
+        };
+        let (year, month, _) = Day::from_unix_ms(started).ymd();
+        let at = months
+            .iter()
+            .position(|m| m.month == (year, month))
+            .unwrap_or_else(|| {
+                months.push(MonthStats {
+                    month: (year, month),
+                    ..MonthStats::default()
+                });
+                months.len() - 1
+            });
+        let m = &mut months[at];
+        m.flows += 1;
+        m.map += usize::from(flow.map);
+        m.members_visited += flow.members_visited;
+        m.figures = m.figures.plus(flow.figures);
+        m.noted += flow.noted;
+        m.undone += flow.undone;
+    }
+    months.sort_by_key(|m| std::cmp::Reverse(m.month));
+    months
 }
 
 #[cfg(test)]

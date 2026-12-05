@@ -21,6 +21,10 @@ pub enum Intent {
     RemoveProject(ProjectId),
     /// Put the stats of every flow of a project on the clipboard (USE-2).
     CopyStats(ProjectId),
+    /// Read the figures of every flow of a project (USE-2), month by month
+    /// on its Project workspace's page, and how far each went in its
+    /// members (PW-12, PW-15).
+    ReadNumbers(ProjectId),
     /// Fold (`true`) or unfold a group — a GitHub list's group, Info's Now
     /// or Where — kept across restarts.
     FoldGroup(String, bool),

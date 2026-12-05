@@ -32,6 +32,10 @@ pub struct ProjectWorkspace {
     pub items: Vec<Item>,
     /// The files of what it knows that cannot be read, `(file, why)`.
     pub unreadable: Vec<(String, String)>,
+    /// Its folder's own `AGENTS.md` and `CLAUDE.md`, those it has, with how
+    /// many lines each: what a CLI reads in every conversation started
+    /// there (PW-15).
+    pub guides: Vec<(String, usize)>,
 }
 
 impl ProjectWorkspace {

@@ -92,6 +92,13 @@ pub(crate) enum Internal {
     /// A flow's "Projects touched", read in a job: the reading asked, and
     /// each member with how far the flow went in it (PW-12).
     Touched(FlowId, u64, Vec<(String, crate::Touch)>),
+    /// A project's figures for its Project workspace's page, read in a job:
+    /// the readings of "Projects touched" asked, and each flow (PW-15).
+    Numbers(
+        leon_domain::ProjectId,
+        HashMap<FlowId, u64>,
+        Result<Vec<crate::stats::FlowRead>, String>,
+    ),
     /// What a CLI said of its plan without a turn (DOCTOR-2).
     PlanUsage(leon_domain::BackendKind, crate::ports::PlanSaid),
     /// The models a CLI offers, as it listed them (I31).
@@ -539,6 +546,7 @@ impl Core {
             Internal::Member(found) => self.member_found(*found),
             Internal::Ages(asked, ages) => self.ages_read(asked, ages),
             Internal::Touched(id, asked, touched) => self.touched_read(id, asked, touched),
+            Internal::Numbers(project, asked, read) => self.numbers_read(project, &asked, read),
             Internal::PrDiff(item, files) => {
                 // Only the pull request still shown, not one closed since.
                 if let Some(diff) = self.state.pr_diff.as_mut().filter(|d| d.pr == item) {

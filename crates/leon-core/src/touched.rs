@@ -1,7 +1,8 @@
 //! "Projects touched" (PW-12, I46): each member of a Project workspace
-//! flow's project as changed, checked or not visited. Where the flow went
-//! comes from the folders Leon follows (CTX-2); what changed there is read
-//! from git, whatever the repository's host, in a job.
+//! flow's project as changed, with the commits made there, checked or not
+//! visited. Where the flow went comes from the folders Leon follows
+//! (CTX-2); what changed there is read from git, whatever the repository's
+//! host, in a job.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -17,8 +18,12 @@ use crate::repo::Internal;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Touch {
     /// An agent edited a file there, or a commit was made there during the
-    /// flow.
-    Changed,
+    /// flow: how many commits, the most git found in one of its places
+    /// (PW-15).
+    Changed {
+        /// The commits made there.
+        commits: u32,
+    },
     /// An agent worked there and changed nothing.
     Checked,
     /// No agent of the flow went there.
@@ -86,7 +91,8 @@ pub(crate) fn read(
         .map(|m| {
             let places = places(m, folder_of(here, &m.name), &trees);
             let changed = |place: &Path| {
-                since.is_some_and(|since| git.changed_since(place, since) == Some(true))
+                let (commits, uncommitted) = git.changed_since(place, since?)?;
+                (commits > 0 || uncommitted).then_some(commits)
             };
             (m.name.clone(), touch(&places, visits, changed))
         })
@@ -94,10 +100,11 @@ pub(crate) fn read(
 }
 
 /// How far a flow that went to `visits` went in a member at `places`:
-/// changed when `changed` says so of a place it reached (a folder of it
-/// entered, or a working tree of the flow holding it); checked when it
-/// entered one, started or working there; else not visited.
-fn touch(places: &[PathBuf], visits: &Visits, changed: impl Fn(&Path) -> bool) -> Touch {
+/// changed when `changed` gives the commits made in a place it reached (a
+/// folder of it entered, or a working tree of the flow holding it);
+/// checked when it entered one, started or working there; else not
+/// visited.
+fn touch(places: &[PathBuf], visits: &Visits, changed: impl Fn(&Path) -> Option<u32>) -> Touch {
     let entered = |p: &PathBuf| {
         visits
             .dirs
@@ -106,8 +113,15 @@ fn touch(places: &[PathBuf], visits: &Visits, changed: impl Fn(&Path) -> bool) -
             .any(|d| d.starts_with(p))
     };
     let reached = |p: &&PathBuf| entered(p) || visits.trees.iter().any(|t| p.starts_with(t));
-    if places.iter().filter(reached).any(|p| changed(p)) {
-        Touch::Changed
+    // The most, not the sum: a worktree and its main checkout can show the
+    // same commits.
+    if let Some(commits) = places
+        .iter()
+        .filter(reached)
+        .filter_map(|p| changed(p))
+        .max()
+    {
+        Touch::Changed { commits }
     } else if places.iter().any(entered) {
         Touch::Checked
     } else {
@@ -171,6 +185,8 @@ mod tests {
         list.iter().map(PathBuf::from).collect()
     }
 
+    const CHANGED: Touch = Touch::Changed { commits: 1 };
+
     /// A case: what it shows, the member's places, the flow's working
     /// trees, the folders its conversations were started in, the folders
     /// git says changed, what the member is.
@@ -216,7 +232,7 @@ mod tests {
                 &["/src/atlas"],
                 &["/docs/league"],
                 &["/src/atlas"],
-                Touch::Changed,
+                CHANGED,
             ),
             (
                 "in its worktree",
@@ -224,7 +240,7 @@ mod tests {
                 &["/wt/fix"],
                 &[],
                 &["/wt/fix/worker"],
-                Touch::Changed,
+                CHANGED,
             ),
             (
                 "its worktree entered, nothing changed",
@@ -248,7 +264,7 @@ mod tests {
                 &["/src/hermes"],
                 &["/src/hermes/api"],
                 &["/src/hermes/worker"],
-                Touch::Changed,
+                CHANGED,
             ),
             (
                 "a change where the flow never went is not its own",
@@ -265,8 +281,9 @@ mod tests {
                 dirs: paths(dirs),
             };
             let changed = paths(changed);
+            // One commit in each folder git says changed.
             let got = touch(&paths(places), &visits, |p: &Path| {
-                changed.iter().any(|c| c == p)
+                changed.iter().any(|c| c == p).then_some(1)
             });
             assert_eq!(got, expected, "{case}");
         }

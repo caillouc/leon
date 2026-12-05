@@ -49,7 +49,7 @@ mod workspaces;
 pub use app::{CoreHandle, Detached, Ports, detached, start};
 pub use baseline::{Baseline, announce};
 pub use doctor::About;
-pub use given::left_out;
+pub use given::{Budget, MAP_LINES, budget};
 pub use intent::{Intent, MemberChange};
 pub use latest::latest_models;
 pub use model_pick::settings_for_agent;

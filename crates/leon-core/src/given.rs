@@ -221,13 +221,18 @@ pub fn used_by(w: &ProjectWorkspace, member: &str) -> Vec<(String, Option<String
         .collect()
 }
 
-/// What Project workspace `w`'s budgets left out, said once for its page
-/// (PW-11, PW-15); `None` when nothing was.
-pub fn left_out(
-    title: &str,
-    w: &ProjectWorkspace,
-    here: (&[Binding], ProjectId),
-) -> Option<String> {
+/// What a Project workspace's page says of what its conversations are
+/// given (PW-11, PW-15).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Budget {
+    /// The lines of the map, given in its folder, of [`MAP_LINES`].
+    pub map_lines: usize,
+    /// What the budgets left out, said once; `None` when nothing was.
+    pub left_out: Option<String>,
+}
+
+/// What Project workspace `w`'s conversations are given, for its page.
+pub fn budget(title: &str, w: &ProjectWorkspace, here: (&[Binding], ProjectId)) -> Budget {
     let home = Path::new("");
     let mut said = Vec::new();
     let map = map(title, w, here);
@@ -240,7 +245,11 @@ pub fn left_out(
             said.push(format!("{}'s view: {}", m.name, view.left_out.join(", ")));
         }
     }
-    (!said.is_empty()).then(|| format!("Left out to stay within the budget: {}.", said.join("; ")))
+    Budget {
+        map_lines: map.text.lines().count(),
+        left_out: (!said.is_empty())
+            .then(|| format!("Left out to stay within the budget: {}.", said.join("; "))),
+    }
 }
 
 /// The lines giving the members in form `form`.

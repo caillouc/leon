@@ -352,6 +352,7 @@ impl Workspace {
             self.members.creating = None;
             self.screen = Screen::ProjectWorkspace(id);
             self.core.send(Intent::View(None));
+            self.core.send(Intent::ReadNumbers(id));
         }
         let gone = match self.screen {
             Screen::Flow(id) => self.snapshot.flow(id).is_none(),

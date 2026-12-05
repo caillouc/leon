@@ -73,7 +73,7 @@ pub use rewind::{REPLACES, Rewind, dropped};
 pub use settings::{CompanionPower, ConversationDefaults, Editor, OpenOn, Settings, Zoom};
 pub use shortcuts::{LeonScope, Shortcut};
 pub use sprint::{Iteration, current_sprint};
-pub use stats::{Figures, FlowStats, STATS_HEADER, stats_text};
+pub use stats::{Figures, FlowStats, MonthStats, STATS_HEADER, by_month, stats_text};
 pub use todo::{Todo, TodoId, open_todos, todo_flows};
 pub use tool_runs::{RunSummary, Shown, fold_turns, run_summary};
 pub use transcript::{
