@@ -31,8 +31,10 @@ coding-agent conversations across many repositories, on top of the coding CLIs
    Nothing blocks the UI thread.
 5. **Never duplicate code.** Reuse or extend what exists; merge the copies you
    meet in the code you touch.
-6. **Generic only.** Nothing specific to one user's agents, repos or workflow in
-   code, defaults or test data.
+6. **Design for different developers.** Keep personal and team conventions out
+   of code, defaults and test data. A feature must serve Leon's purpose of
+   managing coding-agent conversations across repositories. If it only makes
+   sense for one setup, identify the shared need with the maintainer first.
 7. **Verify, don't infer.** A fact about an external tool (CLI flag, file path,
    protocol field) comes from its docs or a real run, with the date. Otherwise
    write `⚠️ not verified`.
@@ -43,6 +45,39 @@ coding-agent conversations across many repositories, on top of the coding CLIs
 
 When blocked — unclear feature, missing decision, two readings that lead to
 different code — stop and ask: the question, the options, your recommendation.
+
+## The smallest complete change (Ponytail)
+
+Apply these rules when planning, coding and reviewing, even without the
+Ponytail skill installed. When delegating, give each agent the feature IDs
+and affected paths and ask it to read this file.
+
+1. **Trace the behaviour first.** Identify the developer's goal and any
+   provider-specific needs. Trace the closest workflow through its callers,
+   UI, core, adapters, storage, tests and fixtures as applicable. Check which
+   backends, repository hosts and platforms offer the same capability and
+   what must keep working without the new integration.
+2. **Extend the existing workflow.** Share common rules in the domain or core
+   and reuse the same UI and intents where the behaviour matches. Keep CLI
+   flags, authentication and response parsing in the adapter. Share only the
+   fields and actions with the same meaning. Never copy a screen or workflow
+   for a second provider or force it to support an action it lacks.
+3. **Resolve gaps explicitly.** Cover every applicable integration in the
+   approved scope. If an equivalent capability would be missing elsewhere and
+   the spec is silent, raise the gap with a recommendation before committing
+   to a provider-only design. Never silently expand scope or drop support.
+4. **Keep it small.** Prefer existing code, then the standard library or
+   platform, then an installed dependency. Make the smallest readable change
+   that covers all affected callers. Keep a single case simple. Extract a
+   shared abstraction only when concrete uses share a rule. Skip frameworks,
+   wrappers, settings and dependencies for hypothetical providers.
+   Preserve validation, error handling, accessibility and saved data.
+
+**Example for future work.** A request for GitLab repository discovery must
+also consider GitHub. If discovery is approved for both, share the selection
+and registration steps and isolate how each host lists repositories. A Leon
+Project remains a local folder that developers can add without either service.
+This example grants no approval to build discovery or change other features.
 
 ## Conventions
 
@@ -98,6 +133,12 @@ A bug fix starts with a test that fails.
 
 - Cites the feature ID(s) it implements.
 - Tests added; a bug fix has a test that failed before.
+- For shared behaviour, test the common rule and each affected adapter's
+  differences with fakes or fixtures. Check that existing workflows still
+  work when the new integration is unavailable.
+- In the PR or handoff, briefly name what was reused, which integrations were
+  checked, and any intentional differences or gaps. Justify new abstractions
+  with the concrete cases they serve.
 - `cargo xtask ci` passes (fmt, clippy, tests, layer check, cargo-deny).
 - architecture.md updated if the structure changed.
 - design.md followed, and updated if the look changed.
@@ -123,3 +164,13 @@ One word per concept, in code, UI and docs. A new concept: ask to add it here.
 | Base | Branch and commit a flow's branch started from. |
 | Status | `idle`, `running`, `needs_input`, `error`. |
 | To-do | A later step for the user, kept per flow, often waiting for something (a deploy, a review, an answer); added by the user or an agent. Not an agent's plan. In code: `Todo`. |
+| Project workspace | A project whose folder lists other projects, holds what is known about them and is where the flows across them are started. |
+| Member | A project a Project workspace lists: a working directory, a repository's root or a folder inside one. |
+| Map | The short text Leon gives an agent started from a Project workspace: its members, what each is called, owns and uses, and the lessons. |
+| Lesson | A rule learned from work in a Project workspace, given to later agents. |
+| Decision | A choice the user made in a flow of a Project workspace, kept with its options, in the user's words. |
+| Profile | What a member is and how to work in it, kept in the Project workspace. |
+| Feature note | How one feature runs across members, kept in the Project workspace. |
+| Record | What one flow of a Project workspace did, dated. |
+| Host | The service a repository lives on: GitHub or GitLab. |
+| Pull request, merge request | One concept, a change proposed for a branch, under each host's own word on screen: "pull request" on GitHub, "merge request" on GitLab. In code: `PullRequest`. |
