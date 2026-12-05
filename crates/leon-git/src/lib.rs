@@ -98,9 +98,14 @@ impl Git for GitCli {
         })
     }
 
+    fn origin(&self, dir: &Path) -> Option<String> {
+        git_line((self.path)(), dir, &["remote", "get-url", "origin"])
+            .ok()
+            .filter(|url| !url.is_empty())
+    }
+
     fn github_repo(&self, dir: &Path) -> Option<String> {
-        let url = git_line((self.path)(), dir, &["remote", "get-url", "origin"]).ok()?;
-        github_repo_of(&url)
+        github_repo_of(&self.origin(dir)?)
     }
 
     fn default_base(&self, dir: &Path) -> Option<String> {

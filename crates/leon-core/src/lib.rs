@@ -38,10 +38,11 @@ mod tools;
 mod update;
 mod usage;
 mod waiting;
+mod workspaces;
 
 pub use app::{CoreHandle, Detached, Ports, detached, start};
 pub use doctor::About;
-pub use intent::Intent;
+pub use intent::{Intent, MemberChange};
 pub use latest::latest_models;
 pub use model_pick::settings_for_agent;
 pub use snapshot::{

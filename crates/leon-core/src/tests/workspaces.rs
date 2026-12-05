@@ -1,0 +1,256 @@
+//! Project workspaces: the shared file read and written, members bound by
+//! origin or by the user, unbound with their project (PW-1 to PW-4).
+
+use std::collections::HashMap;
+
+use leon_domain::{Binding, Member, ProjectWorkspace};
+
+use super::*;
+use crate::MemberChange;
+use crate::ports::WorkspaceFiles;
+
+/// The shared files of a few folders, in memory.
+#[derive(Default)]
+pub(super) struct FakeFiles {
+    files: Mutex<HashMap<PathBuf, Result<ProjectWorkspace, String>>>,
+}
+
+impl WorkspaceFiles for FakeFiles {
+    fn read(&self, folder: &Path) -> Option<Result<ProjectWorkspace, String>> {
+        self.files.lock().unwrap().get(folder).cloned()
+    }
+    fn write_members(&self, folder: &Path, members: &[Member]) -> Result<(), PortError> {
+        match self.files.lock().unwrap().get_mut(folder) {
+            Some(Ok(w)) => {
+                w.members = members.to_vec();
+                Ok(())
+            }
+            _ => Err(PortError::new("writing members", "no shared file")),
+        }
+    }
+    fn create(&self, folder: &Path, name: &str) -> Result<(), PortError> {
+        self.files
+            .lock()
+            .unwrap()
+            .entry(folder.to_owned())
+            .or_insert_with(|| {
+                Ok(ProjectWorkspace {
+                    name: name.into(),
+                    ..ProjectWorkspace::default()
+                })
+            });
+        Ok(())
+    }
+}
+
+fn member(name: &str, repository: Option<&str>, folder: Option<&str>) -> Member {
+    Member {
+        name: name.into(),
+        repository: repository.map(Into::into),
+        folder: folder.map(Into::into),
+        ..Member::default()
+    }
+}
+
+fn bound(s: &Snapshot) -> Vec<(String, PathBuf)> {
+    let mut all: Vec<_> = s
+        .bindings
+        .iter()
+        .map(|b| (b.member.clone(), b.folder.clone()))
+        .collect();
+    all.sort();
+    all
+}
+
+/// A core over `storage`'s projects and `files`.
+async fn core_with(storage: &Arc<FakeStorage>, files: &Arc<FakeFiles>) -> CoreHandle {
+    let core = start(
+        &tokio::runtime::Handle::current(),
+        Ports {
+            workspace_files: Arc::clone(files) as Arc<dyn WorkspaceFiles>,
+            ..ports(
+                Arc::clone(storage) as Arc<dyn Storage>,
+                Arc::new(FakeBackends::default()),
+            )
+        },
+        Settings::default(),
+    );
+    until(&core, "loaded", |s| s.loaded).await;
+    core
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_without_the_shared_file_is_an_ordinary_one() {
+    let h = harness();
+    let s = until(&h.core, "loaded", |s| s.loaded).await;
+    assert_eq!(s.projects.len(), 1);
+    assert!(s.workspaces.is_empty());
+    assert!(s.bindings.is_empty());
+    assert_eq!(s.flash, None);
+}
+
+/// At start, a member whose repository is a project's `origin` is bound
+/// to it, a folder inside it too, whatever the protocol; removing that
+/// project unbinds them (PW-3, HOST-4).
+#[tokio::test(flavor = "multi_thread")]
+async fn members_are_bound_by_origin_and_unbound_with_their_project() {
+    let storage = Arc::new(FakeStorage::default());
+    let api = storage
+        .add_project("api", Path::new("/code/api"), 0)
+        .unwrap();
+    let docs = storage
+        .add_project("league", Path::new("/docs/league"), 0)
+        .unwrap();
+    let files = Arc::new(FakeFiles::default());
+    let league = ProjectWorkspace {
+        name: "League".into(),
+        members: vec![
+            member("results", Some("gitlab.com/acme/api"), None),
+            member(
+                "worker",
+                Some("gitlab.com/acme/api"),
+                Some("services/worker"),
+            ),
+            member("stats", Some("gitlab.com/acme/stats"), None),
+            member("notes", None, None),
+        ],
+        profiles: Vec::new(),
+    };
+    files
+        .files
+        .lock()
+        .unwrap()
+        .insert("/docs/league".into(), Ok(league));
+    let core = core_with(&storage, &files).await;
+    let s = until(&core, "bound", |s| s.bindings.len() == 2).await;
+    assert_eq!(
+        bound(&s),
+        [
+            ("results".to_owned(), PathBuf::from("/code/api")),
+            (
+                "worker".to_owned(),
+                PathBuf::from("/code/api/services/worker")
+            ),
+        ]
+    );
+    assert!(s.workspaces.contains_key(&docs.id));
+
+    core.send(Intent::RemoveProject(api.id));
+    let s = until(&core, "unbound", |s| s.bindings.is_empty()).await;
+    assert!(s.workspaces.contains_key(&docs.id));
+    assert!(storage.bindings.lock().unwrap().is_empty());
+}
+
+/// Created from a folder, it gets its files and its project; a member
+/// added as a folder is named after it, keeps where it is in its
+/// repository and is bound here; renamed, its folder follows; taken out,
+/// it is unbound (PW-4).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_workspace_is_created_and_its_members_kept() {
+    let storage = Arc::new(FakeStorage::default());
+    let files = Arc::new(FakeFiles::default());
+    let core = core_with(&storage, &files).await;
+    core.send(Intent::CreateWorkspace("/docs/league".into()));
+    let s = until(&core, "created", |s| !s.workspaces.is_empty()).await;
+    let id = s.projects[0].id;
+    assert_eq!(s.workspaces[&id].name, "league");
+
+    let worker = PathBuf::from("/code/api/services/worker");
+    core.send(Intent::Member(id, MemberChange::Add(worker.clone())));
+    let s = until(&core, "member", |s| s.workspaces[&id].members.len() == 1).await;
+    assert_eq!(
+        s.workspaces[&id].members,
+        [member(
+            "worker",
+            Some("gitlab.com/acme/api"),
+            Some("services/worker")
+        )]
+    );
+    assert_eq!(bound(&s), [("worker".to_owned(), worker.clone())]);
+
+    let edit = MemberChange::Edit {
+        name: "worker".into(),
+        member: Member {
+            role: Some(" Sends the alerts ".into()),
+            group: Some("  ".into()),
+            ..member(
+                "alerts",
+                Some("gitlab.com/acme/api"),
+                Some("services/worker"),
+            )
+        },
+    };
+    core.send(Intent::Member(id, edit));
+    let s = until(&core, "renamed", |s| {
+        s.workspaces[&id].members[0].name == "alerts"
+    })
+    .await;
+    assert_eq!(
+        s.workspaces[&id].members[0].role.as_deref(),
+        Some("Sends the alerts")
+    );
+    assert_eq!(s.workspaces[&id].members[0].group, None);
+    assert_eq!(bound(&s), [("alerts".to_owned(), worker)]);
+
+    core.send(Intent::Member(id, MemberChange::Remove("alerts".into())));
+    let s = until(&core, "removed", |s| s.workspaces[&id].members.is_empty()).await;
+    assert!(s.bindings.is_empty());
+}
+
+/// The user binds a member with no origin to a folder of their choice.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_user_binds_a_member_to_a_folder() {
+    let storage = Arc::new(FakeStorage::default());
+    let docs = storage
+        .add_project("league", Path::new("/docs/league"), 0)
+        .unwrap();
+    let files = Arc::new(FakeFiles::default());
+    let league = ProjectWorkspace {
+        members: vec![member("notes", None, None)],
+        ..ProjectWorkspace::default()
+    };
+    files
+        .files
+        .lock()
+        .unwrap()
+        .insert("/docs/league".into(), Ok(league));
+    let core = core_with(&storage, &files).await;
+    let folder = PathBuf::from("/elsewhere/notes");
+    core.send(Intent::Member(
+        docs.id,
+        MemberChange::Bind("notes".into(), folder),
+    ));
+    let s = until(&core, "bound", |s| !s.bindings.is_empty()).await;
+    assert_eq!(
+        s.bindings.as_slice(),
+        [Binding {
+            workspace: docs.id,
+            member: "notes".into(),
+            folder: "/elsewhere/notes".into(),
+        }]
+    );
+}
+
+/// A file from a newer Leon, or one it cannot read, shows a notice; the
+/// project stays an ordinary one (PW-2).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shared_file_that_cannot_be_read_shows_a_notice() {
+    let storage = Arc::new(FakeStorage::default());
+    storage
+        .add_project("league", Path::new("/docs/league"), 0)
+        .unwrap();
+    let files = Arc::new(FakeFiles::default());
+    files
+        .files
+        .lock()
+        .unwrap()
+        .insert("/docs/league".into(), Err("written by a newer Leon".into()));
+    let core = core_with(&storage, &files).await;
+    let s = until(&core, "notice", |s| s.flash.is_some()).await;
+    assert!(s.workspaces.is_empty());
+    let (_, notice) = s.flash.clone().unwrap();
+    assert!(
+        notice.contains("league") && notice.contains("newer Leon"),
+        "{notice}"
+    );
+}

@@ -1,0 +1,24 @@
+# The League's Project workspace, format version 1.
+version = 1
+name = "League"
+# Not Leon's: kept as written.
+owner = "platform team"
+
+[[members]]
+name = "atlas"
+role = "Match results API"
+group = "core"
+repository = "gitlab.com/league/atlas"
+
+[[members]]
+name = "worker"
+repository = "gitlab.com/league/hermes"
+folder = "apps/worker"
+# A key of a later Leon, kept with its member.
+since = 2026
+
+[[members]]
+name = "notes"
+
+[budget]
+lines = 75

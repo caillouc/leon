@@ -11,6 +11,7 @@ mod diff;
 mod doctor;
 mod flow;
 mod github;
+mod host;
 mod limits;
 mod mcp;
 mod merge_rail;
@@ -28,6 +29,7 @@ mod tool_runs;
 mod transcript;
 mod unified_diff;
 mod update;
+mod workspace;
 
 pub use agent_file::{Capability, capabilities, cli_for_model, full_cli_order};
 pub use backend::BackendKind;
@@ -48,6 +50,7 @@ pub use github::{
     BoardOption, Check, CheckState, Comment, GhKind, GhRef, Issue, Label, PrState, PullRequest,
     ReviewThread, issues_by_status, prs_by_repo, repo_name,
 };
+pub use host::repo_address;
 pub use limits::{LimitWindow, PlanUsage, window_name, with_model_windows};
 pub use mcp::{McpServer, mcp_servers_map, split_command};
 pub use merge_rail::{LinkAfter, Rail, RailState, RailStep, Refused, merge_rail, set_after};
@@ -68,3 +71,6 @@ pub use transcript::{
 };
 pub use unified_diff::parse_diff;
 pub use update::{Release, Update, is_newer};
+pub use workspace::{
+    Binding, KNOWN_FOLDERS, Member, ProjectWorkspace, bind_by_origin, free_name, is_machine_path,
+};

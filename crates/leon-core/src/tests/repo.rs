@@ -32,6 +32,15 @@ impl Git for FakeGit {
             checks: vec![],
         }
     }
+    /// `/code/api` is cloned over ssh, `/code/web` over https; the others
+    /// have no `origin`.
+    fn origin(&self, dir: &Path) -> Option<String> {
+        match dir.to_str()? {
+            "/code/api" => Some("git@gitlab.com:acme/api.git".into()),
+            "/code/web" => Some("https://gitlab.com/acme/web".into()),
+            _ => None,
+        }
+    }
     /// `/code/docs` sits on its default branch, `main`.
     fn branch(&self, dir: &Path) -> Option<String> {
         Some(

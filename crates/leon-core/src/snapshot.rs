@@ -103,6 +103,12 @@ pub struct Snapshot {
     /// The GitHub repository (`owner/name`) of each project, from its
     /// `origin`: an issue starts a flow in its repository's project.
     pub project_repos: Arc<HashMap<ProjectId, String>>,
+    /// The Project workspaces, by project: the projects whose folder holds
+    /// a shared file Leon reads (PW-1, PW-2).
+    pub workspaces: Arc<HashMap<ProjectId, leon_domain::ProjectWorkspace>>,
+    /// Which folder each member of a Project workspace is on this machine
+    /// (PW-3); a member without one is not on this machine.
+    pub bindings: Arc<Vec<leon_domain::Binding>>,
     /// Desktop notifications to show (NOTIF-1), oldest first. Each has a
     /// unique id so the UI shows it once.
     pub notifications: Arc<Vec<Notification>>,

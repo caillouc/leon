@@ -14,6 +14,7 @@ mod todos;
 mod tools;
 mod turns;
 mod update;
+mod workspaces;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -44,6 +45,7 @@ struct FakeStorage {
     plan_usage: Mutex<Vec<leon_domain::PlanUsage>>,
     reviewed: Mutex<Vec<leon_domain::Reviewed>>,
     waiting: Mutex<std::collections::BTreeMap<ConversationId, crate::ports::WaitingFor>>,
+    bindings: Mutex<Vec<leon_domain::Binding>>,
 }
 
 impl Storage for FakeStorage {
@@ -192,8 +194,31 @@ impl Storage for FakeStorage {
         Ok(())
     }
     fn remove_project(&self, id: ProjectId) -> Result<(), PortError> {
-        self.projects.lock().unwrap().retain(|p| p.id != id);
+        let mut projects = self.projects.lock().unwrap();
+        if let Some(gone) = projects.iter().find(|p| p.id == id) {
+            self.bindings
+                .lock()
+                .unwrap()
+                .retain(|b| b.workspace != id && !b.folder.starts_with(&gone.path));
+        }
+        projects.retain(|p| p.id != id);
         self.flows.lock().unwrap().retain(|c| c.project != id);
+        Ok(())
+    }
+    fn bindings(&self) -> Result<Vec<leon_domain::Binding>, PortError> {
+        Ok(self.bindings.lock().unwrap().clone())
+    }
+    fn bind(&self, binding: &leon_domain::Binding) -> Result<(), PortError> {
+        let mut all = self.bindings.lock().unwrap();
+        all.retain(|b| (b.workspace, &b.member) != (binding.workspace, &binding.member));
+        all.push(binding.clone());
+        Ok(())
+    }
+    fn unbind(&self, workspace: ProjectId, member: &str) -> Result<(), PortError> {
+        self.bindings
+            .lock()
+            .unwrap()
+            .retain(|b| b.workspace != workspace || b.member != member);
         Ok(())
     }
     fn list_flows(&self) -> Result<Vec<Flow>, PortError> {
@@ -484,6 +509,7 @@ fn ports(storage: Arc<dyn Storage>, backends: Arc<dyn Backends>) -> Ports {
         }),
         updater: Arc::new(update::FakeUpdater::default()),
         editors: Arc::new(editor::FakeEditors::default()),
+        workspace_files: Arc::new(workspaces::FakeFiles::default()),
     }
 }
 

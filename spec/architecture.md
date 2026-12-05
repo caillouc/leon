@@ -101,7 +101,7 @@ Ports and adapters: dependencies point inward, to the core and the domain.
 |---|---|---|---|
 | 1 | `leon-domain` | Pure types and rules: ids, projects, settings; later conversation state, events, status/unread rules, PR badge, fold matching | nothing internal |
 | 2 | `leon-core` | Owns state, publishes snapshots, defines the ports (traits); later starts/resumes conversations and routes events. Also what every adapter shares with Leon's own processes: `ipc` (their local connections), `programs` (finding and starting a program) and `files` (`write_atomic`: a file written whole, through a temporary file then one rename) | domain |
-| 3 | adapters: `leon-config` (TOML → settings; writes the user's file for Settings: `ConfigFile`), `leon-store` (SQLite: `Storage`), `leon-backends` (Claude Code stream-json; Codex app-server and ACP for Copilot CLI through one JSON-RPC runner: `Backends`), `leon-catalog` (agent files: `Catalog`), `leon-git` (`git` command: `Git`), `leon-github` (`gh` command: `GitHub`), `leon-app-tools` (MCP server for agents: `AppTools`, tool calls sent to the core as `AppToolRequest`s) | Implement one port each against the outside world | domain, core; never another adapter |
+| 3 | adapters: `leon-config` (TOML → settings; writes the user's file for Settings: `ConfigFile`; a Project workspace's shared file: `WorkspaceFiles`), `leon-store` (SQLite: `Storage`), `leon-backends` (Claude Code stream-json; Codex app-server and ACP for Copilot CLI through one JSON-RPC runner: `Backends`), `leon-catalog` (agent files: `Catalog`), `leon-git` (`git` command: `Git`), `leon-github` (`gh` command: `GitHub`), `leon-app-tools` (MCP server for agents: `AppTools`, tool calls sent to the core as `AppToolRequest`s) | Implement one port each against the outside world | domain, core; never another adapter |
 | 3 | `leon-ui` | Views, input → intents. The only crate that uses GPUI | domain, core |
 | 4 | `leon` (bin) | Builds the adapters, starts the core, starts the UI; Leon's own facts for Doctor (`about.rs`) and updating itself (`update.rs`: `Updater`) | any |
 | — | `xtask` | `cargo xtask ci`, `cargo xtask layers` | no Leon crate |
@@ -415,6 +415,39 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   one task per CLI, its two commands at once; each answer lands in the
   snapshot on its own (`Snapshot::tools`), `Snapshot::tools_pending` naming
   the CLIs still asked.
+
+## Project workspaces (PW-1 to PW-4, D10, I38)
+
+- A project is a Project workspace when its folder holds
+  `.leon/workspace.toml`: `version = 1`, `name`, then one `[[members]]`
+  table each (`name`, `role`, `group`, `repository`, `folder`). Read and
+  written by `leon-config` (`workspace.rs`, `WorkspaceToml`, the core's
+  `WorkspaceFiles` port), as Settings write `config.toml`: `toml_edit`,
+  comments, order and unknown keys kept, a member's own unknown keys too
+  (found by its name, else by its repository and folder), written whole
+  (`files::write_atomic`). A file from a newer Leon, or one it cannot
+  read, is never rewritten; the core flashes a notice naming the project,
+  which stays an ordinary one. No path of this machine is read or written
+  there (`leon_domain::is_machine_path`): `repository` is
+  `leon_domain::repo_address` of the member's `origin` (`host/path`, the
+  same under https and ssh), `folder` its place inside that repository,
+  `/`-separated.
+- Creating one (`Intent::CreateWorkspace`) puts the shared file, a starter
+  `AGENTS.md` and the empty folders of `leon_domain::KNOWN_FOLDERS` in the
+  folder, keeping what is there, then registers it as a project. No git
+  command (D4).
+- Which folder a member is on this machine is a `leon_domain::Binding`,
+  SQLite `member_folders` (store migration 26), loaded at start. The core
+  (`crates/leon-core/src/workspaces.rs`) reads each project's shared file
+  at start and when a project is added, and each project's repository
+  address (`Git::origin`), then binds without asking each member not bound
+  yet whose repository is a project's `origin`
+  (`leon_domain::bind_by_origin`, never by name). The user adds, edits,
+  removes and binds members with `Intent::Member` (`MemberChange`); a
+  folder added is read in a job (its working tree and that tree's
+  `origin`). Removing a project unbinds it, in the store's same
+  transaction: its own members, and every member bound to its folder or a
+  folder in it.
 
 ## UI shell
 

@@ -142,6 +142,12 @@ pub(crate) struct State {
     pub editors: Arc<Vec<leon_domain::Editor>>,
     /// The GitHub repository of each project, from its `origin`.
     pub project_repos: Arc<HashMap<ProjectId, String>>,
+    /// Each project's repository address, from its `origin` (HOST-4).
+    pub addresses: HashMap<ProjectId, String>,
+    /// The Project workspaces, by project (PW-1).
+    pub workspaces: Arc<HashMap<ProjectId, leon_domain::ProjectWorkspace>>,
+    /// Which folder each member is on this machine (PW-3).
+    pub bindings: Arc<Vec<leon_domain::Binding>>,
 }
 
 impl State {
@@ -413,6 +419,8 @@ impl State {
             usage: Arc::clone(&self.usage),
             editors: Arc::clone(&self.editors),
             project_repos: Arc::clone(&self.project_repos),
+            workspaces: Arc::clone(&self.workspaces),
+            bindings: Arc::clone(&self.bindings),
         }
     }
 }
