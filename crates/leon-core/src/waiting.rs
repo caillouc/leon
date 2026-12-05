@@ -37,7 +37,12 @@ impl Core {
     /// and lets other agents' messages go meanwhile (FLOW-1).
     pub(crate) fn send_next(&mut self, id: ConversationId) {
         // Stopped by the user: it all waits for the user's next message.
-        let Some(s) = self.state.conversations.get(&id).filter(|s| !s.stopped) else {
+        let Some(s) = self
+            .state
+            .conversations
+            .get(&id)
+            .filter(|s| !s.conversation.stopped)
+        else {
             return;
         };
         if !s.queued.is_empty() {

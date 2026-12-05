@@ -265,6 +265,7 @@ impl Storage for FakeStorage {
             folder: None,
             tab_closed: false,
             failed: false,
+            stopped: false,
         };
         list.push(s.clone());
         Ok(s)

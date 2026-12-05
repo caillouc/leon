@@ -155,6 +155,10 @@ pub struct ConversationSettings {
 
 /// One agent's own CLI flow inside a flow.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent marks, one saved column each"
+)]
 pub struct Conversation {
     /// Store id.
     pub id: ConversationId,
@@ -182,6 +186,9 @@ pub struct Conversation {
     /// Its last turn failed: it shows its error until the next message, also
     /// after a restart.
     pub failed: bool,
+    /// The user stopped its turn: what waits for it stays held until the
+    /// user writes to it again, also after a restart (CONV-6).
+    pub stopped: bool,
 }
 
 #[cfg(test)]

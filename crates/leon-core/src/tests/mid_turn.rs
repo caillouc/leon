@@ -72,6 +72,57 @@ async fn a_stop_holds_the_queued_messages_until_the_user_writes_again() {
     );
 }
 
+/// The stop is saved: after a restart the queued message still waits for
+/// the user, then goes after the user's next message (CONV-6, I30).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_holds_the_queued_messages_after_a_restart() {
+    let h = harness();
+    let id = new_flow(&h, BackendKind::Codex).await;
+    next_command(&h, 0).await;
+    send(&h, id, "Then update the docs");
+    until(&h.core, "queued", |s| {
+        s.conversations[&id].queued.len() == 1
+    })
+    .await;
+    h.core.send(Intent::Stop(id));
+    assert_eq!(next_command(&h, 0).await, BackendCommand::Interrupt);
+    end_turn(&h, 0, true);
+    until(&h.core, "stopped", |s| s.flows[0].status == Status::Idle).await;
+
+    let backends = Arc::new(FakeBackends::default());
+    let h = Harness {
+        core: start(
+            &tokio::runtime::Handle::current(),
+            ports(h.storage.clone(), backends.clone()),
+            Settings::default(),
+        ),
+        storage: h.storage,
+        backends,
+        git: h.git,
+    };
+    until(&h.core, "held", |s| {
+        s.loaded
+            && s.conversations
+                .get(&id)
+                .is_some_and(|c| c.queued.len() == 1)
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(h.backends.started.lock().unwrap().is_empty());
+
+    send(&h, id, "Only fix the test");
+    started(&h, 1).await;
+    assert_eq!(
+        next_command(&h, 0).await,
+        BackendCommand::Send("Only fix the test".into())
+    );
+    end_turn(&h, 0, false);
+    assert_eq!(
+        next_command(&h, 0).await,
+        BackendCommand::Send("Then update the docs".into())
+    );
+}
+
 /// The answer of an agent a stopped conversation started waits too, and the
 /// stop says so; the agent itself goes on (FLOW-1).
 #[tokio::test(flavor = "multi_thread")]

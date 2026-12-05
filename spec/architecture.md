@@ -110,6 +110,7 @@ Ports and adapters: dependencies point inward, to the core and the domain.
 | 4 | `leon` (bin) | Builds the adapters, starts the core, starts the UI; Leon's own facts for Doctor (`about.rs`) and updating itself (`update.rs`: `Updater`) | any |
 | — | `xtask` | `cargo xtask ci`, `cargo xtask layers` | no Leon crate |
 | — | `vendor/gpui-pre` | GPUI's published crate, its last frame made public for the game (I37, `vendor/gpui-pre/LEON.md`); `[patch.crates-io]` builds it in place of crates.io's, the workspace excludes it | — |
+| — | `vendor/gpui-pre-macos` | GPUI's published macOS platform crate, a dialog's keyboard focus starting on its Cancel button (maintainer, 2026-12-05, `vendor/gpui-pre-macos/LEON.md`); `[patch.crates-io]` builds it in place of crates.io's, the workspace excludes it | — |
 
 A new crate goes into both this table and `xtask/src/layers.rs`, or CI fails.
 
@@ -179,11 +180,12 @@ In code: `Flow` (`FlowId`, SQLite table `flows`) and `Conversation`
    once. A conversation found still in its turn gets its `reply_to` back from
    its transcript (`agents::works_for`). A turn the CLI reports stopped by
    the user (`TurnEnded { stopped: true }`) marks the conversation `stopped`
-   (in memory only): its inbox and queued messages wait, `send_next` and
-   `message` hold them, and a request held there is not waited for
-   (`State::waiting_for`), until the user sends it a message or edits one
-   (`send_at`, `rewind` clear the mark); after a restart the mark is gone and
-   they go as at any startup.
+   (`Conversation::stopped`, saved in the SQLite `conversations.stopped`
+   column from store migration 27, `Core::set_stopped`): its inbox and
+   queued messages wait, `send_next` and `message` hold them, and a request
+   held there is not waited for (`State::waiting_for`), until the user sends
+   it a message or edits one (`send_at`, `rewind` clear the mark); after a
+   restart the mark is loaded with the conversation, so they still wait.
 5. `message_agent(conversation, text)` follows the same path. A message the
    user types in the coder's conversation is answered to the user.
 6. `rename_flow` edits the flow. A folder joins the flow

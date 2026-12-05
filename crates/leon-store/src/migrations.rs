@@ -197,6 +197,9 @@ const MIGRATIONS: &[&str] = &[
       SELECT 'flow', COALESCE(MAX(id), 0) + 1 FROM flows;
     INSERT INTO id_sequences (entity, next_id)
       SELECT 'conversation', COALESCE(MAX(id), 0) + 1 FROM conversations;",
+    // 27: whether the user stopped a conversation's turn, so what waits for
+    // it stays held after a restart until the user writes to it (CONV-6).
+    "ALTER TABLE conversations ADD COLUMN stopped INTEGER NOT NULL DEFAULT 0;",
 ];
 
 /// Latest schema version this build knows.
@@ -337,11 +340,10 @@ mod tests {
     fn id_sequences_start_after_existing_rows_when_upgrading() {
         let mut conn = Connection::open_in_memory().unwrap();
         conn.pragma_update(None, "foreign_keys", true).unwrap();
-        for sql in &MIGRATIONS[..MIGRATIONS.len() - 1] {
+        for sql in &MIGRATIONS[..25] {
             conn.execute_batch(sql).unwrap();
         }
-        conn.pragma_update(None, "user_version", latest() - 1)
-            .unwrap();
+        conn.pragma_update(None, "user_version", 25).unwrap();
         conn.execute_batch(
             "INSERT INTO projects (id, name, path, added_at) VALUES (7, 'api', '/code/api', 0);
              INSERT INTO flows (id, project_id, title, updated_at) VALUES (41, 7, 'Fix', 0);
@@ -450,6 +452,42 @@ mod tests {
         conn.execute("DELETE FROM conversations WHERE id = 2", [])
             .unwrap();
         assert_eq!(continues(&conn), [(1, None), (3, None)]);
+    }
+
+    /// Conversations saved before keep their rows and are not stopped
+    /// (CONV-6).
+    #[test]
+    fn conversations_saved_before_are_not_stopped() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        for sql in &MIGRATIONS[..26] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 26).unwrap();
+        conn.execute_batch(
+            "INSERT INTO projects (id, name, path, added_at) VALUES (1, 'api', '/code/api', 0);
+            INSERT INTO flows (id, project_id, title, updated_at) VALUES (1, 1, 'Fix', 0);
+            INSERT INTO conversations (id, flow_id, backend, permission, working_dir, failed)
+              VALUES (1, 1, 'claude', 'auto', '/code/api', 1),
+                     (2, 1, 'codex', 'auto', '/code/api', 0);",
+        )
+        .unwrap();
+        run(&mut conn).unwrap();
+        let rows: Vec<(i64, String, bool, bool)> = conn
+            .prepare("SELECT id, backend, failed, stopped FROM conversations ORDER BY id")
+            .unwrap()
+            .query_map([], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            rows,
+            [
+                (1, "claude".into(), true, false),
+                (2, "codex".into(), false, false)
+            ]
+        );
     }
 
     /// A mark goes with either of its links, and so with their flow

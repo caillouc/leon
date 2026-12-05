@@ -238,7 +238,7 @@ impl Core {
             .conversations
             .get(&target)
             .filter(|s| s.conversation.flow == flow)
-            .map(|s| (!ready(s.status), s.stopped))
+            .map(|s| (!ready(s.status), s.conversation.stopped))
             .ok_or_else(|| format!("Conversation {} is not in this flow.", target.0))?;
         let name = self.state.conversation_name(target);
         self.message(caller, target, text.to_owned(), Sent::Request);
@@ -284,7 +284,7 @@ impl Core {
         let Some(s) = self.state.conversations.get_mut(&to) else {
             return;
         };
-        if !ready(s.status) || s.stopped {
+        if !ready(s.status) || s.conversation.stopped {
             s.inbox.push_back(Waiting { from, text, sent });
             self.save_waiting(to);
             return;

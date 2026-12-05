@@ -31,6 +31,7 @@ pub(crate) fn conversation(id: i64, started_by: Option<i64>) -> ConversationView
             folder: None,
             tab_closed: false,
             failed: false,
+            stopped: false,
         },
         status: Status::Idle,
         subagents: Subagents::default(),

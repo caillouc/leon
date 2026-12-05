@@ -844,11 +844,11 @@ impl Core {
 
     fn send_at(&mut self, id: ConversationId, text: &str, images: &[Image], at: Option<usize>) {
         self.with_images(id, images, |core, files| {
+            // The user writes to it again: what waits for it goes on (CONV-6).
+            core.set_stopped(id, false);
             let Some(s) = core.state.conversations.get_mut(&id) else {
                 return Ok(());
             };
-            // The user writes to it again: what waits for it goes on (CONV-6).
-            s.stopped = false;
             let shown = s.questions.first().filter(|_| at.is_none()).cloned();
             let ready = crate::agents::ready(s.status);
             let backend = s.conversation.settings.backend;
@@ -1077,8 +1077,6 @@ impl Core {
         if s.status == Status::Running || !is_user || text.trim().is_empty() {
             return Err(invalid());
         }
-        // The user writes to it again: what waits for it goes on (CONV-6).
-        s.stopped = false;
         let rewind = Rewind::of(
             &transcript.entries,
             entry,
@@ -1091,6 +1089,8 @@ impl Core {
                 .replace_entries(id, &transcript.entries[..entry])
         })?;
         Arc::make_mut(&mut transcript.entries).truncate(entry);
+        // The user writes to it again: what waits for it goes on (CONV-6).
+        s.conversation.stopped = false;
         s.suggestions.clear();
         let notice = match rewind {
             Rewind::KeepsSession => format!(
@@ -1453,11 +1453,26 @@ impl Core {
     /// Whether conversation `id`'s last turn failed; saved when it changes,
     /// so its error still shows after a restart.
     pub(crate) fn set_failed(&mut self, id: ConversationId, failed: bool) {
-        let changed = self.state.conversations.get_mut(&id).is_some_and(|s| {
-            let changed = s.conversation.failed != failed;
-            s.conversation.failed = failed;
-            changed
-        });
+        self.set_mark(id, failed, |c| &mut c.failed);
+    }
+
+    /// Whether the user stopped conversation `id`'s turn; saved when it
+    /// changes, so what waits for it stays held after a restart (CONV-6).
+    pub(crate) fn set_stopped(&mut self, id: ConversationId, stopped: bool) {
+        self.set_mark(id, stopped, |c| &mut c.stopped);
+    }
+
+    fn set_mark(
+        &mut self,
+        id: ConversationId,
+        value: bool,
+        mark: fn(&mut leon_domain::Conversation) -> &mut bool,
+    ) {
+        let changed = self
+            .state
+            .conversations
+            .get_mut(&id)
+            .is_some_and(|s| std::mem::replace(mark(&mut s.conversation), value) != value);
         if changed {
             self.save_conversation(id);
         }

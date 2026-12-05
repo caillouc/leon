@@ -43,9 +43,6 @@ pub(crate) struct ConversationState {
     /// The user's messages written while it answered, each with its
     /// images: sent as one when the answer ends, before the inbox (CONV-19).
     pub queued: Vec<(String, Vec<PathBuf>)>,
-    /// The user stopped its turn: what waits for it (`queued`, `inbox`)
-    /// stays until the user sends it a message. Kept while Leon runs.
-    pub stopped: bool,
     /// Its settings changed in a turn: its CLI restarts when the turn ends,
     /// so the next message runs on them.
     pub restart: bool,
@@ -72,7 +69,6 @@ impl ConversationState {
             reply_to: None,
             inbox: VecDeque::new(),
             queued: Vec::new(),
-            stopped: false,
             restart: false,
         }
     }
@@ -256,7 +252,7 @@ impl State {
             .values()
             .filter(|s| {
                 s.reply_to == Some(id)
-                    || (!s.stopped
+                    || (!s.conversation.stopped
                         && s.inbox
                             .iter()
                             .any(|w| w.from == id && w.sent == Sent::Request))

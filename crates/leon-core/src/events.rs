@@ -87,9 +87,7 @@ pub(crate) fn apply(core: &mut Core, id: ConversationId, event: BackendEvent) {
             if stopped {
                 // Stopped by the user: what waits for it is held until the
                 // user writes to it again (CONV-6).
-                if let Some(s) = core.state_mut().conversations.get_mut(&id) {
-                    s.stopped = true;
-                }
+                core.set_stopped(id, true);
                 let text = core.stopped_note(id);
                 core.record_entry(id, Entry::Notice { text });
             }
