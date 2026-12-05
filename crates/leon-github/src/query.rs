@@ -54,7 +54,8 @@ pub(crate) fn pull_request(branch: &str) -> Vec<String> {
 }
 
 /// `gh api graphql` for the checks of `branch`'s last commit, run in the
-/// repository's folder (HOST-5).
+/// repository's folder (HOST-5). Fields from GitHub's GraphQL schema as the
+/// pull request's checks read them; ⚠️ not run: no `gh` here (2026-12-05).
 pub(crate) fn branch_checks(branch: &str) -> Vec<String> {
     owned([
         "api",
@@ -107,9 +108,12 @@ fn by_number(owner: &str, name: &str, number: u64, query: &str) -> Vec<String> {
 }
 
 /// The owner and the name of an `owner/name` repository.
+/// `None` when a part is empty, holds a `/`, or starts with `-`, which `gh`
+/// would read as a flag.
 pub(crate) fn owner_and_name(repo: &str) -> Option<(&str, &str)> {
     let (owner, name) = repo.split_once('/')?;
-    let valid = !owner.is_empty() && !name.is_empty() && !name.contains('/');
+    let part = |p: &str| !p.is_empty() && !p.starts_with('-');
+    let valid = part(owner) && part(name) && !name.contains('/');
     valid.then_some((owner, name))
 }
 
@@ -461,5 +465,19 @@ mod tests {
             super::clone("acme/api", into),
             ["repo", "clone", "acme/api", &into.to_string_lossy()]
         );
+    }
+
+    #[test]
+    fn a_repository_is_never_a_flag() {
+        assert_eq!(super::owner_and_name("acme/api"), Some(("acme", "api")));
+        for repo in [
+            "-acme/api",
+            "acme/-api",
+            "acme/--upload-pack=x",
+            "acme/a/b",
+            "/api",
+        ] {
+            assert_eq!(super::owner_and_name(repo), None, "{repo}");
+        }
     }
 }

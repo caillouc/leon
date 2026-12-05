@@ -445,12 +445,16 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   issues, `GET /issues?scope=assigned_to_me`; what a merge request closes,
   `closes_issues`), recorded on 2026-12-05. A merge request's threads are
   its resolvable discussions not resolved, its comments its other
-  discussions on no line, GitLab's own notes left out. Changes run `glab`'s
-  commands on `--repo=https://<host>/<path>`: `mr approve`, `mr update
-  --draft|--ready`, `mr note create [--reply=<id>] --message=…`, `issue
-  note --message=…`, `mr note resolve <id>`, `mr diff --raw`. `glab` runs
-  with `GLAB_NO_PROMPT=1`, no colour, no update check, and without
-  `GITLAB_HOST`, which would win over the host Leon names.
+  discussions on no line, GitLab's own notes left out. `mr diff --raw
+  --repo=https://<host>/<path>` reads a merge request's changes (run
+  2026-12-05). Changes run `glab`'s commands on the same `--repo`: `mr
+  approve`, `mr update --draft|--ready`, `mr note create [--reply=<id>]
+  --message=…`, `issue note --message=…`, `mr note resolve <id>`, their
+  flags from each command's `--help` (1.131.0, read 2026-12-05; ⚠️ none
+  run: they write). `glab` runs with `GLAB_NO_PROMPT=1`, no colour, no
+  update check, and without `GITLAB_HOST`, which would win over the host
+  Leon names, but for the two commands that take no host of their own:
+  `repo list` and `repo clone` get it as `GITLAB_HOST`.
 - Repositories (HOST-2 to HOST-4, I48): `GitHub::my_repositories` lists
   those the user is a member of on each host whose CLI is logged in — on
   GitHub `gh api --paginate user/repos?affiliation=owner,collaborator,
@@ -467,10 +471,15 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   (`Intent::AddRepositories`, `crates/leon-core/src/repositories.rs`):
   one already a project is left; one whose folder in the parent picked
   (`leon_domain::clone_folder`: its name) already has it as `origin` is
-  added; any other is cloned there with its host's own clone (`gh repo
-  clone <owner/name> <folder>`, `glab repo clone https://<host>/<path>
-  <folder>`, with the protocol and login set in that CLI; ⚠️ neither run
-  for real), each on its own blocking thread, not a slot of the short jobs,
+  added; any other is cloned there with its host's own clone, with the
+  protocol and login set in that CLI: `glab repo clone <group/name>
+  <folder>` with `GITLAB_HOST=<host>` — run on 2026-12-05 (`glab` 1.131.0
+  set to ssh, a public gitlab.com repository): the path gave an ssh
+  `origin`, while a full `https://` address is cloned as given, so Leon
+  never passes one; `gh repo clone <owner/name> <folder>` (GitHub CLI
+  manual, read 2026-12-05; ⚠️ not run, no `gh` here). A repository whose
+  part starts with `-` is refused, never passed as a flag. Each clone runs
+  on its own blocking thread, not a slot of the short jobs,
   shown in `Snapshot::cloning` (running, or why it failed) until its
   folder is added as a project. `clone_repository(repo, folder)` returns
   the folder. A member of a Project workspace not on this machine whose

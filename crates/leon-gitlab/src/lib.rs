@@ -318,7 +318,7 @@ impl GitHub for GlabCli {
     fn clone_repository(&self, repo: &str, into: &Path) -> Result<std::path::PathBuf, PortError> {
         let (host, path) = host_and_path(repo)
             .ok_or_else(|| PortError::new("cloning", format!("{repo}: {NOT_GITLAB}")))?;
-        self.run(&query::clone(host, path, into))
+        glab_on((self.path)(), host, &query::clone(path, into))
             .map_err(|e| PortError::new("cloning", format!("{repo}: {e}")))?;
         Ok(into.to_owned())
     }
