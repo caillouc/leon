@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use leon_domain::{Check, FlowId, GhKind, GhRef, Issue, ProjectId, PullRequest};
+use leon_domain::{Check, FlowId, GhKind, GhRef, Issue, PullRequest};
 
 use crate::app::Core;
 use crate::ports::{GitHub, PortError};
@@ -29,8 +29,8 @@ pub(crate) enum Internal {
     /// The latest pipeline or checks of a folder's branch that has no
     /// request (HOST-5).
     BranchChecks(PathBuf, Vec<Check>),
-    /// Each project's repository, from its `origin` (HOST-1).
-    ProjectRepos(HashMap<ProjectId, String>),
+    /// Some projects' `origin`, read (HOST-1, HOST-4).
+    Origins(Vec<crate::hosts::Origin>),
     /// The GitLab hosts `glab` is logged in to (HOST-1).
     LoggedIn(Vec<String>),
     /// The repositories the user is a member of (HOST-2).
@@ -460,10 +460,7 @@ impl Core {
             Internal::Repositories(read) => self.repositories_read(read),
             Internal::LoggedIn(hosts) => self.state.gitlab_hosts = Arc::new(hosts),
             Internal::Cloned(repo, cloned) => self.cloned(repo, cloned),
-            Internal::ProjectRepos(repos) => {
-                self.state.project_repos = Arc::new(repos);
-                self.refresh_lists();
-            }
+            Internal::Origins(origins) => self.origins_read(origins),
             Internal::WorkingTree {
                 conversation,
                 seq,

@@ -16,6 +16,8 @@ pub(super) struct FakeGit {
     pub fetches: Mutex<Vec<(PathBuf, String)>>,
     /// Folders' `origin` set by a test, `None` for none.
     pub origins: Mutex<HashMap<PathBuf, Option<String>>>,
+    /// How many times each folder's `origin` was read.
+    pub origin_reads: Mutex<HashMap<PathBuf, usize>>,
 }
 
 impl FakeGit {
@@ -59,6 +61,12 @@ impl Git for FakeGit {
     /// The folder's own `origin` when a test gave one; else `/code/lab` and
     /// `/code/lab-main` are on gitlab.com, every other folder on GitHub.
     fn origin(&self, dir: &Path) -> Option<String> {
+        *self
+            .origin_reads
+            .lock()
+            .unwrap()
+            .entry(dir.to_owned())
+            .or_default() += 1;
         if let Some(origin) = self.origins.lock().unwrap().get(dir) {
             return origin.clone();
         }

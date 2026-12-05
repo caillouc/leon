@@ -156,9 +156,10 @@ pub(crate) struct State {
     pub usage: Arc<Vec<leon_domain::PlanUsage>>,
     /// The editors installed (GIT-7).
     pub editors: Arc<Vec<leon_domain::Editor>>,
-    /// The GitHub repository of each project, from its `origin`.
+    /// Each project's repository on its host, from its `origin` (HOST-1).
     pub project_repos: Arc<HashMap<ProjectId, String>>,
-    /// Each project's repository address, from its `origin` (HOST-4).
+    /// Each project's repository address, from the same reading of its
+    /// `origin` (HOST-4).
     pub addresses: HashMap<ProjectId, String>,
     /// The Project workspaces, by project (PW-1).
     pub workspaces: Arc<HashMap<ProjectId, leon_domain::ProjectWorkspace>>,

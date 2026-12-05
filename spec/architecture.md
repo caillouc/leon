@@ -441,11 +441,16 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
 - My issues and requests are read from both hosts at once (`hosts::on_both`,
   one thread each) and shown together (`hosts::merge`): a host that fails
   keeps the items it gave before, and its error shows while a project is on
-  it (`hosts::used`, from `Snapshot::project_repos`, read in the background
-  at startup before the lists); a host no project is on that fails — its
-  CLI missing or logged out — says nothing. Doctor says why: its section is
-  a problem only while a project is on its host (`GitHub::doctor(needed)`,
-  `Host::not_installed`, `Host::logged_out`, DOCTOR-1).
+  it (`hosts::used`, from `Snapshot::project_repos`); a host no project is
+  on that fails — its CLI missing or logged out — says nothing. Each
+  project's `origin` is read once, in a job (`Core::read_origins`), at
+  startup for all and when a project is added for it alone: its address
+  (`repo_address`, HOST-4) and its repository on its host
+  (`leon_domain::known_repo`) come from that one reading, then the lists
+  are read again. Doctor says why: its section is a problem only while a
+  project is on its host (`GitHub::doctor(needed)`, `Host::not_installed`,
+  `Host::logged_out`, DOCTOR-1); it reads the projects' `origin` itself,
+  since its first run may come before that job lands.
 - `glab` is run only for a host it is logged in to (`GlabCli::on_host`;
   else "glab is not logged in to <host>"). Those hosts come from `glab auth
   status --all --output json`, kept five minutes (`leon-gitlab`'s
@@ -620,9 +625,10 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
 - Which folder a member is on this machine is a `leon_domain::Binding`,
   SQLite `member_folders` (store migration 26), loaded at start. The core
   (`crates/leon-core/src/workspaces.rs`) reads each project's shared file
-  at start and when a project is added, and each project's repository
-  address (`Git::origin`), then binds without asking each member not bound
-  yet whose repository is a project's `origin`
+  at start and when a project is added; once the Project workspaces and
+  the projects' addresses (`Core::read_origins`) are read, it binds
+  without asking each member not bound yet whose repository is a
+  project's `origin`
   (`leon_domain::bind_by_origin`, never by name). The user adds, edits,
   removes and binds members with `Intent::Member` (`MemberChange`); a
   folder added is read in a job (its working tree and that tree's

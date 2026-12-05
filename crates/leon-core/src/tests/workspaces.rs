@@ -182,6 +182,54 @@ async fn members_are_bound_by_origin_and_unbound_with_their_project() {
     assert!(storage.bindings.lock().unwrap().is_empty());
 }
 
+/// A project added mid-run has its `origin` read once, in the background:
+/// a member whose repository it is gets bound to it, and its requests go
+/// to its host (PW-3, HOST-1, HOST-4).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_added_project_s_origin_is_read_once_for_binding_and_its_host() {
+    let storage = Arc::new(FakeStorage::default());
+    storage
+        .add_project("league", Path::new("/docs/league"), 0)
+        .unwrap();
+    let files = Arc::new(FakeFiles::default());
+    files.put(
+        "/docs/league",
+        ProjectWorkspace {
+            name: "League".into(),
+            members: vec![member("results", Some("gitlab.com/acme/api"), None)],
+            ..ProjectWorkspace::default()
+        },
+    );
+    let git = Arc::new(super::repo::FakeGit::on_gitlab());
+    let core = start(
+        &tokio::runtime::Handle::current(),
+        Ports {
+            workspace_files: Arc::clone(&files) as Arc<dyn WorkspaceFiles>,
+            git: Arc::clone(&git) as Arc<dyn crate::ports::Git>,
+            ..ports(
+                Arc::clone(&storage) as Arc<dyn Storage>,
+                Arc::new(FakeBackends::default()),
+            )
+        },
+        Settings::default(),
+    );
+    until(&core, "loaded", |s| s.loaded).await;
+    core.send(Intent::AddProject(PathBuf::from("/code/api")));
+    let s = until(&core, "bound and on its host", |s| {
+        !s.bindings.is_empty() && s.project_repos.len() == 1
+    })
+    .await;
+    assert_eq!(
+        bound(&s),
+        [("results".to_owned(), PathBuf::from("/code/api"))]
+    );
+    assert_eq!(
+        s.project_repos.values().collect::<Vec<_>>(),
+        ["gitlab.com/acme/api"]
+    );
+    assert_eq!(git.origin_reads.lock().unwrap()[Path::new("/code/api")], 1);
+}
+
 /// Created from a folder, it gets its files and its project; a member
 /// added as a folder is named after it, keeps where it is in its
 /// repository and is bound here; renamed, its folder follows; taken out,

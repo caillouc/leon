@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use leon_domain::{Host, Project, ProjectId, named_gitlab, repo_of_remote};
+use leon_domain::{Host, Project, ProjectId, known_repo, named_gitlab, repo_address};
 
 use crate::app::Core;
 use crate::ports::{Git, GitHub};
@@ -41,8 +41,15 @@ impl Hosts {
     /// The repository `dir`'s `origin` points to, on GitHub or a GitLab.
     /// Blocks: git, and once `glab` for a host not named as a GitLab.
     pub(crate) fn repo_of(&self, git: &dyn Git, dir: &Path) -> Option<String> {
-        let url = git.origin(dir)?;
-        repo_of_remote(&url, |host| named_gitlab(host) || self.gitlab.is_host(host))
+        self.repo_at(&repo_address(&git.origin(dir)?)?)
+    }
+
+    /// The repository at `address`, a remote's [`repo_address`], on GitHub
+    /// or a GitLab. Blocks: once `glab` for a host not named as a GitLab.
+    fn repo_at(&self, address: &str) -> Option<String> {
+        known_repo(address, |host| {
+            named_gitlab(host) || self.gitlab.is_host(host)
+        })
     }
 
     /// Each project's repository, from its `origin`. Blocks.
@@ -149,20 +156,57 @@ impl Core {
         }
     }
 
-    /// Reads each project's repository in the background, then the lists
-    /// of my issues and requests, which need to know the hosts in use.
-    pub(crate) fn read_project_repos(&self) {
-        let (git, hosts, projects) = (
+    /// Reads the `origin` of `projects` in the background, once each: its
+    /// repository address (HOST-4) and its repository on its host (HOST-1);
+    /// then the hosts `glab` is logged in to.
+    pub(crate) fn read_origins(&self, projects: Vec<Project>) {
+        let (git, hosts, tx) = (
             Arc::clone(&self.ports.git),
             self.hosts(),
-            Arc::clone(&self.state.projects),
+            self.internal_tx.clone(),
         );
-        let tx = self.internal_tx.clone();
         crate::jobs::spawn(move || {
-            let repos = hosts.repos(git.as_ref(), &projects);
-            let _ = tx.send(crate::repo::Internal::ProjectRepos(repos));
+            let origins = projects
+                .iter()
+                .map(|p| {
+                    let address = git.origin(&p.path).and_then(|url| repo_address(&url));
+                    let repo = address.as_deref().and_then(|a| hosts.repo_at(a));
+                    (p.id, address, repo)
+                })
+                .collect();
+            let _ = tx.send(crate::repo::Internal::Origins(origins));
             let logged_in = hosts.get(Host::GitLab).logged_in_hosts();
             let _ = tx.send(crate::repo::Internal::LoggedIn(logged_in));
         });
     }
+
+    /// The `origin` of some projects, read: their address binds members
+    /// (PW-3, HOST-4), their repository sends them to their host, whose
+    /// lists of my issues and requests are read again (HOST-1).
+    pub(crate) fn origins_read(&mut self, origins: Vec<Origin>) {
+        for (id, address, repo) in origins {
+            // A project removed meanwhile.
+            if self.state.project(id).is_none() {
+                continue;
+            }
+            match address {
+                Some(address) => _ = self.state.addresses.insert(id, address),
+                None => _ = self.state.addresses.remove(&id),
+            }
+            let repos = Arc::make_mut(&mut self.state.project_repos);
+            match repo {
+                Some(repo) => _ = repos.insert(id, repo),
+                None => _ = repos.remove(&id),
+            }
+        }
+        // A member bound now has its profile's age to read (PW-15).
+        if self.bind_by_origin() {
+            self.read_ages();
+        }
+        self.refresh_lists();
+    }
 }
+
+/// A project's `origin`, read: its repository address, and its repository
+/// on its host.
+pub(crate) type Origin = (ProjectId, Option<String>, Option<String>);

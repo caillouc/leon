@@ -237,7 +237,7 @@ impl Core {
         self.refresh_links();
         // My lists wait for the projects' repositories: a host in use says
         // why its list failed (HOST-1).
-        self.read_project_repos();
+        self.read_origins(self.state.projects.to_vec());
         // The doctor's first run waits for the binary: Leon's tools must
         // listen first, or it reports them down at every start.
         loop {
@@ -317,7 +317,6 @@ impl Core {
         self.ask_models();
         self.refresh_agents();
         self.load_bindings();
-        self.read_addresses();
         let projects = Arc::clone(&self.state.projects);
         self.read_workspaces(&projects);
         self.apply_fold();
@@ -493,9 +492,9 @@ impl Core {
             self.state.projects =
                 Arc::new(Self::report(blocking(|| storage.list_projects())).unwrap_or_default());
             self.refresh_agents();
-            // On its host at once: its issues and requests, Doctor (HOST-1).
-            self.read_project_repos();
-            self.read_addresses();
+            // On its host at once: its issues and requests, Doctor (HOST-1);
+            // its members bound by origin (PW-3).
+            self.read_origins(vec![project.clone()]);
             self.read_workspaces(&[project]);
         }
     }
@@ -1193,7 +1192,7 @@ impl Core {
         Arc::make_mut(&mut self.state.commands).remove(&id);
         Arc::make_mut(&mut self.state.project_repos).remove(&id);
         // Its host may no longer be in use (HOST-1).
-        self.read_project_repos();
+        self.refresh_lists();
     }
 
     fn on_event(&mut self, id: ConversationId, event: Option<BackendEvent>) {

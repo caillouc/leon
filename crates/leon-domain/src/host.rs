@@ -172,12 +172,16 @@ pub fn named_gitlab(host: &str) -> bool {
 /// is on a host Leon knows: `owner/name` on github.com, `<host>/<path>` on a
 /// host `gitlab` says is a GitLab. `None` for a local path or another host.
 pub fn repo_of_remote(url: &str, gitlab: impl Fn(&str) -> bool) -> Option<String> {
-    let address = repo_address(url)?;
+    known_repo(&repo_address(url)?, gitlab)
+}
+
+/// The same from a remote's [`repo_address`].
+pub fn known_repo(address: &str, gitlab: impl Fn(&str) -> bool) -> Option<String> {
     let (host, path) = address.split_once('/')?;
     if host == "github.com" {
         return (path.matches('/').count() == 1).then(|| path.to_owned());
     }
-    gitlab(host).then_some(address)
+    gitlab(host).then(|| address.to_owned())
 }
 
 /// A remote's repository as `<host>/<path>`, whatever the way it is

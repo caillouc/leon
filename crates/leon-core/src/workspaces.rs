@@ -106,7 +106,7 @@ impl Core {
 
     /// How many commits each member bound here got since the day its
     /// profile was written (PW-15): one git call per member, in a job.
-    fn read_ages(&mut self) {
+    pub(crate) fn read_ages(&mut self) {
         let asks: Vec<_> = self
             .state
             .bindings
@@ -151,8 +151,10 @@ impl Core {
     }
 
     /// Binds, without asking, each member not bound yet whose repository
-    /// is the `origin` of one of Leon's projects (PW-3, HOST-4).
-    fn bind_by_origin(&mut self) {
+    /// is the `origin` of one of Leon's projects (PW-3, HOST-4): once the
+    /// Project workspaces are read, and once the projects' `origin` is.
+    /// Whether it bound one.
+    pub(crate) fn bind_by_origin(&mut self) -> bool {
         let checkouts: Vec<(PathBuf, String)> = self
             .state
             .projects
@@ -178,23 +180,11 @@ impl Core {
                     }),
             );
         }
+        let any = !found.is_empty();
         for binding in found {
             self.bind(binding);
         }
-    }
-
-    /// Each project's repository address, from its `origin` (HOST-4).
-    pub(crate) fn read_addresses(&mut self) {
-        let (git, projects) = (
-            Arc::clone(&self.ports.git),
-            Arc::clone(&self.state.projects),
-        );
-        self.state.addresses = blocking(|| {
-            projects
-                .iter()
-                .filter_map(|p| Some((p.id, repo_address(&git.origin(&p.path)?)?)))
-                .collect::<HashMap<_, _>>()
-        });
+        any
     }
 
     /// A change the user makes to `workspace`'s members.
