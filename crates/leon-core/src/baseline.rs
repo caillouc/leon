@@ -180,13 +180,7 @@ fn members<'a>(
 ) -> Vec<(&'a Member, Option<&'a Path>)> {
     w.members
         .iter()
-        .map(|m| {
-            let folder = bindings
-                .iter()
-                .find(|b| b.workspace == id && b.member == m.name)
-                .map(|b| b.folder.as_path());
-            (m, folder)
-        })
+        .map(|m| (m, leon_domain::folder_of((bindings, id), &m.name)))
         .filter(|(m, folder)| match baseline {
             Baseline::Import | Baseline::Tidy => true,
             Baseline::Discover(one) => {

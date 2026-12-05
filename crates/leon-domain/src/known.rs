@@ -166,6 +166,12 @@ impl Item {
     pub fn day(&self) -> Option<Day> {
         Day::parse(self.date.as_deref()?)
     }
+
+    /// Whether it is kept: `status: kept`, or no later step marked it
+    /// otherwise (`retired`, PW-14).
+    pub fn is_kept(&self) -> bool {
+        self.status.as_deref().is_none_or(|s| s == "kept")
+    }
 }
 
 /// `key: value` in a header; a value of several lines as a literal block.

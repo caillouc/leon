@@ -304,12 +304,8 @@ impl Core {
         if !self.write_members(workspace, members) || member.name == name {
             return;
         }
-        let folder = self
-            .state
-            .bindings
-            .iter()
-            .find(|b| b.workspace == workspace && b.member == name)
-            .map(|b| b.folder.clone());
+        let folder =
+            leon_domain::folder_of((&self.state.bindings, workspace), name).map(Path::to_path_buf);
         self.unbind(workspace, name);
         if let Some(folder) = folder {
             self.bind(Binding {

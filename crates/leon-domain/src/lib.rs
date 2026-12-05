@@ -85,5 +85,5 @@ pub use transcript::{
 pub use unified_diff::parse_diff;
 pub use update::{Release, Update, is_newer};
 pub use workspace::{
-    Binding, Member, ProjectWorkspace, bind_by_origin, free_name, is_machine_path,
+    Binding, Member, ProjectWorkspace, bind_by_origin, folder_of, free_name, is_machine_path,
 };

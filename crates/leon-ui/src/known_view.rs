@@ -42,7 +42,7 @@ pub(crate) fn known(snapshot: &Snapshot, id: ProjectId) -> Option<Known> {
         let n = w
             .items
             .iter()
-            .filter(|i| i.kind == kind && i.status.as_deref().is_none_or(|s| s == "kept"))
+            .filter(|i| i.kind == kind && i.is_kept())
             .count();
         format!("{n} {word}{}", if n == 1 { "" } else { "s" })
     });

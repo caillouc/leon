@@ -68,6 +68,14 @@ pub struct Binding {
     pub folder: PathBuf,
 }
 
+/// Member `name` of Project workspace `id`'s folder bound here (PW-3).
+pub fn folder_of<'a>((bindings, id): (&'a [Binding], ProjectId), name: &str) -> Option<&'a Path> {
+    bindings
+        .iter()
+        .find(|b| b.workspace == id && b.member == name)
+        .map(|b| b.folder.as_path())
+}
+
 impl Member {
     /// A member for folder `dir`, inside the checkout at `root` of the
     /// repository at `repository` when it is in one (`root`, `repository`),
@@ -141,15 +149,18 @@ pub fn free_name(members: &[Member], wanted: &str) -> String {
 }
 
 /// Whether `text` names a place of this machine: an absolute path, a home
-/// or relative one, a Windows drive, a folder going up. The shared file
-/// never holds one (PW-2).
+/// one, one from here (`./`), a Windows drive, a folder going up. A
+/// folder named with a dot (`.github`) is none. The shared file never
+/// holds one (PW-2).
 pub fn is_machine_path(text: &str) -> bool {
     let path = Path::new(text);
-    text.starts_with(['/', '\\', '~', '.'])
+    text.starts_with(['/', '\\', '~'])
         || text.contains('\\')
         || text.as_bytes().get(1) == Some(&b':')
         || path.is_absolute()
-        || path.components().any(|c| matches!(c, Component::ParentDir))
+        || path
+            .components()
+            .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
 }
 
 #[cfg(test)]
@@ -281,7 +292,14 @@ mod tests {
         ] {
             assert!(is_machine_path(text), "{text}");
         }
-        for text in ["apps/worker", "gitlab.com/league/atlas", "worker"] {
+        // A folder named with a dot is a folder of the repository.
+        for text in [
+            "apps/worker",
+            "gitlab.com/league/atlas",
+            "worker",
+            ".github",
+            ".agents/skills",
+        ] {
             assert!(!is_machine_path(text), "{text}");
         }
     }

@@ -6,11 +6,13 @@
 
 use std::path::Path;
 
-use leon_domain::{Binding, Item, ItemKind, Member, Profile, ProjectId, ProjectWorkspace, Section};
+use leon_domain::{
+    Binding, Item, ItemKind, Member, Profile, ProjectId, ProjectWorkspace, Section, folder_of,
+};
 
 mod place;
 
-pub(crate) use place::{folder_of, places};
+pub(crate) use place::places;
 
 /// The most lines the map gives, in the Project workspace's folder.
 pub const MAP_LINES: usize = 75;
@@ -316,7 +318,7 @@ fn lessons(w: &ProjectWorkspace, about: impl Fn(&str) -> bool) -> Vec<String> {
         .items
         .iter()
         .filter(|i| i.kind == ItemKind::Lesson)
-        .filter(|i| i.status.as_deref().is_none_or(|s| s == "kept"))
+        .filter(|i| i.is_kept())
         .filter(|i| about(i.about.as_deref().unwrap_or("all")))
         .collect();
     items.sort_by(|a, b| (&b.date, &b.file).cmp(&(&a.date, &a.file)));

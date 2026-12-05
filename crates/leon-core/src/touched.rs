@@ -8,11 +8,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use leon_domain::{
-    Binding, Conversation, Flow, FlowId, ProjectId, ProjectWorkspace, Status, repo_address,
+    Binding, Conversation, Flow, FlowId, ProjectId, ProjectWorkspace, Status, folder_of,
+    repo_address,
 };
 
 use crate::app::Core;
-use crate::given::{folder_of, places};
+use crate::given::places;
 use crate::ports::Git;
 use crate::repo::Internal;
 

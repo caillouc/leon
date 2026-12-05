@@ -6,7 +6,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use leon_domain::{Binding, Conversation, Member, ProjectId, ProjectWorkspace, repo_address};
+use leon_domain::{
+    Binding, Conversation, Member, ProjectId, ProjectWorkspace, folder_of, repo_address,
+};
 
 use super::{map, member_view};
 use crate::app::{Core, blocking};
@@ -31,17 +33,6 @@ pub(crate) fn places(
     places
 }
 
-/// Member `name`'s folder bound here.
-pub(crate) fn folder_of<'a>(
-    (bindings, id): (&'a [Binding], ProjectId),
-    name: &str,
-) -> Option<&'a Path> {
-    bindings
-        .iter()
-        .find(|b| b.workspace == id && b.member == name)
-        .map(|b| b.folder.as_path())
-}
-
 impl Core {
     /// What conversation `c` is given besides Leon's rules, and whether it
     /// is the map: the map when it was started in a Project workspace's
@@ -62,7 +53,18 @@ impl Core {
             .find(|(p, _)| p.path == *dir);
         if let Some((project, w)) = home {
             let here = (self.state.bindings.as_slice(), project.id);
-            return Some((map(w.name_or(&project.name), w, here).text, true));
+            let text = map(w.name_or(&project.name), w, here).text;
+            // Only a flow of the Project workspace has `remember` (PW-13).
+            let its_own = self
+                .state
+                .flows
+                .iter()
+                .any(|f| f.id == c.flow && f.project == project.id);
+            let text = match text.strip_suffix(super::NOTE) {
+                Some(rest) if !its_own => rest.trim_end().to_owned(),
+                _ => text,
+            };
+            return Some((text, true));
         }
         let flow = self.state.flows.iter().find(|f| f.id == c.flow)?;
         let (project, w) = named(&flow.project)?;

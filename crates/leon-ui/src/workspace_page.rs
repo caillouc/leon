@@ -60,11 +60,8 @@ pub(crate) fn page(snapshot: &Snapshot, id: ProjectId) -> Option<Page> {
                 crate::members_view::profile_parts(w, &snapshot.profile_ages, id, &m.name);
             MemberRow {
                 member: m.clone(),
-                folder: snapshot
-                    .bindings
-                    .iter()
-                    .find(|b| b.workspace == id && b.member == m.name)
-                    .map(|b| b.folder.clone()),
+                folder: leon_domain::folder_of((&snapshot.bindings, id), &m.name)
+                    .map(Path::to_path_buf),
                 summary,
                 age,
             }

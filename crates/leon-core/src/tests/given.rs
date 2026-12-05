@@ -141,6 +141,11 @@ async fn each_conversation_is_given_what_fits_where_it_was_started() {
     assert_eq!(told(&h, 6).as_deref(), Some(RULES), "an ordinary project");
     let s = until(&h.core, "the ordinary flow", |s| s.flow(ordinary).is_some()).await;
     assert!(!s.flow(ordinary).unwrap().flow.map);
+    // An ordinary flow's conversation in League's folder: the map, without
+    // the reminder of a tool it does not have (PW-13).
+    conversation_in(&h, ordinary, "/docs/league", 8).await;
+    let without = the_map.strip_suffix(crate::given::NOTE).unwrap().trim_end();
+    assert_eq!(told(&h, 7).as_deref(), Some(without), "an ordinary flow");
 }
 
 /// atlas checked by one flow, changed in its worktree by another; hermes
