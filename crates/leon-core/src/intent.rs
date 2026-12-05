@@ -9,8 +9,15 @@ use leon_domain::{ConversationId, ConversationSettings, FlowId, ProjectId};
 pub enum Intent {
     /// Register a folder as a project.
     AddProject(PathBuf),
+    /// Create a Project workspace in a folder, picked or created, and
+    /// register it as a project (PW-4).
+    CreateWorkspace(PathBuf),
+    /// Change the members of a Project workspace, or their folders here.
+    Member(ProjectId, MemberChange),
     /// Remove a project from Leon with its flows; the folder stays.
     RemoveProject(ProjectId),
+    /// Put the stats of every flow of a project on the clipboard (USE-2).
+    CopyStats(ProjectId),
     /// Fold (`true`) or unfold a group — a GitHub list's group, Info's Now
     /// or Where — kept across restarts.
     FoldGroup(String, bool),
@@ -232,4 +239,23 @@ pub enum Intent {
     /// Read a pull request's changes from GitHub for the diff drawer (`None`:
     /// close them) (GH-3).
     ShowPrDiff(Option<leon_domain::GhRef>),
+}
+
+/// A change to the members of a Project workspace (PW-3, PW-4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MemberChange {
+    /// Add a folder as a member, named after it.
+    Add(PathBuf),
+    /// Change member `name` (its name before) into `member`: its name,
+    /// role or group.
+    Edit {
+        /// The member's name before.
+        name: String,
+        /// The member as it becomes.
+        member: leon_domain::Member,
+    },
+    /// Take a member out, by name.
+    Remove(String),
+    /// Bind a member, by name, to a folder of this machine.
+    Bind(String, PathBuf),
 }

@@ -330,4 +330,36 @@ mod tests {
             Some("Run `glab auth login` in a terminal")
         );
     }
+
+    /// The Project workspace track's cases for `repo_address` (HOST-4).
+    #[test]
+    fn one_repository_has_one_address_whatever_the_protocol() {
+        let cases = [
+            ("https://gitlab.com/acme/api", Some("gitlab.com/acme/api")),
+            (
+                "https://gitlab.com/acme/api.git/",
+                Some("gitlab.com/acme/api"),
+            ),
+            ("git@gitlab.com:acme/api.git", Some("gitlab.com/acme/api")),
+            (
+                "ssh://git@GitLab.com:2222/acme/api.git",
+                Some("gitlab.com/acme/api"),
+            ),
+            ("https://user@github.com/o/n", Some("github.com/o/n")),
+            (
+                "git@gitlab.example.org:group/sub/svc.git",
+                Some("gitlab.example.org/group/sub/svc"),
+            ),
+            ("/srv/git/api.git", None),
+            ("file:///srv/git/api.git", None),
+            ("C:\\repos\\api", None),
+            ("C:/repos/api", None),
+            ("../api", None),
+            ("https://gitlab.com/api", None),
+            ("", None),
+        ];
+        for (url, expected) in cases {
+            assert_eq!(repo_address(url).as_deref(), expected, "{url}");
+        }
+    }
 }

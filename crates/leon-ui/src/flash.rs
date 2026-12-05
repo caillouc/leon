@@ -1,10 +1,11 @@
 //! The flash message: an action's result ("#12 is a draft again"), shown
 //! once for a few seconds at the window's top right, under the header; the
-//! look of every such note.
+//! look of every such note. Text the core made for the clipboard ("Copy
+//! stats", USE-2) comes with a flash saying so, and is copied once.
 
 use std::time::Duration;
 
-use gpui::{AnyElement, Context, Div, IntoElement, div, prelude::*};
+use gpui::{AnyElement, ClipboardItem, Context, Div, IntoElement, div, prelude::*};
 
 use crate::theme;
 use crate::widgets::HEADER_HEIGHT;
@@ -19,23 +20,28 @@ pub(crate) struct Flash {
     /// Id of the latest message shown: it, and older ones, never show again.
     seen: u64,
     text: Option<String>,
+    /// Id of the latest text put on the clipboard, the same way.
+    copied: u64,
 }
 
-/// The core's latest message, if it has not been shown yet.
-fn unseen(latest: Option<&(u64, String)>, seen: u64) -> Option<(u64, String)> {
+/// The core's latest message or text, if it has not been taken yet.
+fn unseen<T: Clone>(latest: Option<&(u64, T)>, seen: u64) -> Option<(u64, T)> {
     latest.filter(|(id, _)| *id > seen).cloned()
 }
 
 impl Workspace {
-    /// Shows the core's latest flash message for a few seconds, once.
+    /// Shows the core's latest flash message for a few seconds, once, and
+    /// puts the text it made for the clipboard there, once.
     pub(crate) fn show_flash(&mut self, cx: &mut Context<Self>) {
+        if let Some((id, text)) = unseen(self.snapshot.copy.as_ref(), self.flash.copied) {
+            self.flash.copied = id;
+            cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
+        }
         let Some((id, text)) = unseen(self.snapshot.flash.as_ref(), self.flash.seen) else {
             return;
         };
-        self.flash = Flash {
-            seen: id,
-            text: Some(text),
-        };
+        self.flash.seen = id;
+        self.flash.text = Some(text);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SHOWN).await;
             this.update(cx, |this, cx| {

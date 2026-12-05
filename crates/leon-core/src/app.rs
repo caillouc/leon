@@ -51,6 +51,8 @@ pub struct Ports {
     pub updater: Arc<dyn crate::ports::Updater>,
     /// The user's editors (GIT-7).
     pub editors: Arc<dyn crate::ports::Editors>,
+    /// Project workspaces' own files (PW-2).
+    pub workspace_files: Arc<dyn crate::ports::WorkspaceFiles>,
 }
 
 /// The UI's handle on the core.
@@ -207,7 +209,8 @@ pub(crate) struct Core {
     /// that ends after a later one does not move its conversation back.
     pub(crate) lookups: u64,
     pub(crate) latest_lookup: HashMap<ConversationId, u64>,
-    next_flash: u64,
+    /// The latest flash message's id; text for the clipboard shares it.
+    pub(crate) next_flash: u64,
 }
 
 /// Runs a blocking store call without stalling the async workers.
@@ -308,6 +311,10 @@ impl Core {
         self.state.options = Arc::new(options);
         self.ask_models();
         self.refresh_agents();
+        self.load_bindings();
+        self.read_addresses();
+        let projects = Arc::clone(&self.state.projects);
+        self.read_workspaces(&projects);
         self.apply_fold();
         self.purge_archive();
         self.state.loaded = true;
@@ -361,9 +368,12 @@ impl Core {
         self.load_shared();
     }
 
+    #[allow(clippy::too_many_lines, reason = "one arm per intent")]
     fn apply(&mut self, intent: Intent) {
         match intent {
             Intent::AddProject(path) => self.add_project(&path),
+            Intent::CreateWorkspace(folder) => self.create_workspace(&folder),
+            Intent::Member(workspace, change) => self.change_member(workspace, change),
             Intent::View(id) => self.view(id),
             Intent::NewFlow {
                 project,
@@ -425,6 +435,7 @@ impl Core {
             Intent::EditTodo { id, when, what } => self.edit_todo(id, (&when, &what)),
             Intent::SetReviewed(file, reviewed) => self.set_reviewed(file, reviewed),
             Intent::RemoveProject(id) => self.remove_project(id),
+            Intent::CopyStats(id) => self.copy_stats(id),
             Intent::FoldGroup(key, folded) => self.fold_group(key, folded),
             Intent::GameBest(streak) => self.game_best(streak),
             Intent::Rename(id, title) => self.edit(id, |c| title.trim().clone_into(&mut c.title)),
@@ -462,18 +473,17 @@ impl Core {
     }
 
     pub(crate) fn add_project(&mut self, path: &Path) {
-        let name = path.file_name().map_or_else(
-            || path.to_string_lossy().into_owned(),
-            |n| n.to_string_lossy().into_owned(),
-        );
+        let name = folder_name(path);
         let storage = Arc::clone(&self.ports.storage);
         let now = self.now();
-        if Self::report(blocking(|| storage.add_project(&name, path, now))).is_some() {
+        if let Some(project) = Self::report(blocking(|| storage.add_project(&name, path, now))) {
             self.state.projects =
                 Arc::new(Self::report(blocking(|| storage.list_projects())).unwrap_or_default());
             self.refresh_agents();
             // On its host at once: its issues and requests, Doctor (HOST-1).
             self.read_project_repos();
+            self.read_addresses();
+            self.read_workspaces(&[project]);
         }
     }
 
@@ -1133,6 +1143,9 @@ impl Core {
         for flow in flows {
             self.forget(flow);
         }
+        if let Some(project) = self.state.project(id).cloned() {
+            self.forget_workspace(&project);
+        }
         Arc::make_mut(&mut self.state.projects).retain(|p| p.id != id);
         Arc::make_mut(&mut self.state.agents).remove(&id);
         Arc::make_mut(&mut self.state.commands).remove(&id);
@@ -1358,4 +1371,13 @@ fn describe_change(old: &ConversationSettings, new: &ConversationSettings) -> St
         parts.push(format!("permission {}", new.permission));
     }
     format!("From your next message: {}.", parts.join(", "))
+}
+
+/// A folder's own name, its whole path when it has none (a drive's root):
+/// a new project's name.
+pub(crate) fn folder_name(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.to_string_lossy().into_owned(),
+        |n| n.to_string_lossy().into_owned(),
+    )
 }

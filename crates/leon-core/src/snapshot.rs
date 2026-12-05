@@ -80,6 +80,10 @@ pub struct Snapshot {
     /// The latest short message to show the user (an action's result), with
     /// a unique id.
     pub flash: Option<(u64, String)>,
+    /// Text a background job made for the clipboard ("Copy stats",
+    /// USE-2), with the id of the flash message saying so: the UI copies
+    /// each once.
+    pub copy: Option<(u64, Arc<str>)>,
     /// The last doctor report (sections) and when it was made.
     pub doctor: Option<(i64, Arc<Vec<leon_domain::DoctorSection>>)>,
     /// The doctor's checks are running.
@@ -110,6 +114,12 @@ pub struct Snapshot {
     /// The repository of each project on its host, from its `origin`: an
     /// issue starts a flow in its repository's project (HOST-1).
     pub project_repos: Arc<HashMap<ProjectId, String>>,
+    /// The Project workspaces, by project: the projects whose folder holds
+    /// a shared file Leon reads (PW-1, PW-2).
+    pub workspaces: Arc<HashMap<ProjectId, leon_domain::ProjectWorkspace>>,
+    /// Which folder each member of a Project workspace is on this machine
+    /// (PW-3); a member without one is not on this machine.
+    pub bindings: Arc<Vec<leon_domain::Binding>>,
     /// Desktop notifications to show (NOTIF-1), oldest first. Each has a
     /// unique id so the UI shows it once.
     pub notifications: Arc<Vec<Notification>>,

@@ -187,6 +187,14 @@ const MIGRATIONS: &[&str] = &[
         id INTEGER PRIMARY KEY CHECK (id = 1),
         best INTEGER NOT NULL
     ) STRICT;",
+    // 26: which folder each member of a Project workspace is on this
+    // machine (PW-3); a Project workspace's go with it.
+    "CREATE TABLE member_folders (
+        workspace_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        member TEXT NOT NULL,
+        folder TEXT NOT NULL,
+        PRIMARY KEY (workspace_id, member)
+    ) STRICT;",
 ];
 
 /// Latest schema version this build knows.

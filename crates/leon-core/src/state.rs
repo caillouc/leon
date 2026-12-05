@@ -125,6 +125,8 @@ pub(crate) struct State {
     pub pr_diff: Option<crate::PrDiff>,
     pub fold: Arc<Vec<leon_domain::FoldPattern>>,
     pub flash: Option<(u64, String)>,
+    /// Text for the clipboard, with its flash message's id (USE-2).
+    pub copy: Option<(u64, Arc<str>)>,
     /// The last doctor report and when it was made.
     pub doctor: Option<(i64, Arc<Vec<leon_domain::DoctorSection>>)>,
     pub doctor_running: bool,
@@ -148,6 +150,12 @@ pub(crate) struct State {
     pub editors: Arc<Vec<leon_domain::Editor>>,
     /// The GitHub repository of each project, from its `origin`.
     pub project_repos: Arc<HashMap<ProjectId, String>>,
+    /// Each project's repository address, from its `origin` (HOST-4).
+    pub addresses: HashMap<ProjectId, String>,
+    /// The Project workspaces, by project (PW-1).
+    pub workspaces: Arc<HashMap<ProjectId, leon_domain::ProjectWorkspace>>,
+    /// Which folder each member is on this machine (PW-3).
+    pub bindings: Arc<Vec<leon_domain::Binding>>,
 }
 
 impl State {
@@ -409,6 +417,7 @@ impl State {
             pr_diff: self.pr_diff.clone(),
             fold: Arc::clone(&self.fold),
             flash: self.flash.clone(),
+            copy: self.copy.clone(),
             doctor: self.doctor.clone(),
             doctor_running: self.doctor_running,
             leon: self.leon.clone(),
@@ -422,6 +431,8 @@ impl State {
             usage: Arc::clone(&self.usage),
             editors: Arc::clone(&self.editors),
             project_repos: Arc::clone(&self.project_repos),
+            workspaces: Arc::clone(&self.workspaces),
+            bindings: Arc::clone(&self.bindings),
         }
     }
 }

@@ -62,6 +62,15 @@ How the code is organised. Owned by agents; must follow
   2026-12-04). Without holders (tests),
   the CLI is the app's own child, on pipes. A CLI crash sets that
   conversation to `error`; it never takes the app down.
+- `leon stats`, run in a project's folder (the innermost project holding
+  it, `Project::holding`), prints that project's flow stats (USE-2) on
+  stdout: `leon_core::project_stats` over the store, the text "Copy stats"
+  copies. It opens the database beside a running Leon: in WAL mode SQLite
+  lets it read while Leon writes, and rusqlite waits up to 5 s on a lock
+  (`sqlite3_busy_timeout(db, 5000)` in rusqlite 0.43's
+  `inner_connection.rs`, read 2026-12-05). ⚠️ On a Windows release, a GUI
+  program, its output may show only when redirected (`leon stats >
+  stats.tsv`): not verified.
 - `git`, `gh` and `glab` spawned per query (P6, P7, I47). GitHub goes
   through the `gh` CLI and GitLab through `glab`, not direct HTTPS calls
   (P7, D6).
@@ -77,8 +86,8 @@ How the code is organised. Owned by agents; must follow
   (`crates/leon/src/logs.rs`, shown in Doctor), the previous run's moved to
   `leon.log.old` at each start; a running Leon's file cannot be moved, so a
   second one started meanwhile writes after it. Only the app writes there;
-  `leon hold` and `leon mcp` log to their stderr, as everywhere else. A
-  debug build keeps its console and stderr.
+  `leon hold`, `leon mcp` and `leon stats` log to their stderr, as
+  everywhere else. A debug build keeps its console and stderr.
 - Both Windows builds embed `assets/leon.ico` in `leon.exe` as icon resource
   1 (`crates/leon/build.rs`, `leon.rc`). GPUI loads that resource for the
   window class and taskbar (`gpui-pre-windows` 0.3.15, `platform.rs` and
@@ -92,8 +101,8 @@ Ports and adapters: dependencies point inward, to the core and the domain.
 | Ring | Crate | Does | May depend on |
 |---|---|---|---|
 | 1 | `leon-domain` | Pure types and rules: ids, projects, settings; later conversation state, events, status/unread rules, PR badge, fold matching | nothing internal |
-| 2 | `leon-core` | Owns state, publishes snapshots, defines the ports (traits); later starts/resumes conversations and routes events. Also what every adapter shares with Leon's own processes: `ipc` (their local connections) and `programs` (finding and starting a program) | domain |
-| 3 | adapters: `leon-config` (TOML → settings; writes the user's file for Settings: `ConfigFile`), `leon-store` (SQLite: `Storage`), `leon-backends` (Claude Code stream-json; Codex app-server and ACP for Copilot CLI through one JSON-RPC runner: `Backends`), `leon-catalog` (agent files: `Catalog`), `leon-git` (`git` command: `Git`), `leon-github` (`gh` command: `GitHub`), `leon-gitlab` (`glab` command: the same `GitHub` port, for GitLab), `leon-app-tools` (MCP server for agents: `AppTools`, tool calls sent to the core as `AppToolRequest`s) | Implement one port each against the outside world | domain, core; never another adapter |
+| 2 | `leon-core` | Owns state, publishes snapshots, defines the ports (traits); later starts/resumes conversations and routes events. Also what every adapter shares with Leon's own processes: `ipc` (their local connections), `programs` (finding and starting a program) and `files` (`write_atomic`: a file written whole, through a temporary file then one rename) | domain |
+| 3 | adapters: `leon-config` (TOML → settings; writes the user's file for Settings: `ConfigFile`; a Project workspace's shared file: `WorkspaceFiles`), `leon-store` (SQLite: `Storage`), `leon-backends` (Claude Code stream-json; Codex app-server and ACP for Copilot CLI through one JSON-RPC runner: `Backends`), `leon-catalog` (agent files: `Catalog`), `leon-git` (`git` command: `Git`), `leon-github` (`gh` command: `GitHub`), `leon-gitlab` (`glab` command: the same `GitHub` port, for GitLab), `leon-app-tools` (MCP server for agents: `AppTools`, tool calls sent to the core as `AppToolRequest`s) | Implement one port each against the outside world | domain, core; never another adapter |
 | 3 | `leon-ui` | Views, input → intents. The only crate that uses GPUI | domain, core |
 | 4 | `leon` (bin) | Builds the adapters, starts the core, starts the UI; Leon's own facts for Doctor (`about.rs`) and updating itself (`update.rs`: `Updater`) | any |
 | — | `xtask` | `cargo xtask ci`, `cargo xtask layers` | no Leon crate |
@@ -203,6 +212,15 @@ In code: `Flow` (`FlowId`, SQLite table `flows`) and `Conversation`
    (`crates/leon-core/src/todos.rs`); the UI shows them in Info, behind the
    main pane's top-right button (the To do page, `Screen::Todos`) and as a
    count on flow rows (`crates/leon-ui/src/todos_view.rs`).
+   A flow's figures (`leon_domain::Figures`: conversations, messages, the
+   user's own, tool calls, usage) are added up by one rule for the Flow
+   tab's bar (FLOW-4) and for the stats (USE-2, `leon_domain::FlowStats`:
+   one tab-separated line per flow under `STATS_HEADER`). "Copy stats"
+   (`Intent::CopyStats`) reads them from the store in a job
+   (`crates/leon-core/src/stats.rs`), since only the transcripts of flows
+   opened are in memory, and hands the text to the UI in `Snapshot::copy`
+   with the flash saying so; the UI puts it on the clipboard once
+   (`crates/leon-ui/src/flash.rs`).
    A file marked reviewed in a diff (GIT-8) is a `leon_domain::Reviewed`:
    folder, tab, path and its diff's `FileDiff::fingerprint` (FNV-1a, the
    same across runs), saved in SQLite `reviewed_files` (I34,
@@ -477,6 +495,48 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   one task per CLI, its two commands at once; each answer lands in the
   snapshot on its own (`Snapshot::tools`), `Snapshot::tools_pending` naming
   the CLIs still asked.
+
+## Project workspaces (PW-1 to PW-4, PW-15, D10, I38)
+
+- A project is a Project workspace when its folder holds
+  `.leon/workspace.toml`: `version = 1`, `name`, then one `[[members]]`
+  table each (`name`, `role`, `group`, `repository`, `folder`). Read and
+  written by `leon-config` (`workspace.rs`, `WorkspaceToml`, the core's
+  `WorkspaceFiles` port), as Settings write `config.toml`: `toml_edit`,
+  comments, order and unknown keys kept, a member's own unknown keys too
+  (found by its name, else by its repository and folder), written whole
+  (`files::write_atomic`). A file from a newer Leon, or one it cannot
+  read, is never rewritten; the core flashes a notice naming the project,
+  which stays an ordinary one. No path of this machine is read or written
+  there (`leon_domain::is_machine_path`): `repository` is
+  `leon_domain::repo_address` of the member's `origin` (`host/path`, the
+  same under https and ssh), `folder` its place inside that repository,
+  `/`-separated.
+- Creating one (`Intent::CreateWorkspace`) puts the shared file, a starter
+  `AGENTS.md` and the empty folders of `leon_domain::KNOWN_FOLDERS` in the
+  folder, keeping what is there, then registers it as a project. No git
+  command (D4).
+- Which folder a member is on this machine is a `leon_domain::Binding`,
+  SQLite `member_folders` (store migration 26), loaded at start. The core
+  (`crates/leon-core/src/workspaces.rs`) reads each project's shared file
+  at start and when a project is added, and each project's repository
+  address (`Git::origin`), then binds without asking each member not bound
+  yet whose repository is a project's `origin`
+  (`leon_domain::bind_by_origin`, never by name). The user adds, edits,
+  removes and binds members with `Intent::Member` (`MemberChange`); a
+  folder added is read in a job (its working tree and that tree's
+  `origin`). Removing a project unbinds it, in the store's same
+  transaction: its own members, and every member bound to its folder or a
+  folder in it.
+- The page (PW-15, PW-4) is `Screen::ProjectWorkspace`, a place of NAV-12:
+  its view-model, `leon_ui::workspace_page::page`, is built from the
+  snapshot's `workspaces` and `bindings` (the first steps, each member with
+  its folder here or none, the projects that can join), and later steps add
+  fields to it; `members_view.rs` draws the members, their parts edited in
+  place, and the members' folders drawer. "+ Add project" opens a menu:
+  adding a folder, or creating a Project workspace in a folder the system's
+  picker gives (it can create one), whose page opens once the core has
+  read it.
 
 ## UI shell
 

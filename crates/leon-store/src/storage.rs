@@ -421,11 +421,35 @@ impl Storage for Store {
     }
 
     fn remove_project(&self, id: ProjectId) -> Result<(), PortError> {
-        // Its flows, conversations and entries go with it (ON DELETE CASCADE).
-        self.lock()
-            .execute("DELETE FROM projects WHERE id = ?1", [id.0])
-            .map(drop)
-            .map_err(err("removing a project"))
+        const C: &str = "removing a project";
+        let mut conn = self.lock();
+        let tx = conn.transaction().map_err(err(C))?;
+        let path: Option<String> = tx
+            .query_row("SELECT path FROM projects WHERE id = ?1", [id.0], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(err(C))?;
+        if let Some(path) = path {
+            crate::bindings::unbind_inside(&tx, Path::new(&path))?;
+        }
+        // Its flows, conversations and entries go with it, and its own
+        // members' folders (ON DELETE CASCADE).
+        tx.execute("DELETE FROM projects WHERE id = ?1", [id.0])
+            .map_err(err(C))?;
+        tx.commit().map_err(err(C))
+    }
+
+    fn bindings(&self) -> Result<Vec<leon_domain::Binding>, PortError> {
+        crate::bindings::all(&self.lock())
+    }
+
+    fn bind(&self, binding: &leon_domain::Binding) -> Result<(), PortError> {
+        crate::bindings::bind(&self.lock(), binding)
+    }
+
+    fn unbind(&self, workspace: ProjectId, member: &str) -> Result<(), PortError> {
+        crate::bindings::unbind(&self.lock(), workspace, member)
     }
 
     fn delete_flow(&self, id: FlowId) -> Result<(), PortError> {

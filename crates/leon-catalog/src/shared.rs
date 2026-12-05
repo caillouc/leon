@@ -41,13 +41,8 @@ impl SharedFile {
         const C: &str = "saving the shared MCP list";
         let fail =
             |e: &dyn std::fmt::Display| PortError::new(C, format!("{}: {e}", self.path.display()));
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| fail(&e))?;
-        }
         let text = serde_json::to_string_pretty(json).map_err(|e| fail(&e))?;
-        let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(&tmp, text + "\n").map_err(|e| fail(&e))?;
-        std::fs::rename(&tmp, &self.path).map_err(|e| fail(&e))
+        leon_core::files::write_atomic(&self.path, (text + "\n").as_bytes()).map_err(|e| fail(&e))
     }
 
     /// The `mcpServers` object of `json`, created if missing.

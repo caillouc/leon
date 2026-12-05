@@ -37,6 +37,8 @@ pub(crate) enum Screen {
     Todos,
     /// The repositories the user is a member of (HOST-2).
     Repositories,
+    /// A Project workspace's page (PW-15).
+    ProjectWorkspace(ProjectId),
 }
 
 /// The tab shown for a flow (FLOW-3): its diagram, one of its conversations,
@@ -115,6 +117,8 @@ pub struct Workspace {
     pub(crate) repos: crate::repositories_page::RepoState,
     pub(crate) settings_form: crate::settings_fold::SettingsForm,
     pub(crate) flash: crate::flash::Flash,
+    /// The Project workspace pages' own state (PW-15).
+    pub(crate) members: crate::workspace_page::PageState,
     /// Open the next new flow when it shows up.
     pub(crate) pending_open: bool,
     /// A flow and how many conversations it had when the user started one
@@ -281,6 +285,7 @@ impl Workspace {
             repos,
             settings_form,
             flash: crate::flash::Flash::default(),
+            members: crate::workspace_page::PageState::default(),
             pending_open: false,
             pending_conversation: None,
             reading: None,
@@ -341,9 +346,32 @@ impl Workspace {
             game.update(cx, |game, cx| game.set_alone_powers(powers, cx));
         }
         self.show_flash(cx);
-        if let Screen::Flow(id) = self.screen
-            && self.snapshot.flow(id).is_none()
+        // A Project workspace just created opens on its page (PW-4).
+        if let Some(created) = self.members.creating.as_ref()
+            && let Some(p) = self
+                .snapshot
+                .projects
+                .iter()
+                .find(|p| &p.path == created && self.snapshot.workspaces.contains_key(&p.id))
         {
+            let id = p.id;
+            self.members.creating = None;
+            self.screen = Screen::ProjectWorkspace(id);
+            self.core.send(Intent::View(None));
+        }
+        let gone = match self.screen {
+            Screen::Flow(id) => self.snapshot.flow(id).is_none(),
+            Screen::ProjectWorkspace(id) => !self.snapshot.workspaces.contains_key(&id),
+            Screen::Nothing
+            | Screen::NewFlow
+            | Screen::GitHub(_)
+            | Screen::Doctor
+            | Screen::Tools
+            | Screen::Settings
+            | Screen::Todos
+            | Screen::Repositories => false,
+        };
+        if gone {
             self.screen = Screen::Nothing;
         }
         cx.notify();
@@ -423,6 +451,19 @@ impl Workspace {
         Self::pick_folder(
             "Add project",
             |this, path| this.core.send(Intent::AddProject(path)),
+            cx,
+        );
+    }
+
+    /// Creates a Project workspace in a folder the user picks or creates,
+    /// then opens its page (PW-4).
+    pub(crate) fn create_project_workspace(cx: &mut Context<Self>) {
+        Self::pick_folder(
+            "Create Project workspace",
+            |this, path| {
+                this.members.creating = Some(path.clone());
+                this.core.send(Intent::CreateWorkspace(path));
+            },
             cx,
         );
     }
@@ -532,6 +573,7 @@ impl Render for Workspace {
             Screen::Settings => self.render_settings(cx),
             Screen::Todos => self.render_todos(cx),
             Screen::Repositories => self.render_repositories(cx),
+            Screen::ProjectWorkspace(id) => self.render_project_workspace(id, cx),
         };
         let root = self.shortcut_handlers(div(), cx);
         root.size_full()
@@ -594,6 +636,7 @@ impl Render for Workspace {
                 self.name_comment_host(window, cx);
                 self.render_detail(cx)
             })
+            .children(self.render_member_folders(cx))
             // Over the details: a pull request's changes open from its view.
             .children(self.render_drawer(window, cx))
             .children(self.render_row_menu(cx))

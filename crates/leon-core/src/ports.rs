@@ -123,8 +123,17 @@ pub trait Storage: Send + Sync + 'static {
     /// Folds or unfolds a GitHub list's group.
     fn set_folded_group(&self, key: &str, folded: bool) -> Result<(), PortError>;
     /// Removes a project from Leon with its flows, their conversations
-    /// and transcripts. The folder stays on disk.
+    /// and transcripts, and unbinds it: its own members' folders, and the
+    /// members bound to its folder or a folder in it (PW-3). The folder
+    /// stays on disk.
     fn remove_project(&self, id: ProjectId) -> Result<(), PortError>;
+    /// Which folder each member of a Project workspace is on this machine
+    /// (PW-3).
+    fn bindings(&self) -> Result<Vec<leon_domain::Binding>, PortError>;
+    /// Binds a member to a folder, in place of its folder before.
+    fn bind(&self, binding: &leon_domain::Binding) -> Result<(), PortError>;
+    /// Unbinds member `member` of Project workspace `workspace`.
+    fn unbind(&self, workspace: ProjectId, member: &str) -> Result<(), PortError>;
     /// Every flow, most recent first.
     fn list_flows(&self) -> Result<Vec<Flow>, PortError>;
     /// Every conversation, oldest first.
@@ -262,6 +271,25 @@ pub trait ConfigFile: Send + Sync + 'static {
     fn path(&self) -> Option<&Path>;
     /// Writes `settings` into it, keeping the rest of the file.
     fn save(&self, settings: &leon_domain::Settings) -> Result<(), PortError>;
+}
+
+/// A Project workspace's own files in its folder (PW-1, PW-2, PW-4). Calls
+/// may block.
+pub trait WorkspaceFiles: Send + Sync + 'static {
+    /// The Project workspace in `folder`: `None` without a shared file (an
+    /// ordinary project), else it, or why it cannot be read (a file from a
+    /// newer Leon, or one it cannot read).
+    fn read(&self, folder: &Path) -> Option<Result<leon_domain::ProjectWorkspace, String>>;
+    /// Writes `members` into the shared file, keeping the rest of it.
+    fn write_members(
+        &self,
+        folder: &Path,
+        members: &[leon_domain::Member],
+    ) -> Result<(), PortError>;
+    /// Puts the shared file, named `name`, a starter `AGENTS.md` and the
+    /// empty folders of what is known (PW-5) in `folder`; what is there
+    /// already stays.
+    fn create(&self, folder: &Path, name: &str) -> Result<(), PortError>;
 }
 
 /// Where agent definitions come from (EXT-1, P3).

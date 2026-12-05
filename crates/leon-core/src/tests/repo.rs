@@ -1,5 +1,6 @@
 //! Git and GitHub state of a flow.
 
+use std::collections::HashMap;
 use std::sync::Mutex;
 
 use leon_domain::{FileDiff, FileStatus, GhRef, Issue, PrState, PullRequest};
@@ -13,6 +14,27 @@ use crate::ports::{Git, GitHub};
 pub(super) struct FakeGit {
     /// `(folder, branch)` of each fetch, in order.
     pub fetches: Mutex<Vec<(PathBuf, String)>>,
+    /// Folders' `origin` set by a test, `None` for none.
+    pub origins: HashMap<PathBuf, Option<String>>,
+}
+
+impl FakeGit {
+    /// `/code/api` cloned from gitlab.com over ssh, `/code/web` over https,
+    /// no other folder with an `origin`: the Project workspace's tests.
+    pub(super) fn on_gitlab() -> Self {
+        let origins = [
+            ("/code/api", Some("git@gitlab.com:acme/api.git")),
+            ("/code/web", Some("https://gitlab.com/acme/web")),
+            ("/docs/league", None),
+        ];
+        Self {
+            origins: origins
+                .into_iter()
+                .map(|(dir, origin)| (PathBuf::from(dir), origin.map(str::to_owned)))
+                .collect(),
+            ..Self::default()
+        }
+    }
 }
 
 impl Git for FakeGit {
@@ -23,9 +45,12 @@ impl Git for FakeGit {
             .push((dir.to_owned(), branch.to_owned()));
         Ok(())
     }
-    /// `/code/lab` and `/code/lab-main` are on gitlab.com, every other
-    /// folder on GitHub.
+    /// The folder's own `origin` when a test gave one; else `/code/lab` and
+    /// `/code/lab-main` are on gitlab.com, every other folder on GitHub.
     fn origin(&self, dir: &Path) -> Option<String> {
+        if let Some(origin) = self.origins.get(dir) {
+            return origin.clone();
+        }
         Some(
             if dir.starts_with("/code/lab") || dir.starts_with("/code/lab-main") {
                 "git@gitlab.com:acme/lab.git".into()

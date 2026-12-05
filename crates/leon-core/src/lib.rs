@@ -12,6 +12,7 @@ mod app;
 mod doctor;
 mod editor;
 mod events;
+pub mod files;
 mod folders;
 mod fresh;
 mod held;
@@ -33,21 +34,24 @@ mod reviewed;
 mod settings;
 mod snapshot;
 mod state;
+mod stats;
 mod todos;
 mod tools;
 mod update;
 mod usage;
 mod waiting;
+mod workspaces;
 
 pub use app::{CoreHandle, Detached, Ports, detached, start};
 pub use doctor::About;
-pub use intent::Intent;
+pub use intent::{Intent, MemberChange};
 pub use latest::latest_models;
 pub use model_pick::settings_for_agent;
 pub use snapshot::{
     Acting, Cloning, ConversationView, Detail, FlowView, GitView, Leon, Notification, PrDiff,
     Question, Snapshot, Subagents, TranscriptView,
 };
+pub use stats::project_stats;
 
 #[cfg(test)]
 mod tests;

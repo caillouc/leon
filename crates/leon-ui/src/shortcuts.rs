@@ -201,7 +201,8 @@ impl Workspace {
             | Screen::Tools
             | Screen::Settings
             | Screen::Todos
-            | Screen::Repositories => None,
+            | Screen::Repositories
+            | Screen::ProjectWorkspace(_) => None,
         }
     }
 
@@ -211,6 +212,8 @@ impl Workspace {
         let closed = if self.open_picker.take().is_some()
             || self.row_menu.take().is_some()
             || self.todos.editing.take().is_some()
+            || self.members.editing.take().is_some()
+            || self.members.folders_of.take().is_some()
         {
             true
         } else if self.right.drawer.is_some() {
