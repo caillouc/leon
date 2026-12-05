@@ -42,6 +42,7 @@ mod gh_detail;
 mod gh_rows;
 mod github;
 mod history;
+mod host_words;
 mod icons;
 mod info_rail;
 mod info_refs;

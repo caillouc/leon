@@ -23,7 +23,7 @@ impl Workspace {
         let item = detail.item();
         let input = self.gh.comment.clone();
         let body: AnyElement = match &detail {
-            Detail::Loading(_) => empty("Reading from GitHub…"),
+            Detail::Loading(_) => empty(format!("Reading from {}…", item.host().name())),
             Detail::Failed(_, error) => {
                 crate::widgets::problem(format!("Could not read it: {error}"))
             }
@@ -57,7 +57,7 @@ impl Workspace {
                 cx.listener(move |this, _, _, cx| this.open_pr_diff(pr.clone(), cx)),
             )
         });
-        let url = web_url(&item);
+        let url = item.url();
         let header = div()
             .flex()
             .items_center()
@@ -76,7 +76,7 @@ impl Workspace {
             .when(item.kind == GhKind::PullRequest, |d| {
                 d.child(copy_link(url.clone()))
             })
-            .child(github_link(url));
+            .child(github_link(item.host(), url));
         let scroll = div()
             .id("detail-body")
             .flex_1()
@@ -178,12 +178,12 @@ impl Workspace {
     }
 }
 
-/// "Open on GitHub", opening `url` in the browser.
-pub(crate) fn github_link(url: String) -> AnyElement {
+/// "Open on GitHub" (or GitLab), opening `url` in the browser.
+pub(crate) fn github_link(host: leon_domain::Host, url: String) -> AnyElement {
     header_button(
         "detail-on-github",
         Icon::External,
-        "Open on GitHub",
+        crate::host_words::open_on(host),
         move |_, _, cx| {
             cx.open_url(&url);
         },
@@ -226,13 +226,4 @@ fn header_button(
         .child(label)
         .on_click(click)
         .into_any_element()
-}
-
-/// The item's page on GitHub.
-fn web_url(item: &GhRef) -> String {
-    let path = match item.kind {
-        GhKind::Issue => "issues",
-        GhKind::PullRequest => "pull",
-    };
-    format!("https://github.com/{}/{path}/{}", item.repo, item.number)
 }

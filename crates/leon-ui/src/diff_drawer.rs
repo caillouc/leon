@@ -155,13 +155,20 @@ impl Workspace {
         // A flow's own diff opens in the editor (GIT-7); a pull request's,
         // GitHub's, says it is read-only and why.
         let (open, read_only) = if source == DiffSource::PullRequest {
+            let host = self
+                .snapshot
+                .pr_diff
+                .as_ref()
+                .map_or(leon_domain::Host::GitHub, |d| d.pr.host());
             let why = div()
                 .text_size(crate::theme::rem(12.))
                 .text_color(theme::fg_muted())
-                .child(
-                    "Read-only: the pull request as GitHub shows it. To comment for an \
-                     agent, open the flow's Changes or Branch diff, where its files are.",
-                );
+                .child(format!(
+                    "Read-only: the {} as {} shows it. To comment for an agent, open the \
+                     flow's Changes or Branch diff, where its files are.",
+                    host.request(),
+                    host.name()
+                ));
             (None, Some(why))
         } else {
             (self.open_worktree(id, cx), None)

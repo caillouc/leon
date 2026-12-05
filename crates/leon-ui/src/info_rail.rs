@@ -58,7 +58,7 @@ pub(crate) fn rail_view(
         .text_color(theme::fg_muted())
         .children(
             rail.next()
-                .map(|next| pill(format!("Next: #{}", next.number), theme::ok(), 1.)),
+                .map(|next| pill(format!("Next: {}", next.number_text()), theme::ok(), 1.)),
         )
         .child(format!("{} of {count} {finished}", rail.done()));
     div()

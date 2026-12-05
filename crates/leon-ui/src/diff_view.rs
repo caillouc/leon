@@ -106,17 +106,23 @@ impl Workspace {
             .pr_diff
             .as_ref()
             .ok_or_else(|| "No pull request.".to_owned())?;
+        let host = diff.pr.host();
         let files = match &diff.files {
-            None => return Err("Reading its changes from GitHub…".to_owned()),
-            Some(Err(error)) => return Err(format!("GitHub could not give its changes: {error}")),
+            None => return Err(format!("Reading its changes from {}…", host.name())),
+            Some(Err(error)) => {
+                return Err(format!(
+                    "{} could not give its changes: {error}",
+                    host.name()
+                ));
+            }
             Some(Ok(files)) => in_review_order(files, &self.snapshot.fold, |_| false),
         };
         if files.is_empty() {
-            return Err("This pull request changes no file.".to_owned());
+            return Err(format!("This {} changes no file.", host.request()));
         }
         Ok(DiffFiles {
             files,
-            against: format!("as GitHub shows {}", diff.pr.short()),
+            against: format!("as {} shows {}", host.name(), diff.pr.short()),
         })
     }
 

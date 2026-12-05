@@ -188,7 +188,8 @@ fn sprint_name(sprint: &Iteration, today: Day, with_field: bool) -> String {
     format!("{name} · {}{now}", dates(sprint))
 }
 
-/// An issue's priority, in its board colour, and its sprints.
+/// An issue's priority, in its board colour, its sprints, and its
+/// milestone on GitLab (GL-3).
 pub(crate) fn board_chips(issue: &Issue) -> Vec<Div> {
     let priority = issue.priority.as_ref().map(|p| {
         let color = p
@@ -199,7 +200,12 @@ pub(crate) fn board_chips(issue: &Issue) -> Vec<Div> {
         tinted_chip(&p.name, color)
     });
     let sprints = issue.iterations.iter().map(|i| chip(&i.title));
-    priority.into_iter().chain(sprints).collect()
+    let milestone = issue.milestone.as_deref().map(chip);
+    priority
+        .into_iter()
+        .chain(sprints)
+        .chain(milestone)
+        .collect()
 }
 
 /// A small outlined value: a sprint.

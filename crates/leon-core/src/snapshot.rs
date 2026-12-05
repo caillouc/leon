@@ -147,6 +147,21 @@ impl Snapshot {
         prs.sort_by_key(|p| p.state);
         prs
     }
+
+    /// A flow's folders whose branch has no request, with that branch's
+    /// latest pipeline or checks (HOST-5), each folder once, in folder
+    /// order.
+    pub fn branch_checks_of(&self, c: &FlowView) -> Vec<(&PathBuf, &[leon_domain::Check])> {
+        let mut found: Vec<(&PathBuf, &[leon_domain::Check])> = Vec::new();
+        for folder in c.folders.iter().chain(&c.flow.folders) {
+            if let Some((folder, checks)) = self.branch_checks.get_key_value(folder)
+                && !found.iter().any(|(f, _)| *f == folder)
+            {
+                found.push((folder, checks));
+            }
+        }
+        found
+    }
 }
 
 /// A GitHub action under way, from its click to its result (GH-5..8): its
