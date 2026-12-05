@@ -1,0 +1,4 @@
+Project workspace League | stats | Standings
+Used by: atlas (clients/stats.go)
+All of it: /docs/league.
+Note what you learn in the Project workspace's folder, one file per item like those there: a correction, a choice, a verified fact.

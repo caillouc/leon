@@ -139,7 +139,8 @@ fn stats() -> anyhow::Result<()> {
                 here.display()
             )
         })?;
-    let text = leon_core::project_stats(&store, project.id)
+    let git = leon_git::GitCli::new(login_path);
+    let text = leon_core::project_stats(&store, &leon_config::WorkspaceToml, &git, project.id)
         .with_context(|| format!("reading the stats of {}", project.name))?;
     std::io::stdout()
         .write_all(text.as_bytes())

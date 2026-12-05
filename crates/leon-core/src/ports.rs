@@ -340,8 +340,9 @@ pub struct SessionSpec {
     /// What every agent is told, in every CLI (EXT-8).
     pub instructions: Option<SharedInstructions>,
     /// What the app tells every agent about its tools (CTX-3), when it
-    /// gives them.
-    pub app_instructions: Option<&'static str>,
+    /// gives them, then what a conversation of a Project workspace is given:
+    /// the map or a member's view (PW-9, PW-10).
+    pub app_instructions: Option<String>,
 }
 
 /// Something the CLI did, normalized across backends.
@@ -698,6 +699,11 @@ pub trait Git: Send + Sync + 'static {
     /// `day` ended, in local time (a profile's age, PW-15); `None` outside
     /// a repository or before its first commit.
     fn commits_since(&self, dir: &Path, day: leon_domain::Day) -> Option<u32>;
+    /// Whether something in `dir` changed since `since`, Unix milliseconds:
+    /// a commit of `HEAD` after it changed something there, or a file there
+    /// is not committed, untracked ones too (PW-12); `None` outside a
+    /// repository.
+    fn changed_since(&self, dir: &Path, since: i64) -> Option<bool>;
 }
 
 /// Talks to GitHub with the user's own login (P7). Calls may block.

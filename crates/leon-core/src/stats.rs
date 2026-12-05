@@ -1,18 +1,35 @@
 //! A project's flow stats (USE-2), read from the store: every transcript
 //! counts, loaded or not, and "Copy stats" and `leon stats` give the same
-//! text.
+//! text. In a Project workspace, a flow's map and members visited too
+//! (PW-9, PW-12), the members read from its folder and git.
 
 use std::sync::Arc;
 
 use leon_domain::{FlowStats, ProjectId};
 
 use crate::app::Core;
-use crate::ports::{PortError, Storage};
+use crate::ports::{Git, PortError, Storage, WorkspaceFiles};
 use crate::repo::Internal;
+use crate::touched::{Touch, Visits};
 
-/// The header, then one line per flow of `project`, oldest first.
-pub fn project_stats(storage: &dyn Storage, project: ProjectId) -> Result<String, PortError> {
+/// The header, then one line per flow of `project`, oldest first. Blocks:
+/// git is read for a Project workspace's flows.
+pub fn project_stats(
+    storage: &dyn Storage,
+    files: &dyn WorkspaceFiles,
+    git: &dyn Git,
+    project: ProjectId,
+) -> Result<String, PortError> {
     let conversations = storage.list_conversations()?;
+    let workspace = storage
+        .list_projects()?
+        .into_iter()
+        .find(|p| p.id == project)
+        .and_then(|p| files.read(&p.path)?.ok());
+    let bindings = match workspace {
+        Some(_) => storage.bindings()?,
+        None => Vec::new(),
+    };
     let mut flows: Vec<_> = storage
         .list_flows()?
         .into_iter()
@@ -22,8 +39,18 @@ pub fn project_stats(storage: &dyn Storage, project: ProjectId) -> Result<String
     let mut stats = Vec::with_capacity(flows.len());
     for flow in &flows {
         let mut line = FlowStats::new(&flow.title);
-        for c in conversations.iter().filter(|c| c.flow == flow.id) {
+        let of_flow = || conversations.iter().filter(|c| c.flow == flow.id);
+        for c in of_flow() {
             line.add(c.settings.backend, &storage.entries(c.id)?);
+        }
+        line.map = flow.map;
+        if let Some(w) = &workspace {
+            let visits = Visits::of(flow, of_flow());
+            line.members_visited =
+                crate::touched::read(git, w, (&bindings, project), &visits, line.started)
+                    .iter()
+                    .filter(|(_, touch)| *touch != Touch::NotVisited)
+                    .count();
         }
         stats.push(line);
     }
@@ -33,9 +60,15 @@ pub fn project_stats(storage: &dyn Storage, project: ProjectId) -> Result<String
 impl Core {
     /// Reads `project`'s stats in the background, for the clipboard.
     pub(crate) fn copy_stats(&self, project: ProjectId) {
-        let (storage, tx) = (Arc::clone(&self.ports.storage), self.internal_tx.clone());
+        let (storage, files, git, tx) = (
+            Arc::clone(&self.ports.storage),
+            Arc::clone(&self.ports.workspace_files),
+            Arc::clone(&self.ports.git),
+            self.internal_tx.clone(),
+        );
         crate::jobs::spawn(move || {
-            let stats = project_stats(&*storage, project).map_err(|e| e.to_string());
+            let stats =
+                project_stats(&*storage, &*files, &*git, project).map_err(|e| e.to_string());
             let _ = tx.send(Internal::Stats(stats));
         });
     }

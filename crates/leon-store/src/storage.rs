@@ -111,6 +111,7 @@ fn flow_row(row: &Row<'_>) -> rusqlite::Result<Flow> {
         links: Vec::new(),
         after: Vec::new(),
         todo_position: row.get(8)?,
+        map: row.get(10)?,
     })
 }
 
@@ -255,7 +256,7 @@ impl Storage for Store {
         let mut stmt = conn
             .prepare_cached(
                 "SELECT id, project_id, title, pinned, archived, unread, updated_at, folders, todo_position,
-                        archived_at
+                        archived_at, map
                  FROM flows
                  ORDER BY updated_at DESC, id DESC",
             )
@@ -321,6 +322,7 @@ impl Storage for Store {
             links: Vec::new(),
             after: Vec::new(),
             todo_position: 0,
+            map: false,
         })
     }
 
@@ -330,7 +332,7 @@ impl Storage for Store {
         let tx = conn.transaction().map_err(err(C))?;
         tx.execute(
             "UPDATE flows SET title = ?2, pinned = ?3, archived = ?4, unread = ?5, updated_at = ?6,
-             folders = ?7, archived_at = ?8 WHERE id = ?1",
+             folders = ?7, archived_at = ?8, map = ?9 WHERE id = ?1",
             params![
                 c.id.0,
                 c.title,
@@ -341,6 +343,7 @@ impl Storage for Store {
                 serde_json::Value::from(c.folders.iter().map(|p| path_text(p)).collect::<Vec<_>>())
                     .to_string(),
                 c.archived,
+                c.map,
             ],
         )
         .map_err(err(C))?;
@@ -698,6 +701,7 @@ mod tests {
         conversation.failed = true;
         store.update_conversation(&conversation).unwrap();
         conv.pinned = true;
+        conv.map = true;
         conv.folders = vec![
             PathBuf::from("/code/api/.worktrees/fix"),
             PathBuf::from("/code/web/.worktrees/fix"),

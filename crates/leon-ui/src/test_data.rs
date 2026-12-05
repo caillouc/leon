@@ -18,6 +18,7 @@ pub(crate) fn flow_view(id: FlowId, project: ProjectId) -> FlowView {
             links: Vec::new(),
             after: Vec::new(),
             todo_position: 0,
+            map: false,
         },
         status: Status::Idle,
         conversations: Vec::new(),

@@ -79,23 +79,28 @@ impl Core {
     }
 
     /// Reads again the Project workspace conversation `id` works for, once
-    /// its turn ended: its agents may have written what it knows.
+    /// its turn ended: its agents may have written what it knows, and gone
+    /// to its members (PW-12).
     pub(crate) fn reread_workspace_of(&mut self, id: ConversationId) {
-        let project = self
+        let Some(flow) = self
             .state
             .conversations
             .get(&id)
-            .and_then(|s| {
-                self.state
-                    .flows
-                    .iter()
-                    .find(|f| f.id == s.conversation.flow)
-            })
+            .map(|s| s.conversation.flow)
+        else {
+            return;
+        };
+        let project = self
+            .state
+            .flows
+            .iter()
+            .find(|f| f.id == flow)
             .map(|f| f.project)
             .filter(|p| self.state.workspaces.contains_key(p))
             .and_then(|p| self.state.project(p).cloned());
         if let Some(project) = project {
             self.read_workspaces(&[project]);
+            self.read_touched(flow);
         }
     }
 

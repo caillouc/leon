@@ -20,7 +20,7 @@ impl Core {
                 gone.push((id, None));
                 continue;
             }
-            let Some(spec) = self.session_spec(id) else {
+            let Some((spec, _)) = self.session_spec(id) else {
                 continue;
             };
             let Some(attached) = backends.attach(spec) else {

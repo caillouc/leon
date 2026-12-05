@@ -182,7 +182,7 @@ fn agent_instructions_go_in_the_system_prompt_or_the_first_prompt() {
     );
     assert_eq!(sent[3]["params"]["prompt"][0]["text"], "second");
     // Leon's rules for its tools come first (CTX-3).
-    s.app_instructions = Some("Use Leon.");
+    s.app_instructions = Some("Use Leon.".into());
     let (_, sent) = replay(&s, without, commands());
     assert_eq!(
         sent[2]["params"]["prompt"][0]["text"],

@@ -33,10 +33,12 @@ impl Git for FakeGit {
         }
     }
     /// `/code/api` is cloned over ssh, `/code/web` over https; the others
-    /// have no `origin`.
+    /// have no `origin`; a worktree has its repository's.
     fn origin(&self, dir: &Path) -> Option<String> {
         match dir.to_str()? {
-            "/code/api" => Some("git@gitlab.com:acme/api.git".into()),
+            "/code/api" | "/code/api/.worktrees/fix" | "/elsewhere/.worktrees/api-fix" => {
+                Some("git@gitlab.com:acme/api.git".into())
+            }
             "/code/web" => Some("https://gitlab.com/acme/web".into()),
             _ => None,
         }
@@ -59,7 +61,8 @@ impl Git for FakeGit {
         !dir.components().any(|c| c.as_os_str() == ".worktrees")
     }
     /// `/code/api`, `/code/web`, `/code/docs` and [`real_repo`] are
-    /// repositories, `/code/api/.worktrees/fix` a worktree of the first.
+    /// repositories, `/code/api/.worktrees/fix` and
+    /// `/elsewhere/.worktrees/api-fix` worktrees of the first.
     fn working_tree(&self, path: &Path) -> Option<PathBuf> {
         let real = real_repo();
         if path.starts_with(&real) {
@@ -67,6 +70,7 @@ impl Git for FakeGit {
         }
         [
             "/code/api/.worktrees/fix",
+            "/elsewhere/.worktrees/api-fix",
             "/code/api",
             "/code/web",
             "/code/docs",
@@ -81,6 +85,11 @@ impl Git for FakeGit {
     /// `/code/api` got 3 commits since any day; elsewhere is no repository.
     fn commits_since(&self, dir: &Path, _day: leon_domain::Day) -> Option<u32> {
         (dir == Path::new("/code/api")).then_some(3)
+    }
+    /// Only worktrees have changes since any time.
+    fn changed_since(&self, dir: &Path, _since: i64) -> Option<bool> {
+        self.working_tree(dir)?;
+        Some(!self.is_main_checkout(dir))
     }
     fn changes(&self, _dir: &Path) -> Result<Vec<FileDiff>, PortError> {
         Ok(vec![file("src/retry.rs")])

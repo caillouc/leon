@@ -60,7 +60,11 @@ async fn copy_stats_gives_what_the_command_prints() {
     let s = until(&core, "the stats", |s| s.copy.is_some()).await;
     let (id, copied) = s.copy.clone().unwrap();
     assert_eq!(s.flash, Some((id, "Copied the stats of 2 flows".into())));
-    let printed = project_stats(&*storage, api).unwrap();
+    let (files, git) = (
+        super::workspaces::FakeFiles::default(),
+        super::repo::FakeGit::default(),
+    );
+    let printed = project_stats(&*storage, &files, &git, api).unwrap();
     assert_eq!(&*copied, printed);
     assert_eq!(
         printed,

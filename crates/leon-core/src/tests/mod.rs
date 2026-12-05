@@ -5,6 +5,7 @@ mod archive;
 mod baseline;
 mod editor;
 mod folders;
+mod given;
 mod held;
 mod questions;
 mod repo;
@@ -242,6 +243,7 @@ impl Storage for FakeStorage {
             links: Vec::new(),
             after: Vec::new(),
             todo_position: 0,
+            map: false,
         };
         list.push(c.clone());
         Ok(c)

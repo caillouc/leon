@@ -71,7 +71,7 @@ impl Session {
         // Leon's rules for its tools (CTX-3), `~/.agents/AGENTS.md` (EXT-8),
         // then the agent's own instructions.
         if let Some(text) = crate::told::told([
-            spec.app_instructions,
+            spec.app_instructions.as_deref(),
             spec.instructions.as_ref().map(|i| i.text.as_str()),
             spec.agent.as_ref().map(|a| a.instructions.as_str()),
         ]) {
@@ -687,7 +687,7 @@ mod tests {
             file: PathBuf::from("/home/u/.agents/AGENTS.md"),
             text: "Be brief.".into(),
         });
-        shared.app_instructions = Some("Use Leon.");
+        shared.app_instructions = Some("Use Leon.".into());
         let (session, _) = Session::new(&shared, None);
         assert_eq!(
             session.thread_request.1["developerInstructions"],

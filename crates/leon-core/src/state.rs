@@ -154,6 +154,11 @@ pub(crate) struct State {
     /// The last reading of the profiles' ages asked: an older one landing
     /// after it is dropped.
     pub ages_asked: u64,
+    /// Each Project workspace flow's "Projects touched", once read (PW-12).
+    pub touched: Arc<HashMap<FlowId, Vec<(String, crate::Touch)>>>,
+    /// The last reading of each flow's "Projects touched" asked: an older
+    /// one landing after it is dropped.
+    pub touched_asked: HashMap<FlowId, u64>,
 }
 
 impl State {
@@ -428,6 +433,7 @@ impl State {
             workspaces: Arc::clone(&self.workspaces),
             bindings: Arc::clone(&self.bindings),
             profile_ages: Arc::clone(&self.profile_ages),
+            touched: Arc::clone(&self.touched),
         }
     }
 }

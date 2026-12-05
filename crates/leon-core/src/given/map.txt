@@ -1,0 +1,18 @@
+Project workspace League, 3 members. This folder holds what is known about them, not their code.
+atlas  /src/atlas  Match results API.
+  called: "the API", "results"
+  owns: matches, results, the match.finished event
+  uses: stats, mercury
+hermes  /src/hermes/worker  Notifications.
+  called: "the bot", "alerts"
+  owns: alerts, Discord delivery
+  uses: atlas
+stats  not on this machine  Standings
+Not sources: the members' worktrees, unless the user asks; copies of members inside this folder.
+For a task: choose the members by what the user calls them and what they own, read projects/<name>.md for where things are, then start an agent in each with its folder. Do not explore a project to find out what it is.
+Lessons (each a file in lessons/):
+- "Bot" alone can mean hermes or the Steam bots of atlas: read the context.
+- Start the local database before the tests.
+Features: 2 notes in features/. Decisions: 1 in decisions/.
+Records, newest: 2026-12-04 Retry time released; 2026-12-03 Results audit.
+Note what you learn in the Project workspace's folder, one file per item like those there: a correction, a choice, a verified fact.

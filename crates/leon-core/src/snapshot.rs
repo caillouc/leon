@@ -113,6 +113,9 @@ pub struct Snapshot {
     /// Project workspace and member (PW-15): none without git, a profile,
     /// its date or the member's folder here.
     pub profile_ages: Arc<HashMap<(ProjectId, String), u32>>,
+    /// Each Project workspace flow's members, in the shared file's order,
+    /// with how far the flow went in them, once read (PW-12).
+    pub touched: Arc<HashMap<leon_domain::FlowId, Vec<(String, crate::Touch)>>>,
     /// Desktop notifications to show (NOTIF-1), oldest first. Each has a
     /// unique id so the UI shows it once.
     pub notifications: Arc<Vec<Notification>>,
@@ -399,6 +402,7 @@ mod tests {
                 links: vec![],
                 after: Vec::new(),
                 todo_position: 0,
+                map: false,
             },
             status: Status::Idle,
             conversations: vec![],

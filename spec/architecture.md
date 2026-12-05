@@ -64,7 +64,8 @@ How the code is organised. Owned by agents; must follow
   conversation to `error`; it never takes the app down.
 - `leon stats`, run in a project's folder (the innermost project holding
   it, `Project::holding`), prints that project's flow stats (USE-2) on
-  stdout: `leon_core::project_stats` over the store, the text "Copy stats"
+  stdout: `leon_core::project_stats` over the store, a Project workspace's
+  shared file and git (its members visited), the text "Copy stats"
   copies. It opens the database beside a running Leon: in WAL mode SQLite
   lets it read while Leon writes, and rusqlite waits up to 5 s on a lock
   (`sqlite3_busy_timeout(db, 5000)` in rusqlite 0.43's
@@ -217,7 +218,12 @@ In code: `Flow` (`FlowId`, SQLite table `flows`) and `Conversation`
    one tab-separated line per flow under `STATS_HEADER`). "Copy stats"
    (`Intent::CopyStats`) reads them from the store in a job
    (`crates/leon-core/src/stats.rs`), since only the transcripts of flows
-   opened are in memory, and hands the text to the UI in `Snapshot::copy`
+   opened are in memory; in a Project workspace, whether the map was given
+   (`Flow::map`, set when a conversation of the flow starts with it, SQLite
+   `flows.map`, store migration 27: it cannot be told afterwards) and its
+   members visited (changed or checked, PW-12, read as "Projects touched"
+   is, since the flow's first message). It hands the text to the UI in
+   `Snapshot::copy`
    with the flash saying so; the UI puts it on the clipboard once
    (`crates/leon-ui/src/flash.rs`).
    A file marked reviewed in a diff (GIT-8) is a `leon_domain::Reviewed`:
@@ -234,7 +240,10 @@ In code: `Flow` (`FlowId`, SQLite table `flows`) and `Conversation`
    it (`crates/leon-ui/src/flow_model.rs`).
 8. Every conversation is told, in its CLI's system prompt or first message, to
    keep Leon up to date with these tools (`AppTools::instructions`, CTX-3;
-   assembled in `crates/leon-backends/src/told.rs`).
+   assembled in `crates/leon-backends/src/told.rs`). The core owns that
+   text (`SessionSpec::app_instructions`): the rules, then, for a
+   conversation of a Project workspace, the map or a member's view (PW-9,
+   PW-10); the adapters send the field as they always did.
 9. The flow diagram (FLOW-4) is built from the conversations' `started_by`
    and `continues`, their agents and their transcripts only
    (`crates/leon-ui/src/flow_model.rs`): boxes placed by
@@ -416,7 +425,7 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   snapshot on its own (`Snapshot::tools`), `Snapshot::tools_pending` naming
   the CLIs still asked.
 
-## Project workspaces (PW-1 to PW-8, PW-15, D10, I38, I40, I42)
+## Project workspaces (PW-1 to PW-12, PW-15, D10, I38 to I40, I42, I46)
 
 - A project is a Project workspace when its folder holds
   `.leon/workspace.toml`: `version = 1`, `name`, then one `[[members]]`
@@ -495,7 +504,8 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   its view-model, `leon_ui::workspace_page::page`, is built from the
   snapshot's `workspaces`, `bindings` and `profile_ages` (the first steps,
   each member with its folder here or none, its profile's summary and age,
-  `members_view::profile_parts`, the projects that can join), and later
+  `members_view::profile_parts`, the projects that can join, what the
+  budgets left out), and later
   steps add fields to it; `members_view.rs` draws the members, their parts
   edited in place, and the members' folders drawer; `baseline_view.rs` the
   baseline's actions and the card that says what will run before
@@ -503,6 +513,44 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   adding a folder, or creating a Project workspace in a folder the system's
   picker gives (it can create one), whose page opens once the core has
   read it.
+- What a conversation is given (PW-9, PW-10, PW-11, I39) is built in
+  `crates/leon-core/src/given.rs` from the shared file, the items and the
+  profiles, and joined to Leon's rules in `Core::session_spec` at every
+  start of its CLI. Started in a Project workspace's folder, it gets the
+  map (`given::map`): the name and member count, each member with its
+  folder here or "not on this machine", what it is, is called, owns and
+  uses, what is not a source, how to go about a task, the lessons' lines
+  newest first (status `kept` or none), the counts of feature notes and
+  decisions, the three newest records, then `given::NOTE`, the reminder to
+  note what is learned, one text of its own for `remember` to replace.
+  Started in a member's place by a flow of the Project workspace, it gets
+  that member's view (`given::member_view`), "used by" worked out from the
+  other profiles' `Uses` section (with its file) or summary
+  (`given::used_by`). A member's place (`given/place.rs`) is its folder
+  bound here, or the same folder in another working tree whose `origin`
+  is its repository (`Git::working_tree`, `Git::origin`, read on the
+  core's blocking pool only when the folder is in no bound one); the
+  deepest place wins. Each text stays within its budget, 75 and 20 lines
+  (`MAP_LINES`, `MEMBER_LINES`): the map gives its members four lines
+  each, else one, else one per group, then leaves out the oldest lessons
+  (past one line per group, the last groups are only counted); a member's
+  view cuts its "Where things are" lines, then its oldest lessons. What
+  was left out (`Given::left_out`) is said once for the page by
+  `leon_core::left_out`. Ordinary projects get Leon's rules alone, the
+  same bytes as before.
+- "Projects touched" (PW-12, I46) is `crates/leon-core/src/touched.rs`:
+  where a flow went is its working trees (CTX-2), its conversations' last
+  folders and the folders they were started in (`Visits`); a member's
+  places are found there as above. A member is changed when, in a place
+  the flow reached, `Git::changed_since` (`git rev-list --count
+  --since=@<seconds> HEAD -- .`, then `git status --porcelain
+  --untracked-files=all -- .`; `@<seconds>` checked with git 2.55,
+  2026-12-05) finds a commit since the flow's first message or a file not
+  committed; checked when a conversation entered a place and nothing
+  changed; else not visited. Read in a job when a Project workspace flow
+  is viewed and when a turn of it ends, into `Snapshot::touched`; an older
+  reading landing late is dropped. Info draws it with
+  `leon_ui::touched_info` (`touched_rows`, its view-model).
 
 ## UI shell
 

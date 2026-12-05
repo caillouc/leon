@@ -78,6 +78,9 @@ pub(crate) enum Internal {
     /// The profiles' ages, read in a job: the reading asked, and the
     /// commits each member got since its profile (PW-15).
     Ages(u64, HashMap<(leon_domain::ProjectId, String), u32>),
+    /// A flow's "Projects touched", read in a job: the reading asked, and
+    /// each member with how far the flow went in it (PW-12).
+    Touched(FlowId, u64, Vec<(String, crate::Touch)>),
     /// What a CLI said of its plan without a turn (DOCTOR-2).
     PlanUsage(leon_domain::BackendKind, crate::ports::PlanSaid),
     /// The models a CLI offers, as it listed them (I31).
@@ -453,6 +456,7 @@ impl Core {
             Internal::Stats(stats) => self.stats_read(stats),
             Internal::Member(found) => self.member_found(*found),
             Internal::Ages(asked, ages) => self.ages_read(asked, ages),
+            Internal::Touched(id, asked, touched) => self.touched_read(id, asked, touched),
             Internal::PrDiff(item, files) => {
                 // Only the pull request still shown, not one closed since.
                 if let Some(diff) = self.state.pr_diff.as_mut().filter(|d| d.pr == item) {

@@ -95,6 +95,7 @@ mod todo_undo;
 mod todos_view;
 mod tool_rows;
 mod tools_view;
+mod touched_info;
 mod transcript;
 mod update_view;
 mod widgets;

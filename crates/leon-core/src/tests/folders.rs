@@ -215,5 +215,8 @@ async fn every_conversation_is_told_to_keep_leon_up_to_date() {
     let h = harness();
     new_flow(&h, BackendKind::Codex).await;
     let spec = h.backends.started.lock().unwrap()[0].spec.clone();
-    assert_eq!(spec.app_instructions, Some("Keep Leon up to date."));
+    assert_eq!(
+        spec.app_instructions.as_deref(),
+        Some("Keep Leon up to date.")
+    );
 }

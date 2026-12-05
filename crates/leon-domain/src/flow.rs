@@ -108,6 +108,9 @@ pub struct Flow {
     /// Its group's place on the To do page, which the user changes by
     /// dragging (TODO-3).
     pub todo_position: i64,
+    /// Its agents were given a Project workspace's map (PW-9): counted by
+    /// its stats (USE-2), since it cannot be told afterwards.
+    pub map: bool,
 }
 
 /// How long a flow stays in the archive before Leon deletes it: a month
@@ -190,6 +193,7 @@ mod tests {
             links: Vec::new(),
             after: Vec::new(),
             todo_position: 0,
+            map: false,
         };
         let now = 100 * ARCHIVE_KEPT_MS;
         let cases = [

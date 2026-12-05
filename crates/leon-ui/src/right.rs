@@ -296,8 +296,10 @@ impl Workspace {
             .py_3()
             .flex()
             .flex_col()
-            // Its pull requests and issues, then its to-dos (TODO-2).
+            // Its pull requests and issues, in a Project workspace the
+            // members it touched (PW-12), then its to-dos (TODO-2).
             .children(self.info_refs(view, cx))
+            .children(self.touched_section(id))
             .child(self.todo_section(id, cx))
             .into_any_element()
     }

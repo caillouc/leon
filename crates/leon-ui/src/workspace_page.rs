@@ -32,6 +32,8 @@ pub(crate) struct Page {
     /// The user's projects that can join: neither this one nor one a
     /// member is bound to, `(name, folder)`.
     pub addable: Vec<(String, PathBuf)>,
+    /// What the budgets of what agents are given left out (PW-11).
+    pub left_out: Option<String>,
 }
 
 /// One of the first steps (PW-4).
@@ -111,8 +113,10 @@ pub(crate) fn page(snapshot: &Snapshot, id: ProjectId) -> Option<Page> {
         .filter(|p| p.id != id && !bound.contains(&p.path.as_path()))
         .map(|p| (p.name.clone(), p.path.clone()))
         .collect();
+    let title = w.name_or(&project.name).to_owned();
     Some(Page {
-        title: w.name_or(&project.name).to_owned(),
+        left_out: leon_core::left_out(&title, w, (&snapshot.bindings, id)),
+        title,
         folder: project.path.clone(),
         steps,
         members,
@@ -170,7 +174,15 @@ impl Workspace {
                                     .as_ref()
                                     .map(|steps| steps_card(steps, Self::baseline_actions(id, cx))),
                             )
-                            .child(self.members_card(id, &page, cx)),
+                            .child(self.members_card(id, &page, cx))
+                            // What is known: here only what was left out.
+                            .children(page.left_out.clone().map(|said| {
+                                let said = row()
+                                    .text_size(rem(12.5))
+                                    .text_color(theme::fg_muted())
+                                    .child(said);
+                                card("What is known", None, vec![said.into_any_element()])
+                            })),
                     )),
             )
             .into_any_element()
@@ -450,5 +462,22 @@ mod tests {
     #[test]
     fn an_ordinary_project_has_no_page() {
         assert_eq!(page(&snapshot(&[], &[]), ProjectId(2)), None);
+    }
+
+    /// Past the map's budget the page says what was left out (PW-11).
+    #[test]
+    fn the_page_says_what_the_budget_left_out() {
+        let small = page(&snapshot(&["atlas", "stats"], &["atlas"]), ProjectId(1)).unwrap();
+        assert_eq!(small.left_out, None);
+        let names: Vec<String> = (0..71).map(|n| format!("m{n}")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let crowd = page(&snapshot(&names, &[]), ProjectId(1)).unwrap();
+        assert_eq!(
+            crowd.left_out.as_deref(),
+            Some(
+                "Left out to stay within the budget: the map: each member's own line: \
+                 they are given by group."
+            )
+        );
     }
 }
