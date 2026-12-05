@@ -1,8 +1,8 @@
 //! A Project workspace's baseline (PW-7, PW-8, I42): "Import what exists"
-//! and "Discover the projects", each a prompt Leon ships, sent as the first
-//! message of an ordinary flow in the Project workspace's folder, only on
-//! the user's click. Discover's first agent starts the others with
-//! `start_agent` (P15).
+//! and "Discover the projects", and "Tidy what is known" (PW-14), each a
+//! prompt Leon ships, sent as the first message of an ordinary flow in the
+//! Project workspace's folder, only on the user's click. Discover's first
+//! agent starts the others with `start_agent` (P15).
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -19,11 +19,13 @@ use crate::ports::BackendOptions;
 
 const IMPORT: &str = include_str!("baseline/import.md");
 const DISCOVER: &str = include_str!("baseline/discover.md");
-/// How the agents keep what they find: they write the files themselves,
-/// until `remember` (PW-13) takes this place.
+const TIDY: &str = include_str!("baseline/tidy.md");
+/// How the agents keep what they find: the profiles they write
+/// themselves, the rest with `remember` (PW-13).
 const KEEP: &str = include_str!("baseline/keep.md");
 
-/// A baseline the user starts.
+/// A baseline the user starts, or "Tidy what is known", started the same
+/// way.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Baseline {
     /// "Import what exists" (PW-7).
@@ -31,6 +33,9 @@ pub enum Baseline {
     /// "Discover the projects" (PW-8): every member on this machine, or the
     /// one named alone.
     Discover(Option<String>),
+    /// "Tidy what is known" (PW-14): lessons merged, learned facts folded
+    /// into the profiles, what is stale retired.
+    Tidy,
 }
 
 impl Core {
@@ -67,10 +72,19 @@ pub fn announce(snapshot: &Snapshot, id: ProjectId, baseline: &Baseline) -> Opti
         (None, _) => "its default model".to_owned(),
     };
     let on = format!("{}, {model}", settings.backend.display_name());
-    let Baseline::Discover(one) = baseline else {
-        return Some(format!(
-            "1 agent on {on}, in this folder, reads what it and its members already hold."
-        ));
+    let one = match baseline {
+        Baseline::Import => {
+            return Some(format!(
+                "1 agent on {on}, in this folder, reads what it and its members already hold."
+            ));
+        }
+        Baseline::Tidy => {
+            return Some(format!(
+                "1 agent on {on}, in this folder, merges lessons, folds learned facts into \
+                 the profiles and retires what is stale."
+            ));
+        }
+        Baseline::Discover(one) => one,
     };
     if named.is_empty() {
         return None;
@@ -119,6 +133,7 @@ fn prompt(
     let named = members(baseline, w, (bindings, id));
     let template = match baseline {
         Baseline::Import => IMPORT,
+        Baseline::Tidy => TIDY,
         Baseline::Discover(_) if named.is_empty() => return None,
         Baseline::Discover(_) => DISCOVER,
     };
@@ -156,8 +171,8 @@ fn prompt(
 }
 
 /// The members `baseline` names, each with its folder here (`None`: not
-/// on this machine): every member for Import; for Discover those on this
-/// machine, or the one named.
+/// on this machine): every member for Import and Tidy; for Discover those
+/// on this machine, or the one named.
 fn members<'a>(
     baseline: &Baseline,
     w: &'a ProjectWorkspace,
@@ -173,7 +188,7 @@ fn members<'a>(
             (m, folder)
         })
         .filter(|(m, folder)| match baseline {
-            Baseline::Import => true,
+            Baseline::Import | Baseline::Tidy => true,
             Baseline::Discover(one) => {
                 folder.is_some() && one.as_ref().is_none_or(|one| *one == m.name)
             }
@@ -299,6 +314,13 @@ mod tests {
                      members already hold.",
                 ),
             ),
+            (
+                Baseline::Tidy,
+                Some(
+                    "1 agent on Codex, GPT-6 Luna, in this folder, merges lessons, folds \
+                     learned facts into the profiles and retires what is stale.",
+                ),
+            ),
         ];
         for (baseline, said) in cases {
             assert_eq!(
@@ -357,7 +379,7 @@ mod tests {
                 "## Runs\n<where it runs",
                 "## Guides",
                 "date: 2026-12-05",
-                "lessons/2026-12-05-",
+                "Leon's `remember` tool",
                 "## Options considered",
             ] {
                 assert!(text.contains(part), "{baseline:?}: {part}");
@@ -390,5 +412,24 @@ mod tests {
         ] {
             assert!(text.contains(asked), "{asked}");
         }
+    }
+
+    /// Tidy names every member and asks to merge, fold and retire, never
+    /// to delete (PW-14).
+    #[test]
+    fn tidy_merges_folds_and_retires() {
+        let text = text(&Baseline::Tidy).unwrap();
+        assert!(text.contains("- stats: not on this machine"), "{text}");
+        for asked in [
+            "Tidy what is known in the Project workspace League",
+            "Merge the lessons that say the same thing",
+            "Fold each profile's `## Learned` lines",
+            "`status: retired`",
+            "do not delete it",
+            "Change nothing in the members' folders",
+        ] {
+            assert!(text.contains(asked), "{asked}");
+        }
+        assert!(!text.contains('{'), "every slot is filled: {text}");
     }
 }

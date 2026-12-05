@@ -99,6 +99,8 @@ pub(crate) struct State {
     pub clone_parent: Option<std::path::PathBuf>,
     /// Every flow's to-dos (TODO-1).
     pub todos: Arc<Vec<leon_domain::Todo>>,
+    /// What every flow noted, in the order noted (PW-14).
+    pub noted: Arc<Vec<leon_domain::Noted>>,
     /// The files marked reviewed in a diff (GIT-8).
     pub reviewed: Arc<Vec<leon_domain::Reviewed>>,
     pub options: Arc<HashMap<BackendKind, BackendOptions>>,
@@ -371,25 +373,7 @@ impl State {
             })
             .collect();
         flows.sort_by_key(|c| std::cmp::Reverse(c.flow.updated_at));
-        let conversations = self
-            .conversations
-            .values()
-            .map(|s| {
-                let view = ConversationView {
-                    conversation: s.conversation.clone(),
-                    status: s.status,
-                    subagents: s.subagents.clone(),
-                    plan: s.plan.clone(),
-                    question: s.questions.first().cloned(),
-                    suggestions: s.suggestions.clone(),
-                    waiting_for: self.waiting_for(s.conversation.id),
-                    name: self.conversation_name(s.conversation.id),
-                    folder: self.folder_of(s),
-                    queued: s.queued.clone(),
-                };
-                (s.conversation.id, view)
-            })
-            .collect();
+        let conversations = self.conversation_views();
         let transcripts = self
             .conversations
             .values()
@@ -413,6 +397,7 @@ impl State {
             game_best: self.game_best,
             clone_parent: self.clone_parent.clone(),
             todos: Arc::clone(&self.todos),
+            noted: Arc::clone(&self.noted),
             reviewed: Arc::clone(&self.reviewed),
             options: Arc::clone(&self.options),
             notifications: Arc::clone(&self.notifications),
@@ -450,6 +435,28 @@ impl State {
             profile_ages: Arc::clone(&self.profile_ages),
             touched: Arc::clone(&self.touched),
         }
+    }
+
+    /// Each conversation as the UI shows it.
+    fn conversation_views(&self) -> HashMap<ConversationId, ConversationView> {
+        self.conversations
+            .values()
+            .map(|s| {
+                let view = ConversationView {
+                    conversation: s.conversation.clone(),
+                    status: s.status,
+                    subagents: s.subagents.clone(),
+                    plan: s.plan.clone(),
+                    question: s.questions.first().cloned(),
+                    suggestions: s.suggestions.clone(),
+                    waiting_for: self.waiting_for(s.conversation.id),
+                    name: self.conversation_name(s.conversation.id),
+                    folder: self.folder_of(s),
+                    queued: s.queued.clone(),
+                };
+                (s.conversation.id, view)
+            })
+            .collect()
     }
 }
 

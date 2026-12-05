@@ -67,8 +67,10 @@ async fn accept(mut listener: Listener, tools: AppToolSender) {
     }
 }
 
-/// Serves one bridge: its `{"conversation": <id>}` line, then MCP messages until
-/// it closes. Tool calls run concurrently; answers go out as they come.
+/// Serves one bridge: its `{"session": <id>}` line, with `"remember": true`
+/// when that conversation is offered `remember` (PW-13), then MCP messages
+/// until it closes. Tool calls run concurrently; answers go out as they
+/// come.
 pub(crate) async fn connection<S>(stream: S, tools: AppToolSender)
 where
     S: AsyncRead + AsyncWrite + Send + 'static,
@@ -76,7 +78,7 @@ where
     let (read, write) = tokio::io::split(stream);
     let mut reader = BufReader::new(read);
     let mut line = Vec::new();
-    let Some(conversation) = conversation_line(&mut reader, &mut line).await else {
+    let Some((conversation, remember)) = conversation_line(&mut reader, &mut line).await else {
         tracing::warn!("app tools: connection without a session line, closed");
         return;
     };
@@ -93,7 +95,7 @@ where
                 break;
             }
         }
-        let sent = match protocol::handle(&line) {
+        let sent = match protocol::handle(&line, remember) {
             Reply::Nothing => Ok(()),
             Reply::Send(message) => out.send(message),
             Reply::Call { id, call } => {
@@ -114,13 +116,15 @@ where
 async fn conversation_line<R>(
     reader: &mut BufReader<R>,
     line: &mut Vec<u8>,
-) -> Option<ConversationId>
+) -> Option<(ConversationId, bool)>
 where
     R: AsyncRead + Unpin,
 {
     reader.read_until(b'\n', line).await.ok()?;
     let hello: Value = serde_json::from_slice(line).ok()?;
-    hello.get("session")?.as_i64().map(ConversationId)
+    let conversation = hello.get("session")?.as_i64().map(ConversationId)?;
+    let remember = hello.get("remember").and_then(Value::as_bool) == Some(true);
+    Some((conversation, remember))
 }
 
 async fn write_messages<W>(

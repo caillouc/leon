@@ -296,6 +296,7 @@ impl Core {
         self.state.game_best = Self::report(blocking(|| storage.game_best())).unwrap_or_default();
         self.state.clone_parent = Self::report(blocking(|| storage.clone_parent())).flatten();
         self.load_todos();
+        self.load_noted();
         self.load_reviewed();
         self.load_plan_usage();
         self.load_editors();
@@ -435,6 +436,7 @@ impl Core {
             Intent::RemoveTodo(id) => _ = self.remove_todo(id),
             Intent::RestoreTodo(todo) => self.restore_todo(todo),
             Intent::EditTodo { id, when, what } => self.edit_todo(id, (&when, &what)),
+            Intent::UndoNoted(id) => self.undo_noted(id),
             Intent::SetReviewed(file, reviewed) => self.set_reviewed(file, reviewed),
             Intent::RemoveProject(id) => self.remove_project(id),
             Intent::CopyStats(id) => self.copy_stats(id),
@@ -931,8 +933,13 @@ impl Core {
             agent,
             working_dir: conversation.working_dir.clone(),
             resume: conversation.cli_session.clone(),
-            mcp_servers: self
-                .conversation_servers(self.ports.app_tools.as_ref().map(|t| t.server(id))),
+            // `remember` for a Project workspace flow's conversations (PW-13).
+            mcp_servers: self.conversation_servers(self.ports.app_tools.as_ref().map(|t| {
+                t.server(
+                    id,
+                    project.is_some_and(|p| self.state.workspaces.contains_key(&p.id)),
+                )
+            })),
             sources: self.state.sources.to_vec(),
             skills,
             instructions,
@@ -1114,7 +1121,8 @@ impl Core {
         });
     }
 
-    /// Drops a flow, its conversations and its to-dos from memory, stopping
+    /// Drops a flow, its conversations, its to-dos and what it noted from
+    /// memory, stopping
     /// their CLIs.
     fn forget(&mut self, id: FlowId) {
         for conversation in self.state.conversations_of(id) {
@@ -1124,6 +1132,9 @@ impl Core {
         self.state.flows.retain(|c| c.id != id);
         if self.state.todos.iter().any(|t| t.flow == id) {
             Arc::make_mut(&mut self.state.todos).retain(|t| t.flow != id);
+        }
+        if self.state.noted.iter().any(|n| n.flow == id) {
+            Arc::make_mut(&mut self.state.noted).retain(|n| n.flow != id);
         }
     }
 

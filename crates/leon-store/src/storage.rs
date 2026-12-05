@@ -240,6 +240,18 @@ impl Storage for Store {
         crate::todos::edit(&self.lock(), id, when_what)
     }
 
+    fn noted(&self) -> Result<Vec<leon_domain::Noted>, PortError> {
+        crate::noted::noted(&self.lock())
+    }
+
+    fn add_noted(&self, noted: leon_domain::Noted) -> Result<leon_domain::Noted, PortError> {
+        crate::noted::add(&self.lock(), noted)
+    }
+
+    fn set_undone(&self, id: leon_domain::NotedId) -> Result<(), PortError> {
+        crate::noted::set_undone(&self.lock(), id)
+    }
+
     fn set_project_collapsed(&self, id: ProjectId, collapsed: bool) -> Result<(), PortError> {
         self.lock()
             .execute(

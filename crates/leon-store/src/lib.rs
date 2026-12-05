@@ -8,6 +8,7 @@
 
 mod bindings;
 mod migrations;
+mod noted;
 mod reviewed;
 mod storage;
 mod todos;

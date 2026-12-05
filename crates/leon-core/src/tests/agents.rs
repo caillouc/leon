@@ -12,11 +12,15 @@ impl AppTools for FakeTools {
     fn doctor(&self) -> leon_domain::DoctorCheck {
         leon_domain::DoctorCheck::new(leon_domain::Health::Ok, "Tools for agents", "listening")
     }
-    fn server(&self, conversation: ConversationId) -> McpServer {
+    /// `remember` named in its arguments when offered.
+    fn server(&self, conversation: ConversationId, remember: bool) -> McpServer {
         McpServer {
             name: "leon".into(),
             command: PathBuf::from("/bin/leon"),
-            args: vec!["mcp".into()],
+            args: std::iter::once("mcp")
+                .chain(remember.then_some("remember"))
+                .map(str::to_owned)
+                .collect(),
             env: vec![("LEON_SESSION".into(), conversation.0.to_string())],
             trusted: true,
         }

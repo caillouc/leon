@@ -15,4 +15,4 @@ Lessons (each a file in lessons/):
 - Start the local database before the tests.
 Features: 2 notes in features/. Decisions: 1 in decisions/.
 Records, newest: 2026-12-04 Retry time released; 2026-12-03 Results audit.
-Note what you learn in the Project workspace's folder, one file per item like those there: a correction, a choice, a verified fact.
+Note what you learn with Leon's `remember` tool, with its source: a correction or a rule that would have saved time, a choice the user made, a fact verified about a member, a feature across members, a record of what was done.

@@ -13,6 +13,8 @@ use crate::ports::WorkspaceFiles;
 #[derive(Default)]
 pub(super) struct FakeFiles {
     files: Mutex<HashMap<PathBuf, Result<ProjectWorkspace, String>>>,
+    /// Skill files' text, by folder and file.
+    pub skills: Mutex<HashMap<(PathBuf, String), String>>,
 }
 
 impl FakeFiles {
@@ -48,7 +50,35 @@ impl WorkspaceFiles for FakeFiles {
             });
         Ok(())
     }
-    fn write_item(&self, _folder: &Path, _item: &leon_domain::Item) -> Result<(), PortError> {
+    /// In place of the item of its file, else last.
+    fn write_item(&self, folder: &Path, item: &leon_domain::Item) -> Result<(), PortError> {
+        if let Some(Ok(w)) = self.files.lock().unwrap().get_mut(folder) {
+            match w.items.iter_mut().find(|i| i.file == item.file) {
+                Some(kept) => *kept = item.clone(),
+                None => w.items.push(item.clone()),
+            }
+        }
+        Ok(())
+    }
+    fn remove_item(&self, folder: &Path, file: &str) -> Result<(), PortError> {
+        if let Some(Ok(w)) = self.files.lock().unwrap().get_mut(folder) {
+            w.items.retain(|i| i.file != file);
+        }
+        Ok(())
+    }
+    fn read_skill(&self, folder: &Path, file: &str) -> Result<String, PortError> {
+        self.skills
+            .lock()
+            .unwrap()
+            .get(&(folder.to_owned(), file.to_owned()))
+            .cloned()
+            .ok_or_else(|| PortError::new("reading a skill", file))
+    }
+    fn write_skill(&self, folder: &Path, file: &str, text: &str) -> Result<(), PortError> {
+        self.skills
+            .lock()
+            .unwrap()
+            .insert((folder.to_owned(), file.to_owned()), text.to_owned());
         Ok(())
     }
 }

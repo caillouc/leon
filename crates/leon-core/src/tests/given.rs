@@ -12,7 +12,7 @@ const RULES: &str = "Keep Leon up to date.";
 
 /// api, then League in `/docs/league`, whose atlas is bound to api by its
 /// `origin`; League's id, and its files.
-async fn league() -> (Harness, ProjectId, Arc<FakeFiles>) {
+pub(super) async fn league() -> (Harness, ProjectId, Arc<FakeFiles>) {
     let storage = Arc::new(FakeStorage::default());
     storage
         .add_project("api", Path::new("/code/api"), 0)
@@ -48,7 +48,12 @@ async fn league() -> (Harness, ProjectId, Arc<FakeFiles>) {
 
 /// Starts a flow of `project` on `backend`, then waits for its CLI, the
 /// `count`th started.
-async fn flow_in(h: &Harness, project: ProjectId, backend: BackendKind, count: usize) -> FlowId {
+pub(super) async fn flow_in(
+    h: &Harness,
+    project: ProjectId,
+    backend: BackendKind,
+    count: usize,
+) -> FlowId {
     h.core.send(Intent::NewFlow {
         project,
         settings: settings(backend),
@@ -80,7 +85,7 @@ async fn conversation_in(h: &Harness, flow: FlowId, dir: &str, count: usize) {
 }
 
 /// What the `index`th CLI started is told by Leon.
-fn told(h: &Harness, index: usize) -> Option<String> {
+pub(super) fn told(h: &Harness, index: usize) -> Option<String> {
     h.backends.started.lock().unwrap()[index]
         .spec
         .app_instructions

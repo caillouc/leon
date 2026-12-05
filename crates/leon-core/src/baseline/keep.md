@@ -1,16 +1,13 @@
-Write what you keep yourself, each item its own Markdown file at this folder's root:
+Write each profile yourself, `projects/<member>.md`, with this header, then its line, then the rest of its shape:
 
 ```text
 ---
-kind: <profile, lesson, decision, feature or record>
-about: <a member, a group, or all>
+kind: profile
+about: <the member>
 date: {today}
-source: <where it comes from: a path, or the user's words>
+source: <the paths it comes from>
 status: kept
 ---
-<One line that says it all.>
-
-<The detail.>
 ```
 
-A profile is `projects/<member>.md`: its line says what the member is, then come its Called, Owns and Uses lines and its sections, in the profile's shape. The other files are named by their date and title: `lessons/{today}-start-the-database-first.md`. A decision holds `## Context`, `## Decision` (the user's own words), `## Options considered` and `## Consequences`.
+Keep everything else with Leon's `remember` tool, one note each, with its source: a lesson (a rule for later work, about all, a member, a group or one of this folder's skills), a decision (its detail holds `## Context`, `## Decision` in the user's own words, `## Options considered` and `## Consequences`), a fact about a member, a feature that crosses members, or a record of what was done. Leon writes its file; do not write those files yourself.

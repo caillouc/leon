@@ -1,14 +1,18 @@
 //! What a Project workspace knows (PW-5): its item files read from the
-//! folders of their kinds, and one written whole.
+//! folders of their kinds, one written whole or removed, and its skills'
+//! files read and written for what agents noted (PW-14).
 //!
 //! Must not: stop at a file it cannot read (it is reported, the others
 //! read), or write outside the Project workspace's folder.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use leon_core::files::write_atomic;
 use leon_core::ports::PortError;
 use leon_domain::{Item, ItemKind, is_machine_path};
+
+/// Where a Project workspace's own skills are (EXT-5).
+const SKILLS: &str = ".agents/skills/";
 
 /// The items of the Project workspace in `folder`, each kind's in its
 /// folder's file order, and the files that cannot be read, `(file, why)`.
@@ -48,21 +52,57 @@ pub(crate) fn write_item(folder: &Path, item: &Item) -> Result<(), PortError> {
             format!("{}: {e}", item.file),
         )
     };
-    let in_its_folder = item
-        .file
-        .strip_prefix(item.kind.folder())
+    if !in_folder(&item.file, item.kind.folder()) {
+        return Err(fail(&format!("not a file of {}/", item.kind.folder())));
+    }
+    write_atomic(&path(folder, &item.file), item.render().as_bytes()).map_err(|e| fail(&e))
+}
+
+/// Removes item `file` from `folder`; nothing when it is gone already.
+pub(crate) fn remove_item(folder: &Path, file: &str) -> Result<(), PortError> {
+    let fail = |e: &dyn std::fmt::Display| {
+        PortError::new(
+            "removing what a Project workspace knows",
+            format!("{file}: {e}"),
+        )
+    };
+    if !ItemKind::ALL.iter().any(|k| in_folder(file, k.folder())) {
+        return Err(fail(&"not a file of what it knows"));
+    }
+    match std::fs::remove_file(path(folder, file)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(fail(&e)),
+        _ => Ok(()),
+    }
+}
+
+/// Skill file `file` of `folder`: a Markdown file under `.agents/skills/`.
+pub(crate) fn skill_path(folder: &Path, file: &str) -> Result<PathBuf, PortError> {
+    let skill = file
+        .strip_prefix(SKILLS)
+        .is_some_and(|rest| is_markdown(Path::new(rest)) && !is_machine_path(rest));
+    if skill {
+        Ok(path(folder, file))
+    } else {
+        Err(PortError::new(
+            "a Project workspace's skill",
+            format!("{file}: not a file of {SKILLS}"),
+        ))
+    }
+}
+
+/// Whether `file` is a Markdown file right in `kind_folder`.
+fn in_folder(file: &str, kind_folder: &str) -> bool {
+    file.strip_prefix(kind_folder)
         .and_then(|name| name.strip_prefix('/'))
         .is_some_and(|name| {
             is_markdown(Path::new(name)) && !name.contains(['/', '\\']) && !is_machine_path(name)
-        });
-    if !in_its_folder {
-        return Err(fail(&format!("not a file of {}/", item.kind.folder())));
-    }
-    let path = item
-        .file
-        .split('/')
-        .fold(folder.to_owned(), |p, part| p.join(part));
-    write_atomic(&path, item.render().as_bytes()).map_err(|e| fail(&e))
+        })
+}
+
+/// `file`, `/`-separated, in `folder`.
+fn path(folder: &Path, file: &str) -> PathBuf {
+    file.split('/')
+        .fold(folder.to_owned(), |p, part| p.join(part))
 }
 
 fn is_markdown(path: &Path) -> bool {
@@ -218,5 +258,46 @@ mod tests {
             std::fs::read_to_string(dir.path().join("lessons/a.md")).unwrap(),
             "---\nkind: lesson\n---\nA line.\n"
         );
+    }
+
+    /// An item is removed, a skill read and written, only inside what the
+    /// Project workspace keeps (PW-14).
+    #[test]
+    fn an_item_is_removed_and_a_skill_written_only_in_their_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let lesson = Item::parse("lessons/a.md", "---\nkind: lesson\n---\nA line.\n").unwrap();
+        WorkspaceToml.write_item(dir.path(), &lesson).unwrap();
+        for bad in ["AGENTS.md", "lessons/../AGENTS.md", ".leon/workspace.toml"] {
+            assert!(WorkspaceToml.remove_item(dir.path(), bad).is_err(), "{bad}");
+        }
+        WorkspaceToml
+            .remove_item(dir.path(), "lessons/a.md")
+            .unwrap();
+        assert!(!dir.path().join("lessons/a.md").exists());
+        // Gone already: nothing to do.
+        WorkspaceToml
+            .remove_item(dir.path(), "lessons/a.md")
+            .unwrap();
+
+        let skill = ".agents/skills/release/SKILL.md";
+        std::fs::create_dir_all(dir.path().join(".agents/skills/release")).unwrap();
+        WorkspaceToml
+            .write_skill(dir.path(), skill, "Tag it.\n")
+            .unwrap();
+        assert_eq!(
+            WorkspaceToml.read_skill(dir.path(), skill).unwrap(),
+            "Tag it.\n"
+        );
+        for bad in [
+            "AGENTS.md",
+            ".agents/skills/../../AGENTS.md",
+            ".agents/skills/a.txt",
+        ] {
+            assert!(
+                WorkspaceToml.write_skill(dir.path(), bad, "x").is_err(),
+                "{bad}"
+            );
+            assert!(WorkspaceToml.read_skill(dir.path(), bad).is_err(), "{bad}");
+        }
     }
 }

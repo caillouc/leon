@@ -204,6 +204,18 @@ const MIGRATIONS: &[&str] = &[
         id INTEGER PRIMARY KEY CHECK (id = 1),
         path TEXT NOT NULL
     ) STRICT;",
+    // 29: what each flow of a Project workspace noted, where Leon kept it,
+    // and whether the user undid it (PW-14); a flow's go with it.
+    "CREATE TABLE noted (
+        id INTEGER PRIMARY KEY,
+        flow_id INTEGER NOT NULL REFERENCES flows(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        line TEXT NOT NULL,
+        file TEXT NOT NULL,
+        written TEXT,
+        noted_at INTEGER NOT NULL,
+        undone INTEGER NOT NULL DEFAULT 0
+    ) STRICT;",
 ];
 
 /// Latest schema version this build knows.

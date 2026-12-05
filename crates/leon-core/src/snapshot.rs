@@ -43,6 +43,8 @@ pub struct Snapshot {
     pub clone_parent: Option<std::path::PathBuf>,
     /// Every flow's to-dos, in the order added (TODO-1).
     pub todos: Arc<Vec<leon_domain::Todo>>,
+    /// What every flow noted, in the order noted, undone or not (PW-14).
+    pub noted: Arc<Vec<leon_domain::Noted>>,
     /// The files marked reviewed in a diff, each with its diff's
     /// fingerprint then (GIT-8).
     pub reviewed: Arc<Vec<leon_domain::Reviewed>>,

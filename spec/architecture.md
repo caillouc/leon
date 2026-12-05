@@ -22,7 +22,10 @@ How the code is organised. Owned by agents; must follow
   but a name is never used again, so none can be taken ahead of Leon.
 - Each CLI starts `leon mcp` (the app's own binary) as a stdio MCP server; that
   bridge only pipes bytes between its stdio and the socket, after one line
-  naming its conversation (`LEON_SESSION`, `LEON_SOCKET` in its environment).
+  naming its conversation (`LEON_SESSION`, `LEON_SOCKET` in its environment)
+  and, for a conversation of a Project workspace flow, saying it is offered
+  `remember` (`LEON_REMEMBER=1`, `"remember": true`, PW-13): the tool list
+  is the caller's, and `remember` is an unknown tool elsewhere.
   When its input ends it closes its side and waits for Leon's last answers;
   on Windows, with no half-close, it ends at once.
 - One CLI process per conversation, under its **holder** (I24): `leon hold
@@ -221,9 +224,10 @@ In code: `Flow` (`FlowId`, SQLite table `flows`) and `Conversation`
    (`crates/leon-core/src/stats.rs`), since only the transcripts of flows
    opened are in memory; in a Project workspace, whether the map was given
    (`Flow::map`, set when a conversation of the flow starts with it, SQLite
-   `flows.map`, store migration 27: it cannot be told afterwards) and its
+   `flows.map`, store migration 27: it cannot be told afterwards), its
    members visited (changed or checked, PW-12, read as "Projects touched"
-   is, since the flow's first message). It hands the text to the UI in
+   is, since the flow's first message), and how much its agents noted and
+   the user undid (PW-14, SQLite `noted`). It hands the text to the UI in
    `Snapshot::copy`
    with the flash saying so; the UI puts it on the clipboard once
    (`crates/leon-ui/src/flash.rs`).
@@ -517,7 +521,7 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   snapshot on its own (`Snapshot::tools`), `Snapshot::tools_pending` naming
   the CLIs still asked.
 
-## Project workspaces (PW-1 to PW-12, PW-15, D10, I38 to I40, I42, I46)
+## Project workspaces (PW-1 to PW-15, D10, I38 to I42, I46)
 
 - A project is a Project workspace when its folder holds
   `.leon/workspace.toml`: `version = 1`, `name`, then one `[[members]]`
@@ -567,9 +571,13 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   folder (`Core::new_flow`), on the user's defaults for a new conversation
   (no agent file), its first message one of the prompts Leon ships
   (`crates/leon-core/src/baseline/`: `import.md`, `discover.md`, and
-  `keep.md`, how agents write the files themselves, the place `remember`
-  takes in a later step), the members, their folders here and the profile's
-  shape (from `Section`) filled in. Discover's first agent starts one agent
+  `keep.md`: the profiles agents write themselves, everything else with
+  `remember`), the members, their folders here and the profile's
+  shape (from `Section`) filled in. "Tidy what is known" (PW-14) is
+  `Baseline::Tidy`, started the same way with `tidy.md`: one agent merges
+  lessons, folds the "Learned" lines into the profiles' sections and the
+  skills' steps, and retires what is stale (`status: retired`, which the
+  map then leaves out); its changes are reviewed in Changes. Discover's first agent starts one agent
   per member with `start_agent`, ten at a time. Nothing starts it but the
   intent. `leon_core::announce` says beforehand how many agents run, on
   which CLI and model; the page shows it.
@@ -614,7 +622,7 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   uses, what is not a source, how to go about a task, the lessons' lines
   newest first (status `kept` or none), the counts of feature notes and
   decisions, the three newest records, then `given::NOTE`, the reminder to
-  note what is learned, one text of its own for `remember` to replace.
+  note what is learned with `remember`.
   Started in a member's place by a flow of the Project workspace, it gets
   that member's view (`given::member_view`), "used by" worked out from the
   other profiles' `Uses` section (with its file) or summary
@@ -630,6 +638,36 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   was left out (`Given::left_out`) is said once for the page by
   `leon_core::left_out`. Ordinary projects get Leon's rules alone, the
   same bytes as before.
+- Learning (PW-13, PW-14, I41): `remember` is one more tool of Leon's MCP
+  server (`crates/leon-app-tools/src/remember_tool.rs`), offered to the
+  conversations of a Project workspace flow only (`AppTools::server`'s
+  `remember`, from `Core::session_spec`); its call is a `leon_domain::Note`
+  (`AppToolCall::Remember`), handled in the core as `add_todo` is
+  (`crates/leon-core/src/remember.rs`). `leon_domain::keep`
+  (`crates/leon-domain/src/noted.rs`) refuses, saying why, a lesson not
+  said to hold beyond this change (`for_later_work`), a note without its
+  source, one already kept (the same line in its kind's items, the
+  member's profile or the skill), a member or group the Project workspace
+  does not have; else it says how it is kept: a lesson, decision, feature
+  note or record as a new item (`item_file`, `status: kept`, its source
+  naming the flow); a fact as one dated line, with its source, under
+  "Learned" in the member's profile (`add_learned`); a lesson about one of
+  the Project workspace's skills (the catalog's skills in its folder) as
+  such a line in the skill's file instead, so it is read with the skill
+  and not given in the map. Leon writes it at once through
+  `WorkspaceFiles` (`write_item`, `write_skill`), never git, reading the
+  folder before and after, so later conversations' map has a new lesson.
+  What a flow noted is a `leon_domain::Noted` (its kind, line, file, and
+  the line it added to a file the folder had), SQLite `noted` (store
+  migration 29, going with its flow), loaded at start, in
+  `Snapshot::noted`. `Intent::UndoNoted` removes the file
+  (`WorkspaceFiles::remove_item`) or that line, with its "Learned" section
+  when that leaves it empty (`remove_learned`), and marks it undone; both
+  stay in the store, which the stats count. The UI's "Learned"
+  (`crates/leon-ui/src/learned_info.rs`: `flow_learned`,
+  `workspace_learned`, its view-models) shows what was not undone, newest
+  first, in a flow's Info under its to-dos and in the page's "What is
+  known" card, with "Tidy what is known" on its head.
 - "Projects touched" (PW-12, I46) is `crates/leon-core/src/touched.rs`:
   where a flow went is its working trees (CTX-2), its conversations' last
   folders and the folders they were started in (`Visits`); a member's

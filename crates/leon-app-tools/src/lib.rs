@@ -23,6 +23,7 @@
 
 mod bridge;
 mod protocol;
+mod remember_tool;
 mod server;
 mod todo_tools;
 mod tools;
@@ -42,6 +43,9 @@ pub const SERVER_NAME: &str = "leon";
 const SOCKET_VAR: &str = "LEON_SOCKET";
 /// Environment variable telling the bridge which conversation it serves.
 const CONVERSATION_VAR: &str = "LEON_SESSION";
+/// Environment variable, set to `1`, telling the bridge its conversation is
+/// offered `remember` (PW-13).
+const REMEMBER_VAR: &str = "LEON_REMEMBER";
 
 /// The [`AppTools`] port: every conversation's CLI starts `<command> mcp`, which
 /// reaches the app through `socket`.
@@ -77,18 +81,22 @@ impl AppTools for LocalTools {
         }
     }
 
-    fn server(&self, conversation: ConversationId) -> McpServer {
+    fn server(&self, conversation: ConversationId, remember: bool) -> McpServer {
+        let mut env = vec![
+            (
+                SOCKET_VAR.to_owned(),
+                self.socket.to_string_lossy().into_owned(),
+            ),
+            (CONVERSATION_VAR.to_owned(), conversation.0.to_string()),
+        ];
+        if remember {
+            env.push((REMEMBER_VAR.to_owned(), "1".to_owned()));
+        }
         McpServer {
             name: SERVER_NAME.to_owned(),
             command: self.command.clone(),
             args: vec!["mcp".to_owned()],
-            env: vec![
-                (
-                    SOCKET_VAR.to_owned(),
-                    self.socket.to_string_lossy().into_owned(),
-                ),
-                (CONVERSATION_VAR.to_owned(), conversation.0.to_string()),
-            ],
+            env,
             trusted: true,
         }
     }
@@ -161,18 +169,21 @@ mod tests {
     #[test]
     fn server_runs_the_bridge_with_socket_and_conversation() {
         let tools = LocalTools::new(PathBuf::from("/app/leon"), PathBuf::from("/run/leon.sock"));
-        assert_eq!(
-            tools.server(ConversationId(42)),
-            McpServer {
-                name: "leon".to_owned(),
-                command: PathBuf::from("/app/leon"),
-                args: vec!["mcp".to_owned()],
-                env: vec![
-                    ("LEON_SOCKET".to_owned(), "/run/leon.sock".to_owned()),
-                    ("LEON_SESSION".to_owned(), "42".to_owned()),
-                ],
-                trusted: true,
-            }
-        );
+        let ordinary = McpServer {
+            name: "leon".to_owned(),
+            command: PathBuf::from("/app/leon"),
+            args: vec!["mcp".to_owned()],
+            env: vec![
+                ("LEON_SOCKET".to_owned(), "/run/leon.sock".to_owned()),
+                ("LEON_SESSION".to_owned(), "42".to_owned()),
+            ],
+            trusted: true,
+        };
+        assert_eq!(tools.server(ConversationId(42), false), ordinary);
+        let mut learning = ordinary;
+        learning
+            .env
+            .push(("LEON_REMEMBER".to_owned(), "1".to_owned()));
+        assert_eq!(tools.server(ConversationId(42), true), learning);
     }
 }

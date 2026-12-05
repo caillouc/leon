@@ -79,7 +79,8 @@ async fn first_message(backends: &FakeBackends) -> String {
 
 /// Nothing starts by itself; on the intent, an ordinary flow of the
 /// Project workspace, in its folder, gets the baseline's prompt as its
-/// first message: Discover names the members on this machine, Import all.
+/// first message: Discover names the members on this machine, Import and
+/// Tidy what is known (PW-14) all.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_baseline_starts_an_ordinary_flow_only_on_its_intent() {
     for (baseline, named, left) in [
@@ -87,6 +88,11 @@ async fn a_baseline_starts_an_ordinary_flow_only_on_its_intent() {
         (
             Baseline::Import,
             "- stats: not on this machine",
+            "- none yet",
+        ),
+        (
+            Baseline::Tidy,
+            "Fold each profile's `## Learned` lines",
             "- none yet",
         ),
     ] {

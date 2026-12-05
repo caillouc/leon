@@ -9,6 +9,7 @@ mod given;
 mod held;
 mod hosts;
 mod questions;
+mod remember;
 mod repo;
 mod reviewed;
 mod rewind;
@@ -46,6 +47,7 @@ struct FakeStorage {
     game_best: Mutex<u32>,
     clone_parent: Mutex<Option<PathBuf>>,
     todos: Mutex<Vec<leon_domain::Todo>>,
+    noted: Mutex<Vec<leon_domain::Noted>>,
     plan_usage: Mutex<Vec<leon_domain::PlanUsage>>,
     reviewed: Mutex<Vec<leon_domain::Reviewed>>,
     waiting: Mutex<std::collections::BTreeMap<ConversationId, crate::ports::WaitingFor>>,
@@ -170,6 +172,24 @@ impl Storage for FakeStorage {
     }
     fn restore_todo(&self, todo: &leon_domain::Todo) -> Result<(), PortError> {
         crate::todos::put_back(&mut self.todos.lock().unwrap(), todo.clone());
+        Ok(())
+    }
+    fn noted(&self) -> Result<Vec<leon_domain::Noted>, PortError> {
+        Ok(self.noted.lock().unwrap().clone())
+    }
+    fn add_noted(&self, noted: leon_domain::Noted) -> Result<leon_domain::Noted, PortError> {
+        let mut all = self.noted.lock().unwrap();
+        let noted = leon_domain::Noted {
+            id: leon_domain::NotedId(i64::try_from(all.len()).unwrap() + 1),
+            ..noted
+        };
+        all.push(noted.clone());
+        Ok(noted)
+    }
+    fn set_undone(&self, id: leon_domain::NotedId) -> Result<(), PortError> {
+        for n in self.noted.lock().unwrap().iter_mut().filter(|n| n.id == id) {
+            n.undone = true;
+        }
         Ok(())
     }
     fn set_todo_done(&self, id: leon_domain::TodoId, done: bool) -> Result<(), PortError> {
@@ -461,8 +481,17 @@ impl Backends for FakeBackends {
 struct FakeCatalog;
 
 impl Catalog for FakeCatalog {
-    fn skills(&self, _project: &Path) -> Vec<crate::ports::SkillFile> {
-        Vec::new()
+    /// League's folder has the skill `release`.
+    fn skills(&self, project: &Path) -> Vec<crate::ports::SkillFile> {
+        (project == Path::new("/docs/league"))
+            .then(|| crate::ports::SkillFile {
+                name: "release".into(),
+                file: PathBuf::from("/docs/league/.agents/skills/release/SKILL.md"),
+                folder: Some(PathBuf::from("/docs/league/.agents/skills/release")),
+                from_source: false,
+            })
+            .into_iter()
+            .collect()
     }
     fn folders(&self) -> Vec<crate::ports::AgentFolder> {
         Vec::new()

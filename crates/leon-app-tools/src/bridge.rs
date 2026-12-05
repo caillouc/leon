@@ -6,16 +6,18 @@ use std::path::PathBuf;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-use crate::{CONVERSATION_VAR, Error, SOCKET_VAR};
+use crate::{CONVERSATION_VAR, Error, REMEMBER_VAR, SOCKET_VAR};
 
 /// Runs the bridge for the conversation in `LEON_SESSION`, through the socket in
-/// `LEON_SOCKET`. Returns when the app closes the connection. Writes nothing
-/// but the app's messages to stdout.
+/// `LEON_SOCKET`, offered `remember` when `LEON_REMEMBER` is `1`. Returns when
+/// the app closes the connection. Writes nothing but the app's messages to
+/// stdout.
 pub fn bridge() -> Result<(), Error> {
     let (socket, conversation) = target(
         std::env::var_os(SOCKET_VAR),
         std::env::var_os(CONVERSATION_VAR),
     )?;
+    let remember = std::env::var_os(REMEMBER_VAR).is_some_and(|v| v == "1");
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -32,7 +34,7 @@ pub fn bridge() -> Result<(), Error> {
                 source,
             })?;
         pipe(
-            conversation,
+            (conversation, remember),
             tokio::io::stdin(),
             tokio::io::stdout(),
             stream,
@@ -60,13 +62,13 @@ fn target(
     Ok((PathBuf::from(socket), id))
 }
 
-/// Says which conversation this is, then copies `input` to the app and the
-/// app's bytes to `output`. On Unix, the end of `input` closes the write
+/// Says which conversation this is, and whether it is offered `remember`,
+/// then copies `input` to the app and the app's bytes to `output`. On Unix, the end of `input` closes the write
 /// side, and the bridge returns once the app closes (pending answers still
 /// come). A Windows pipe has no half-close: there the bridge returns when
 /// `input` ends, so no `leon mcp` outlives its CLI.
 async fn pipe<I, O, S>(
-    conversation: i64,
+    (conversation, remember): (i64, bool),
     mut input: I,
     mut output: O,
     stream: S,
@@ -82,7 +84,7 @@ where
     };
     let (mut from_app, mut to_app) = tokio::io::split(stream);
     to_app
-        .write_all(format!("{{\"session\":{conversation}}}\n").as_bytes())
+        .write_all(hello(conversation, remember).as_bytes())
         .await
         .map_err(fail)?;
     let sending = async {
@@ -100,6 +102,16 @@ where
     tokio::select! {
         received = copy_flushing(&mut from_app, &mut output) => received.map_err(fail),
         () = sending => Ok(()),
+    }
+}
+
+/// The line saying which conversation this is, and that it is offered
+/// `remember` when it is.
+fn hello(conversation: i64, remember: bool) -> String {
+    if remember {
+        format!("{{\"session\":{conversation},\"remember\":true}}\n")
+    } else {
+        format!("{{\"session\":{conversation}}}\n")
     }
 }
 
@@ -131,7 +143,13 @@ mod tests {
     use serde_json::{Value, json};
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
-    use super::{pipe, target};
+    use super::{hello, pipe, target};
+
+    #[test]
+    fn the_hello_line_says_whether_remember_is_offered() {
+        assert_eq!(hello(5, false), "{\"session\":5}\n");
+        assert_eq!(hello(5, true), "{\"session\":5,\"remember\":true}\n");
+    }
 
     /// Socket and conversation variables, then the expected path and id or error.
     type Case = (
@@ -177,7 +195,7 @@ mod tests {
             received
         });
         let mut output = Vec::new();
-        pipe(5, &b"{\"id\":1}\n"[..], &mut output, bridge_end)
+        pipe((5, false), &b"{\"id\":1}\n"[..], &mut output, bridge_end)
             .await
             .unwrap();
         assert_eq!(app.await.unwrap(), "{\"session\":5}\n{\"id\":1}\n");
@@ -193,7 +211,7 @@ mod tests {
         let mut output = Vec::new();
         tokio::time::timeout(
             Duration::from_secs(5),
-            pipe(5, &b"{\"id\":1}\n"[..], &mut output, bridge_end),
+            pipe((5, false), &b"{\"id\":1}\n"[..], &mut output, bridge_end),
         )
         .await
         .expect("the bridge returns")
@@ -227,7 +245,7 @@ mod tests {
         // The CLI's input stays open while it waits for its answers.
         let (mut cli, input_end) = tokio::io::duplex(64 * 1024);
         cli.write_all(input.as_bytes()).await.unwrap();
-        tokio::spawn(pipe(5, input_end, output, stream));
+        tokio::spawn(pipe((5, false), input_end, output, stream));
         let mut lines = BufReader::new(answers).lines();
         let mut answers = Vec::new();
         for _ in 0..2 {

@@ -10,9 +10,10 @@ fn every_listed_tool_parses_its_required_arguments() {
         "agent": "coder", "prompt": "do it", "conversation": 3, "text": "more",
         "title": "Title", "path": repo, "url": "https://github.com/acme/api/issues/1",
         "when": "Once QA is green", "what": "Merge", "todo": 4,
+        "kind": "record", "line": "Released", "source": "CHANGELOG.md",
     });
-    let tools = list()["tools"].as_array().cloned().unwrap_or_default();
-    assert_eq!(tools.len(), 10);
+    let tools = list(true)["tools"].as_array().cloned().unwrap_or_default();
+    assert_eq!(tools.len(), 11);
     for tool in tools {
         let name = tool["name"].as_str().unwrap_or_default();
         let mut arguments = json!({});
@@ -20,7 +21,10 @@ fn every_listed_tool_parses_its_required_arguments() {
             let key = key.as_str().unwrap();
             arguments[key] = samples[key].clone();
         }
-        assert!(parse(name, &arguments).is_ok(), "{name} with {arguments}");
+        assert!(
+            parse(name, &arguments, true).is_ok(),
+            "{name} with {arguments}"
+        );
     }
 }
 
@@ -72,7 +76,7 @@ fn bad_arguments_say_what_is_wrong() {
         ),
     ];
     for (name, arguments, expected) in cases {
-        match parse(name, arguments) {
+        match parse(name, arguments, false) {
             Err(ToolError::Arguments(message)) => {
                 assert!(message.contains(expected), "{name} {arguments}: {message}");
             }
@@ -91,7 +95,7 @@ fn a_left_out_null_or_blank_agent_working_directory_or_continues_means_none() {
             arguments["continues"] = value;
         }
         assert_eq!(
-            parse("start_agent", &arguments),
+            parse("start_agent", &arguments, false),
             Ok(leon_core::ports::AppToolCall::StartAgent {
                 agent: None,
                 prompt: "p".to_owned(),
@@ -115,7 +119,11 @@ fn continues_takes_a_name_or_an_id() {
         (json!(true), Err("`continues` must be a string")),
     ];
     for (value, expected) in cases {
-        let parsed = parse("start_agent", &json!({ "prompt": "p", "continues": value }));
+        let parsed = parse(
+            "start_agent",
+            &json!({ "prompt": "p", "continues": value }),
+            false,
+        );
         match (parsed, expected) {
             (Ok(leon_core::ports::AppToolCall::StartAgent { continues, .. }), Ok(name)) => {
                 assert_eq!(continues.as_deref(), *name, "{value}");
@@ -144,7 +152,7 @@ fn link_github_takes_what_comes_before() {
     ];
     for (arguments, after) in cases {
         assert_eq!(
-            parse("link_github", arguments),
+            parse("link_github", arguments, false),
             Ok(leon_core::ports::AppToolCall::LinkGithub {
                 url: url.to_owned(),
                 after: after
@@ -159,7 +167,7 @@ fn link_github_takes_what_comes_before() {
 #[test]
 fn unknown_tool() {
     assert_eq!(
-        parse("delete_everything", &json!({})),
+        parse("delete_everything", &json!({}), false),
         Err(ToolError::Unknown)
     );
 }

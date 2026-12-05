@@ -3,7 +3,8 @@
 //! then its members (`members_view`), each with its folder here or "not
 //! on this machine", its profile's summary and age; the members' folders
 //! drawer binds them (PW-3); Import and Discover start the baseline
-//! (`baseline_view`, PW-7, PW-8).
+//! (`baseline_view`, PW-7, PW-8); what is known: what its flows learned,
+//! with "Tidy what is known" (`learned_info`, PW-14).
 
 use std::path::{Path, PathBuf};
 
@@ -175,14 +176,7 @@ impl Workspace {
                                     .map(|steps| steps_card(steps, Self::baseline_actions(id, cx))),
                             )
                             .child(self.members_card(id, &page, cx))
-                            // What is known: here only what was left out.
-                            .children(page.left_out.clone().map(|said| {
-                                let said = row()
-                                    .text_size(rem(12.5))
-                                    .text_color(theme::fg_muted())
-                                    .child(said);
-                                card("What is known", None, vec![said.into_any_element()])
-                            })),
+                            .child(self.known_card(id, page.left_out.clone(), cx)),
                     )),
             )
             .into_any_element()

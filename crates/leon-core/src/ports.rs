@@ -116,6 +116,12 @@ pub trait Storage: Send + Sync + 'static {
     fn restore_todo(&self, todo: &Todo) -> Result<(), PortError>;
     /// Changes a to-do's `(when, what)`.
     fn edit_todo(&self, id: TodoId, when_what: (&str, &str)) -> Result<(), PortError>;
+    /// What every flow noted, in the order noted, undone or not (PW-14).
+    fn noted(&self) -> Result<Vec<leon_domain::Noted>, PortError>;
+    /// Keeps what a flow noted; returns it with its id.
+    fn add_noted(&self, noted: leon_domain::Noted) -> Result<leon_domain::Noted, PortError>;
+    /// Marks what a flow noted undone (PW-14).
+    fn set_undone(&self, id: leon_domain::NotedId) -> Result<(), PortError>;
     /// The game's best streak of flags (GAME-1); 0 before the first.
     fn game_best(&self) -> Result<u32, PortError>;
     /// Keeps `best` as the game's best streak.
@@ -298,6 +304,14 @@ pub trait WorkspaceFiles: Send + Sync + 'static {
     /// Writes `item` whole at its file in `folder`, which must be in its
     /// kind's folder (PW-5).
     fn write_item(&self, folder: &Path, item: &leon_domain::Item) -> Result<(), PortError>;
+    /// Removes item `file` (`lessons/….md`) from `folder`, nothing when it
+    /// is gone already (PW-14).
+    fn remove_item(&self, folder: &Path, file: &str) -> Result<(), PortError>;
+    /// The text of skill file `file` of the Project workspace in `folder`,
+    /// `/`-separated from it, under `.agents/skills/` (PW-14).
+    fn read_skill(&self, folder: &Path, file: &str) -> Result<String, PortError>;
+    /// Writes `text` whole in skill file `file` of `folder`.
+    fn write_skill(&self, folder: &Path, file: &str, text: &str) -> Result<(), PortError>;
 }
 
 /// Where agent definitions come from (EXT-1, P3).
@@ -919,6 +933,8 @@ pub enum AppToolCall {
         /// Its id.
         todo: TodoId,
     },
+    /// Note what was learned in the flow's Project workspace (PW-13).
+    Remember(leon_domain::Note),
 }
 
 /// An [`AppToolCall`] from a conversation, with where to send the result text
@@ -936,8 +952,9 @@ pub struct AppToolRequest {
 /// How a CLI reaches the app's MCP server (P10).
 pub trait AppTools: Send + Sync + 'static {
     /// The MCP server to give one conversation; its tool calls arrive as
-    /// [`AppToolRequest`]s from that conversation.
-    fn server(&self, conversation: ConversationId) -> McpServer;
+    /// [`AppToolRequest`]s from that conversation. `remember` adds that
+    /// tool: a conversation of a Project workspace flow (PW-13).
+    fn server(&self, conversation: ConversationId, remember: bool) -> McpServer;
     /// Doctor: whether agents can reach the app's tools. Blocks.
     fn doctor(&self) -> DoctorCheck;
     /// What every conversation is told about these tools: when to call

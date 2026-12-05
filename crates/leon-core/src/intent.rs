@@ -152,6 +152,8 @@ pub enum Intent {
     /// Put a to-do back as it was before the user ticked or removed it: an
     /// undo (TODO-1).
     RestoreTodo(leon_domain::Todo),
+    /// Undo what a flow noted: its file or line is removed (PW-14).
+    UndoNoted(leon_domain::NotedId),
     /// Mark a file of a diff reviewed, or take its mark away (GIT-8).
     SetReviewed(leon_domain::Reviewed, bool),
     /// Change a to-do's when and what (TODO-1).

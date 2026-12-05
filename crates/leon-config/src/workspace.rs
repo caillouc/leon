@@ -86,6 +86,22 @@ impl WorkspaceFiles for WorkspaceToml {
     fn write_item(&self, folder: &Path, item: &leon_domain::Item) -> Result<(), PortError> {
         crate::known::write_item(folder, item)
     }
+
+    fn remove_item(&self, folder: &Path, file: &str) -> Result<(), PortError> {
+        crate::known::remove_item(folder, file)
+    }
+
+    fn read_skill(&self, folder: &Path, file: &str) -> Result<String, PortError> {
+        let path = crate::known::skill_path(folder, file)?;
+        std::fs::read_to_string(&path)
+            .map_err(|e| PortError::new("reading a skill", format!("{}: {e}", path.display())))
+    }
+
+    fn write_skill(&self, folder: &Path, file: &str, text: &str) -> Result<(), PortError> {
+        let path = crate::known::skill_path(folder, file)?;
+        write_atomic(&path, text.as_bytes())
+            .map_err(|e| PortError::new("writing a skill", format!("{}: {e}", path.display())))
+    }
 }
 
 /// The `AGENTS.md` a new Project workspace starts with: what the folder is

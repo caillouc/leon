@@ -30,6 +30,7 @@ mod model_pick;
 mod models;
 pub mod ports;
 pub mod programs;
+mod remember;
 mod repo;
 mod repositories;
 mod reviewed;

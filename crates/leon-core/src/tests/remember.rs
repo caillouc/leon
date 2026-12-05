@@ -1,0 +1,252 @@
+//! What the agents of a Project workspace flow note with `remember`
+//! (PW-13), kept at once in its folder and undone (PW-14).
+
+use leon_domain::{Note, NoteKind, ProjectWorkspace};
+
+use super::agents::call;
+use super::given::{flow_in, league, told};
+use super::workspaces::FakeFiles;
+use super::*;
+use crate::ports::{AppToolCall, WorkspaceFiles};
+
+const SKILL: &str = ".agents/skills/release/SKILL.md";
+const RELEASE: &str = "---\nname: release\n---\nRelease a member.\n";
+
+fn note(kind: NoteKind, line: &str, about: Option<&str>) -> Note {
+    Note {
+        kind,
+        line: line.into(),
+        about: about.map(Into::into),
+        skill: None,
+        detail: None,
+        source: Some("the user: \"always\"".into()),
+        for_later: Some(true),
+    }
+}
+
+/// A lesson about League's skill `release`.
+fn skill_lesson(line: &str) -> Note {
+    Note {
+        skill: Some("release".into()),
+        ..note(NoteKind::Lesson, line, None)
+    }
+}
+
+/// The conversation the `index`th CLI started runs.
+fn caller(h: &Harness, index: usize) -> ConversationId {
+    h.backends.started.lock().unwrap()[index].spec.conversation
+}
+
+/// League's folder as its files hold it.
+fn league_files(files: &FakeFiles) -> ProjectWorkspace {
+    files.read(Path::new("/docs/league")).unwrap().unwrap()
+}
+
+/// League's skill `release` and its text.
+fn release(files: &FakeFiles) -> Option<String> {
+    files
+        .skills
+        .lock()
+        .unwrap()
+        .get(&(PathBuf::from("/docs/league"), SKILL.to_owned()))
+        .cloned()
+}
+
+fn put_release(files: &FakeFiles) {
+    files.skills.lock().unwrap().insert(
+        (PathBuf::from("/docs/league"), SKILL.to_owned()),
+        RELEASE.to_owned(),
+    );
+}
+
+/// Only a Project workspace flow's conversations are offered `remember`;
+/// an ordinary one's server is as before, and a call from it is refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn remember_is_offered_to_a_project_workspace_flow_only() {
+    let (h, league, files) = league().await;
+    flow_in(&h, league, BackendKind::ClaudeCode, 1).await;
+    flow_in(&h, ProjectId(1), BackendKind::ClaudeCode, 2).await;
+    let args = |index: usize| {
+        h.backends.started.lock().unwrap()[index]
+            .spec
+            .mcp_servers
+            .iter()
+            .find(|s| s.name == "leon")
+            .map(|s| s.args.clone())
+    };
+    assert_eq!(args(0), Some(vec!["mcp".to_owned(), "remember".to_owned()]));
+    assert_eq!(args(1), Some(vec!["mcp".to_owned()]));
+    let before = league_files(&files);
+    let refused = call(
+        &h,
+        caller(&h, 1),
+        AppToolCall::Remember(note(NoteKind::Lesson, "Run it", None)),
+    )
+    .await;
+    assert!(
+        refused
+            .unwrap_err()
+            .contains("not one of a Project workspace"),
+        "an ordinary flow"
+    );
+    assert_eq!(league_files(&files), before);
+    assert!(h.storage.noted.lock().unwrap().is_empty());
+}
+
+/// Each kind is kept at once through the file port: a file of its own in
+/// its kind's folder, or a fact's line under "Learned" in its member's
+/// profile; each is what the flow noted.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_kind_is_kept_in_its_place() {
+    let (h, league, files) = league().await;
+    let flow = flow_in(&h, league, BackendKind::Codex, 1).await;
+    let line = "Run make sync first.";
+    for (kind, file) in [
+        (
+            NoteKind::Lesson,
+            "lessons/1970-01-01-run-make-sync-first.md",
+        ),
+        (
+            NoteKind::Decision,
+            "decisions/1970-01-01-run-make-sync-first.md",
+        ),
+        (
+            NoteKind::Feature,
+            "features/1970-01-01-run-make-sync-first.md",
+        ),
+        (
+            NoteKind::Record,
+            "records/1970-01-01-run-make-sync-first.md",
+        ),
+    ] {
+        let said = call(
+            &h,
+            caller(&h, 0),
+            AppToolCall::Remember(note(kind, line, Some("atlas"))),
+        )
+        .await
+        .unwrap();
+        assert!(said.starts_with(&format!("Kept {file}.")), "{said}");
+        let w = league_files(&files);
+        let item = w.items.iter().find(|i| i.file == file).unwrap();
+        assert_eq!(
+            (item.line.as_str(), item.about.as_deref()),
+            (line, Some("atlas")),
+            "{kind:?}"
+        );
+        assert_eq!(
+            item.source.as_deref(),
+            Some("the user: \"always\", flow \"Add the field\"")
+        );
+    }
+    let fact = note(NoteKind::Fact, "It listens on 8080.", Some("atlas"));
+    let said = call(&h, caller(&h, 0), AppToolCall::Remember(fact))
+        .await
+        .unwrap();
+    assert!(
+        said.starts_with("Kept under \"Learned\" in projects/atlas.md."),
+        "{said}"
+    );
+    let profile = league_files(&files).profile("atlas").unwrap().clone();
+    assert!(
+        profile
+            .detail
+            .ends_with("\n\n## Learned\n- 1970-01-01 It listens on 8080. (the user: \"always\")"),
+        "{}",
+        profile.detail
+    );
+    let s = until(&h.core, "five noted", |s| s.noted.len() == 5).await;
+    assert!(s.noted.iter().all(|n| n.flow == flow && !n.undone));
+    assert_eq!(*h.storage.noted.lock().unwrap(), *s.noted);
+}
+
+/// A lesson noted in one flow is in the map the next conversation is
+/// given; one about a skill lands in the skill, not in the map.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lesson_reaches_the_next_conversation_or_its_skill() {
+    let (h, league, files) = league().await;
+    put_release(&files);
+    flow_in(&h, league, BackendKind::ClaudeCode, 1).await;
+    let lesson = note(NoteKind::Lesson, "Tag releases on Mondays.", None);
+    call(&h, caller(&h, 0), AppToolCall::Remember(lesson))
+        .await
+        .unwrap();
+    let said = call(
+        &h,
+        caller(&h, 0),
+        AppToolCall::Remember(skill_lesson("Tag from main only.")),
+    )
+    .await
+    .unwrap();
+    assert!(said.contains("Agents read it with the skill"), "{said}");
+    assert_eq!(
+        release(&files).as_deref(),
+        Some(format!(
+            "{RELEASE}\n## Learned\n- 1970-01-01 Tag from main only. (the user: \"always\")\n"
+        ))
+        .as_deref()
+    );
+
+    flow_in(&h, league, BackendKind::Codex, 2).await;
+    let given = told(&h, 1).unwrap();
+    assert!(given.contains("- Tag releases on Mondays."), "{given}");
+    assert!(!given.contains("Tag from main only"), "{given}");
+    assert!(!told(&h, 0).unwrap().contains("Tag releases on Mondays."));
+    assert!(
+        league_files(&files)
+            .items
+            .iter()
+            .all(|i| i.line != "Tag from main only."),
+        "no lesson file for the skill's"
+    );
+}
+
+/// "Undo" removes exactly what was written, file or line, and the store
+/// keeps that it was undone, which the stats count.
+#[tokio::test(flavor = "multi_thread")]
+async fn undo_removes_exactly_what_was_written() {
+    let (h, league, files) = league().await;
+    put_release(&files);
+    let flow = flow_in(&h, league, BackendKind::ClaudeCode, 1).await;
+    let before = league_files(&files);
+    for n in [
+        note(NoteKind::Lesson, "Run make sync first.", Some("atlas")),
+        note(NoteKind::Fact, "It listens on 8080.", Some("atlas")),
+        skill_lesson("Tag from main only."),
+    ] {
+        call(&h, caller(&h, 0), AppToolCall::Remember(n))
+            .await
+            .unwrap();
+    }
+    let s = until(&h.core, "three noted", |s| s.noted.len() == 3).await;
+    assert_ne!(league_files(&files).items, before.items);
+    for n in s.noted.iter() {
+        h.core.send(Intent::UndoNoted(n.id));
+    }
+    until(&h.core, "all undone", |s| s.noted.iter().all(|n| n.undone)).await;
+    assert_eq!(league_files(&files).items, before.items);
+    assert_eq!(release(&files).as_deref(), Some(RELEASE));
+    let kept = h.storage.noted.lock().unwrap().clone();
+    assert_eq!(kept.len(), 3);
+    assert!(kept.iter().all(|n| n.flow == flow && n.undone));
+
+    let stats = crate::project_stats(&*h.storage, &*files, &*h.git, league).unwrap();
+    let line = stats.lines().nth(1).unwrap();
+    assert!(line.ends_with("\t3\t3"), "{line}");
+}
+
+/// A refusal reaches the agent and keeps nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_note_keeps_nothing() {
+    let (h, league, files) = league().await;
+    flow_in(&h, league, BackendKind::ClaudeCode, 1).await;
+    let before = league_files(&files);
+    let mut sourceless = note(NoteKind::Record, "Released.", None);
+    sourceless.source = None;
+    let refused = call(&h, caller(&h, 0), AppToolCall::Remember(sourceless))
+        .await
+        .unwrap_err();
+    assert!(refused.contains("give its `source`"), "{refused}");
+    assert_eq!(league_files(&files), before);
+    assert!(h.core.snapshot().noted.is_empty());
+}

@@ -19,10 +19,10 @@ pub const MEMBER_LINES: usize = 20;
 /// How many of the newest records the map names.
 const RECORDS: usize = 3;
 
-/// The reminder to note what is learned, its own text: the `remember`
-/// tool's instruction takes its place (PW-13).
-pub const NOTE: &str = "Note what you learn in the Project workspace's folder, one file per \
-item like those there: a correction, a choice, a verified fact.";
+/// The reminder to note what is learned with `remember` (PW-13).
+pub const NOTE: &str = "Note what you learn with Leon's `remember` tool, with its source: a \
+correction or a rule that would have saved time, a choice the user made, a fact verified about \
+a member, a feature across members, a record of what was done.";
 
 const NOT_SOURCES: &str = "Not sources: the members' worktrees, unless the user asks; copies of \
 members inside this folder.";

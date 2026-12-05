@@ -297,10 +297,12 @@ impl Workspace {
             .flex()
             .flex_col()
             // Its pull requests and issues, in a Project workspace the
-            // members it touched (PW-12), then its to-dos (TODO-2).
+            // members it touched (PW-12), then its to-dos (TODO-2) and
+            // what it learned (PW-14).
             .children(self.info_refs(view, cx))
             .children(self.touched_section(id))
             .child(self.todo_section(id, cx))
+            .children(self.learned_section(id, cx))
             .into_any_element()
     }
 

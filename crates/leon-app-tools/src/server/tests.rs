@@ -50,6 +50,11 @@ impl Client {
 
 /// A connection for `conversation`, and what the core receives from it.
 async fn connect(conversation: i64) -> (Client, UnboundedReceiver<AppToolRequest>) {
+    connect_with(&format!(r#"{{"session": {conversation}}}"#)).await
+}
+
+/// A connection opened with the bridge's line `hello`.
+async fn connect_with(hello: &str) -> (Client, UnboundedReceiver<AppToolRequest>) {
     let (core, requests) = unbounded_channel();
     let (client, server) = tokio::io::duplex(64 * 1024);
     tokio::spawn(connection(server, core));
@@ -58,10 +63,30 @@ async fn connect(conversation: i64) -> (Client, UnboundedReceiver<AppToolRequest
         lines: BufReader::new(read).lines(),
         write,
     };
-    client
-        .line(&format!(r#"{{"session": {conversation}}}"#))
-        .await;
+    client.line(hello).await;
     (client, requests)
+}
+
+/// The tools a bridge's conversation is offered: `remember` only when its
+/// line says so (PW-13).
+#[tokio::test]
+async fn the_tool_list_is_the_conversation_s() {
+    for (hello, remember) in [
+        (r#"{"session": 3}"#, false),
+        (r#"{"session": 3, "remember": true}"#, true),
+    ] {
+        let (mut client, _requests) = connect_with(hello).await;
+        client
+            .send(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }))
+            .await;
+        let answer = client.next().await.unwrap();
+        let listed = answer["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| tool["name"] == "remember");
+        assert_eq!(listed, remember, "{hello}");
+    }
 }
 
 async fn request(requests: &mut UnboundedReceiver<AppToolRequest>) -> AppToolRequest {

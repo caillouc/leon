@@ -1,7 +1,8 @@
 //! A project's flow stats (USE-2), read from the store: every transcript
 //! counts, loaded or not, and "Copy stats" and `leon stats` give the same
 //! text. In a Project workspace, a flow's map and members visited too
-//! (PW-9, PW-12), the members read from its folder and git.
+//! (PW-9, PW-12), the members read from its folder and git, and what its
+//! agents noted and the user undid (PW-14).
 
 use std::sync::Arc;
 
@@ -21,6 +22,7 @@ pub fn project_stats(
     project: ProjectId,
 ) -> Result<String, PortError> {
     let conversations = storage.list_conversations()?;
+    let noted = storage.noted()?;
     let workspace = storage
         .list_projects()?
         .into_iter()
@@ -44,6 +46,10 @@ pub fn project_stats(
             line.add(c.settings.backend, &storage.entries(c.id)?);
         }
         line.map = flow.map;
+        for n in noted.iter().filter(|n| n.flow == flow.id) {
+            line.noted += 1;
+            line.undone += usize::from(n.undone);
+        }
         if let Some(w) = &workspace {
             let visits = Visits::of(flow, of_flow());
             line.members_visited =

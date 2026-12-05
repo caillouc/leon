@@ -1,5 +1,6 @@
 //! A Project workspace's baseline on its page (PW-7, PW-8): "Import" and
-//! "Discover" ask for it; a card then says what will run, from the core
+//! "Discover" ask for it, as "Tidy what is known" (PW-14) does for its own
+//! flow; a card then says what will run, from the core
 //! (`leon_core::announce`), and starts it only on "Start".
 
 use gpui::{AnyElement, Context, IntoElement, div, prelude::*};
@@ -48,6 +49,7 @@ impl Workspace {
             Baseline::Import => "Import what exists".to_owned(),
             Baseline::Discover(None) => "Discover the projects".to_owned(),
             Baseline::Discover(Some(member)) => format!("Discover {member}"),
+            Baseline::Tidy => "Tidy what is known".to_owned(),
         };
         let said = leon_core::announce(&self.snapshot, id, baseline);
         let start = said.is_some().then(|| {

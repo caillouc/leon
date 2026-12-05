@@ -9,4 +9,4 @@ Guides here: AGENTS.md, docs/contracts.md
 Lessons for atlas:
 - Start the local database before the tests.
 All of it: /docs/league, its profile in projects/atlas.md.
-Note what you learn in the Project workspace's folder, one file per item like those there: a correction, a choice, a verified fact.
+Note what you learn with Leon's `remember` tool, with its source: a correction or a rule that would have saved time, a choice the user made, a fact verified about a member, a feature across members, a record of what was done.
