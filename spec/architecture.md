@@ -78,6 +78,10 @@ How the code is organised. Owned by agents; must follow
   second one started meanwhile writes after it. Only the app writes there;
   `leon hold` and `leon mcp` log to their stderr, as everywhere else. A
   debug build keeps its console and stderr.
+- Both Windows builds embed `assets/leon.ico` in `leon.exe` as icon resource
+  1 (`crates/leon/build.rs`, `leon.rc`). GPUI loads that resource for the
+  window class and taskbar (`gpui-pre-windows` 0.3.15, `platform.rs` and
+  `window.rs`, checked 2026-12-04).
 
 ## Crates and layers
 

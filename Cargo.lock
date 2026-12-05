@@ -3669,6 +3669,7 @@ version = "0.12.6"
 dependencies = [
  "anyhow",
  "dirs 7.0.0",
+ "embed-resource",
  "leon-app-tools",
  "leon-backends",
  "leon-catalog",

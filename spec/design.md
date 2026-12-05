@@ -242,8 +242,10 @@ Use these; do not restyle them in place.
   shows at the end and the count moves left of it. A repository or
   worktree (the right pane's repository line, an agent box's place) is a
   `folder` too; the branch icon is only for branches (a PR's "branch →
-  base"). Leon's own logo, the bicorne of its app icon (`assets/leon.svg`) alone
-  (`assets/leon-hat.png`), only on start pages.
+  base").
+- Leon's app icon (`assets/leon.svg`) ships as `assets/leon.icns` on macOS
+  and `assets/leon.ico` on Windows, where the executable and taskbar share it.
+  Only start pages use the bicorne alone (`assets/leon-hat.png`).
 
 ## Motion
 

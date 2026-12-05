@@ -127,6 +127,14 @@ jobs:
       - name: Build
         run: cargo build -p leon --release --locked
 
+      - name: Check the icon GPUI loads from the executable
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path target/release/leon.exe).Path
+          if ($null -eq [System.Drawing.Icon]::ExtractIcon($exe, -1, 32)) {
+            throw "leon.exe is missing icon resource 1"
+          }
+
       - name: Package
         shell: pwsh
         run: Compress-Archive -Path target/release/leon.exe -DestinationPath "leon-$env:GITHUB_REF_NAME-windows-x86_64.zip"
