@@ -69,6 +69,31 @@ the UI word for the CLI choice, "same as today"; manual file editing in the
 app, "no"; Claude's plan mode, "no need for the plan permission mode of
 claude" (no longer offered in the permission picker).
 
+**D10 — A Project workspace knows several projects and learns from the
+flows.** (2026-12-05)
+A project whose folder lists other projects, its members, holds what is
+known about them, and is where the flows across them are started (PW-1 to
+PW-19, USE-2). In the maintainer's words. Its name: "Name it project
+Workspace". Its centre: "I am all for the new plan center on learning". What
+its first version must show: "the orchestrator agent does not need to parse
+EVERY single project to find the right stuff. It should know the project
+across repo in the workspace". What it replaces, a coordination repository
+kept by hand: "I need this leon project workspace to be a feature that
+prevents what I did by automatically doing better". Who else it serves: "a
+feature that will benefit user that works on micro services too". How it
+should feel: "the project workspace is the CIC of the ship. I am the captain
+and my crew is learning". Asked whether to measure before building: "Build
+stage 1 now, measure afterwards". Its words are in the glossary: Project
+workspace, Member, Map, Lesson, Decision, Profile, Feature note, Record.
+
+**D11 — Leon supports GitLab too.** (2026-12-05)
+In the maintainer's words: "I want Leon to support GitLab too. Like login
+auto discovering the projects and cloning on demande (project workspace or
+simple project) without impacting the github usage". Asked how far it goes:
+"Everything at once, merge requests, pipelines and issues included". Asked
+whether GitHub gets the same listing and cloning: "Yes: discover and clone
+from GitHub the same way, through gh" (HOST-1 to HOST-5, GL-1 to GL-4).
+
 ## Accepted on 2026-11-17
 
 Proposals P1–P15, accepted as written by the maintainer on 2026-11-17. Their
@@ -463,3 +488,150 @@ keeping it inside leon repo. just document this well. but I feel the
 advantage of doing this (perf and portability) is worth the price", "the
 last frame seemed the best solution and the cost if it's simply coping a
 crate and edit it with only 3 lines, this seems doable".
+
+**I38 — A Project workspace's shared file and its bindings (PW-2, PW-3).**
+The members are listed in `.leon/workspace.toml` in the Project workspace's
+folder, P9's place for a project's Leon files: versioned, a name, an
+optional role and group each, never a path. Which folder a member is on a
+machine is kept by Leon on that machine. Proposed as `.leon/workspace.toml`
+or `workspace.toml` at the folder's root; a dialog alone or with a
+suggestion by folder name; a member as a working directory or only a
+repository's root; any folder or a git repository only. Chosen by the
+maintainer on 2026-12-04 and 2026-12-05: "`.leon/workspace.toml`: follows
+P9, one convention"; "A dialog from the Project's right-click menu"; "A
+working directory: a repository's root or a folder inside one, several
+possible per repository, with an optional group"; "Any folder can be a
+workspace; without git there is simply no diff to review".
+
+**I39 — How the map reaches the agent (PW-9, PW-10, PW-11).** With Leon's
+own rules (CTX-3), in the text each adapter already sends at every start of
+its CLI: Claude Code `--append-system-prompt`, Codex `developerInstructions`,
+Copilot CLI its system prompt when offered, else before the first message
+(I3, I18). Claude Code keeps the prompt it recorded on a conversation's
+first request across `--resume` until the conversation is compacted, and its
+system prompt still applies after compaction (its documentation, CLI
+reference and context window pages, read 2026-12-04); what Codex keeps
+after compaction, and what a changed text does on `thread/resume`: ⚠️ not
+verified. Proposed as a message before the first prompt or each CLI's
+system prompt; the maintainer on 2026-12-04: "Find the most efficient way
+according to the state of the art right now". CTX-3's sentence about the
+folder a conversation was started in: "Leave it; change it only if agents
+are seen confused". The budget, his numbers on 2026-12-05: 75 lines in the
+Project workspace's folder, 20 in a member's.
+
+**I40 — What a Project workspace knows is one Markdown file per item
+(PW-5, PW-6).** At the folder's root, in `projects/`, `lessons/`,
+`decisions/`, `features/` and `records/`: a short header (kind, what it is
+about, date, source, status), one line that says it all, then the detail;
+Leon builds what it gives from those lines. Claude Code's own memory has
+this shape: an index, "one line per memory, loaded at session start", and
+"one topic file per memory" read "on demand using its standard file tools"
+(its documentation, memory page, read 2026-12-04). Asked where what is kept
+should live, the maintainer on 2026-12-05: "the absolute best for the
+agents. Even if we have to craft one from scratch"; then, shown this shape:
+"Yes: one file per item at the folder's root". A profile, chosen: "Summary
+(what it is, Called, Owns, Uses), Where things are, Contracts, Uses with
+the file where the call is, Build and test, Guides, Learned". A decision
+file, chosen: "Title, date, status, context, the decision in your words,
+options considered, consequences; named by date and title".
+
+**I41 — Agents note, Leon writes, nothing waits (PW-13, PW-14).** One more
+tool on Leon's local MCP server (P10), `remember`, offered to the
+conversations of a Project workspace flow only. Leon writes the files
+itself and never runs git (D4). Proposed as Leon writing or an agent asked
+for each item; noting by the tool alone or with one more CLI call at each
+flow's end; lessons waiting for a yes, everything waiting, or nothing.
+Chosen by the maintainer on 2026-12-05: "Leon writes and also can be helped
+by an agent", that help "starts on your click"; "Agents note with remember
+while they work; an end-of-flow pass is added only if they note too
+little"; "Nothing waits: all kept at once, with 'Undo'", and for lessons,
+told a wrong one is given to every later session until undone: "Keep my
+choice: lessons are kept at once, shown in 'Learned' with 'Undo'". Where it
+shows: "In the flow's Info tab, under its to-dos, and on the Project
+workspace page". Who gets the tool: "Only conversations of a Project
+workspace flow".
+
+**I42 — Creating a Project workspace and its baseline (PW-4, PW-7,
+PW-8).** Both baselines are a prompt Leon ships, sent as the first message
+of an ordinary flow, on a CLI of the user's plan (D1); the agents are
+started with `start_agent` (P15). Chosen by the maintainer on 2026-12-05:
+"Three steps on its page (folder, members, baseline); Leon creates the
+folder's skeleton; no git command"; "Offer both 'Import what exists' and
+'Discover the projects'; never started by Leon itself"; ten agents at a
+time, his number.
+
+**I43 — The Project workspace's page is whole in its first version
+(PW-15).** Proposed as its members and what is known first, with work in
+progress and the numbers later; chosen by the maintainer on 2026-12-05:
+"The whole page in version 1, with work in progress and numbers over time".
+Its look is decided with design.md.
+
+**I44 — A flow's figures, from the menu and from a command (USE-2).**
+Proposed as "Copy stats" in a project's right-click menu or a `leon stats`
+command; chosen by the maintainer on 2026-12-05: "Both".
+
+**I45 — A Project workspace stays true with no model (PW-16 to PW-19).**
+Stale marks and changed contract files are read from git (P6). Chosen by
+the maintainer on 2026-12-05. The contract watch: "Shows it on the flow,
+with one click to ask the agent to check the other side; Leon never
+messages an agent by itself". Working copies: "A scratch folder per flow in
+Leon's data, named in what agents are given, removed when the flow is
+deleted". A flow's record: "Written by Leon with no model when the flow is
+archived or its last pull request merges; updated if the flow goes on".
+
+**I46 — What the use of a hand-kept workspace changed (PW-6, PW-9, PW-12
+to PW-15, PW-19).** The maintainer's own coordination repository was read
+with the history of the work done in it (31 sessions, 22 November to
+4 December 2026). Four things followed: what a flow changed is read from
+git, whatever the host, pull requests being an extra where there are some;
+agents write records from the first version, and the newest are named in
+the map; a lesson can be about a skill, and is then added to it; a profile
+says where its member runs. Proposed after that review; chosen by the
+maintainer on 2026-12-05: "Yes fold all of them in the plan and the
+features".
+
+**I47 — GitLab through the `glab` CLI (HOST-1).** As P7 for GitHub: every
+GitLab read and action runs `glab` with the user's own login, on any GitLab
+it is logged in to; Leon never reads the token. Checked by a real run of
+`glab` 1.131.0 on 2026-12-05: `glab auth status`; `glab repo list --member
+--output json`; `glab repo clone <repo> [<dir>]`, which uses the protocol
+set in `glab`; `glab mr list --output json` (state, draft, conflicts,
+source and target branch, labels); `glab mr update --draft` and `--ready`;
+`glab mr note`, `glab mr approve`, `glab mr issues`; `glab ci get --output
+json` (a branch's pipeline, its status and jobs); a merge request's threads
+read with `glab api projects/:id/merge_requests/:iid/discussions`.
+Resolving a thread and listing the user's merge requests across
+repositories: ⚠️ not verified. Chosen by the maintainer on 2026-12-05: "The
+same for GitLab: glab owns the login; Doctor shows its state and the
+command to run; neither host's CLI is required unless you use that host";
+"Any host glab is logged in to (gitlab.com or a company's own): Leon passes
+the repository's host, nothing more".
+
+**I48 — Repositories are listed and cloned from their host (HOST-2 to
+HOST-4, PW-2, PW-3).** Leon runs the host's own clone: with fetching a
+diff's base (I22), the second git command that writes, against D4. A
+repository is recognised by its `origin`, and a Project workspace's shared
+file keeps each member's repository address and its folder inside it.
+`gh repo clone <repository> [<directory>]`, and `gh repo list`, which lists
+only the repositories a user or an organization owns (the GitHub CLI's
+manual, read 2026-12-05); listing every repository the user is a member of
+on GitHub: ⚠️ not verified. Chosen by the maintainer on 2026-12-05: "Leon
+runs the host CLI's clone (glab repo clone, gh repo clone), in a parent
+folder you pick, the last one remembered"; for what is listed, "Listing the
+projects you are a member of on the host", "Recognising what is already
+cloned", and in his words "Show my gitlab projects"; "Leon writes each
+member's repository address (read from its origin) and its folder inside
+the repository in the shared file; 'not on this machine' then offers
+'Clone'".
+
+**I49 — Where GitLab differs in Leon (HOST-5, GL-1 to GL-4).** Chosen by
+the maintainer on 2026-12-05. The words: "Each host's own word for the
+request ('pull request' on GitHub, 'merge request' on GitLab), one concept
+in the code; a host's repositories are called 'repositories' on both". The
+tools: "Keep the two names and let them take GitLab references too". My
+issues: "Issues assigned to you, grouped by repository, with their labels
+and milestone". A branch with no request: "Show the latest pipeline or
+checks of a folder's branch when it has no request, on both hosts". Actions
+one host alone has: "Also add 'Approve' for GitLab merge requests"; GitHub
+keeps its Copilot review, and approving a GitHub pull request was not
+asked.
