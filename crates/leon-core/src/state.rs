@@ -357,7 +357,6 @@ impl State {
         }
     }
 
-    #[allow(clippy::too_many_lines, reason = "one line per field")]
     pub(crate) fn snapshot(&self) -> Snapshot {
         let mut flows: Vec<FlowView> = self
             .flows
