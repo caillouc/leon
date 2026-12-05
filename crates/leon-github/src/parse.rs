@@ -53,7 +53,6 @@ pub(crate) fn repositories(pages: &str) -> Result<Vec<leon_domain::Repository>, 
             let repo = text(&r["full_name"])?;
             crate::query::owner_and_name(&repo)?;
             Some(leon_domain::Repository {
-                url: text(&r["html_url"]).unwrap_or_else(|| format!("https://github.com/{repo}")),
                 description: text(&r["description"]).unwrap_or_default(),
                 repo,
             })

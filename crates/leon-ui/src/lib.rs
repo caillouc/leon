@@ -68,6 +68,7 @@ pub mod preview;
 #[cfg(feature = "preview")]
 mod preview_game;
 mod queued;
+mod repositories_model;
 mod repositories_page;
 mod reviewed;
 mod right;

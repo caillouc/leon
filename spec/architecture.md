@@ -476,7 +476,13 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   or a member of a Project workspace bound to a folder here has it as its
   repository (`Snapshot::bindings`, compared by `leon_domain::address_of`
   with the member's `repo_address`): never by name, so its https and ssh
-  remotes are the same. Adding them
+  remotes are the same. One in a member's folder only can be picked: its
+  checkout is added as a project, with no clone. The page's rows are
+  computed when what they are made of changes, not per frame
+  (`crates/leon-ui/src/repositories_model.rs`, `Cache`), and the first 200
+  are shown, a search narrowing the rest. Two picked repositories that
+  would clone into one folder: the second is marked failed, saying why,
+  before anything runs (`Core::cloning_into`). Adding them
   (`Intent::AddRepositories`, `crates/leon-core/src/repositories.rs`):
   one already a project is left; one whose folder in the parent picked
   (`leon_domain::clone_folder`: its name) already has it as `origin` is

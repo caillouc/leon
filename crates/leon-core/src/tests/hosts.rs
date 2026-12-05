@@ -221,7 +221,6 @@ impl GitHub for FakeGitLab {
         Ok([LAB, NEW, BROKEN]
             .map(|repo| leon_domain::Repository {
                 repo: repo.into(),
-                url: format!("https://{repo}"),
                 description: String::new(),
             })
             .to_vec())
@@ -549,7 +548,7 @@ async fn picked_repositories_are_cloned_when_not_here_then_added() {
 
     core.send(Intent::AddRepositories {
         repos: vec![LAB.into(), NEW.into(), BROKEN.into()],
-        parent: Some(PathBuf::from("/code")),
+        parent: PathBuf::from("/code"),
     });
     let s = until(&core, "added", |s| {
         s.projects.len() == 2
@@ -646,7 +645,7 @@ async fn a_members_clone_binds_it_and_the_folder_is_offered_again() {
     assert_eq!(core.snapshot().clone_parent, None);
     core.send(Intent::AddRepositories {
         repos: [NEW, BROKEN].map(leon_domain::repo_of_address).to_vec(),
-        parent: Some(PathBuf::from("/code")),
+        parent: PathBuf::from("/code"),
     });
     let s = until(&core, "bound", |s| {
         s.bindings.len() == 2
@@ -696,9 +695,42 @@ async fn a_repository_cloned_from_repositories_binds_its_members() {
     until(&core, "listed", |s| s.repositories.is_some()).await;
     core.send(Intent::AddRepositories {
         repos: vec![NEW.into()],
-        parent: Some(PathBuf::from("/code")),
+        parent: PathBuf::from("/code"),
     });
     let s = until(&core, "bound", |s| s.bindings.len() == 2).await;
     assert!(s.projects.iter().any(|p| p.path == Path::new("/code/new")));
     assert_eq!(gitlab.cloned.lock().unwrap().len(), 1);
+}
+
+/// HOST-3: two picked repositories of one name would clone into one
+/// folder: the second fails before anything runs, saying why.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_repositories_into_one_folder_are_refused_before_cloning() {
+    let (h, gitlab) = lab();
+    until(&h.core, "loaded", |s| s.loaded).await;
+    let other = "gitlab.com/team/new";
+    h.core.send(Intent::AddRepositories {
+        repos: vec![NEW.into(), other.into()],
+        parent: PathBuf::from("/code"),
+    });
+    let s = until(&h.core, "refused", |s| {
+        matches!(s.cloning.get(other), Some(Cloning::Failed(_)))
+    })
+    .await;
+    let Some(Cloning::Failed(why)) = s.cloning.get(other) else {
+        unreachable!()
+    };
+    assert!(
+        why.starts_with("gitlab.com/acme/new is cloned into"),
+        "{why}"
+    );
+    until(&h.core, "cloned", |s| !s.cloning.contains_key(NEW)).await;
+    let cloned: Vec<String> = gitlab
+        .cloned
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(r, _)| r.clone())
+        .collect();
+    assert_eq!(cloned, [NEW]);
 }

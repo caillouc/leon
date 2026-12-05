@@ -53,7 +53,6 @@ pub(crate) fn repositories(json: &str) -> Result<Vec<Repository>, serde_json::Er
             let url = text(&r["web_url"])?;
             Some(Repository {
                 repo: repo_address(&url)?,
-                url,
                 description: text(&r["description"]).unwrap_or_default(),
             })
         })

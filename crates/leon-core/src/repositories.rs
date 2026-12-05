@@ -38,23 +38,26 @@ impl Core {
     /// whose folder in `parent` already has it as `origin` is added; any
     /// other is cloned there first, in the background, its clone shown
     /// running meanwhile.
-    pub(crate) fn add_repositories(
-        &mut self,
-        repos: Vec<String>,
-        parent: Option<&std::path::Path>,
-    ) {
+    pub(crate) fn add_repositories(&mut self, repos: Vec<String>, parent: &std::path::Path) {
         let known: Vec<String> = self.state.project_repos.values().cloned().collect();
+        self.keep_clone_parent(parent);
         for repo in repos {
             let project = known.iter().any(|r| r.eq_ignore_ascii_case(&repo));
             if project || self.state.cloning.get(&repo) == Some(&Cloning::Running) {
                 continue;
             }
-            let Some(parent) = parent else {
-                tracing::debug!(%repo, "no folder to clone into");
-                continue;
-            };
-            self.keep_clone_parent(parent);
             let into = clone_folder(parent, &repo);
+            // Two repositories of one name: the second would clone over
+            // the first. Said before anything runs.
+            if let Some(other) = self.cloning_into.get(&into) {
+                let why = format!(
+                    "{other} is cloned into {} too: clone this one into another folder",
+                    into.display()
+                );
+                Arc::make_mut(&mut self.state.cloning).insert(repo, Cloning::Failed(why));
+                continue;
+            }
+            self.cloning_into.insert(into.clone(), repo.clone());
             Arc::make_mut(&mut self.state.cloning).insert(repo.clone(), Cloning::Running);
             let (git, hosts) = (Arc::clone(&self.ports.git), self.hosts());
             let tx = self.internal_tx.clone();
@@ -92,6 +95,7 @@ impl Core {
     /// workspace whose repository it is gets bound to it (PW-3) — or the
     /// failure shows.
     pub(crate) fn cloned(&mut self, repo: String, cloned: Result<PathBuf, String>) {
+        self.cloning_into.retain(|_, r| *r != repo);
         match cloned {
             Ok(folder) => {
                 Arc::make_mut(&mut self.state.cloning).remove(&repo);

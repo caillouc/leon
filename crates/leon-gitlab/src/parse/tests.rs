@@ -289,5 +289,4 @@ fn recorded_repositories_i_am_a_member_of() {
             "gitlab.example.com/acme/repo-4"
         ]
     );
-    assert_eq!(repos[0].url, "https://gitlab.example.com/acme/repo-1");
 }

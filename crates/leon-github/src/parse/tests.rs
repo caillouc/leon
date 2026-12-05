@@ -496,7 +496,6 @@ fn repositories_over_pages() {
     let repos = super::repositories(&text).unwrap();
     let names: Vec<&str> = repos.iter().map(|r| r.repo.as_str()).collect();
     assert_eq!(names, ["acme/api", "acme/web", "other-org/tools"]);
-    assert_eq!(repos[0].url, "https://github.com/acme/api");
     assert_eq!(repos[0].description, "");
     assert_eq!(super::repositories("").unwrap(), []);
 }
