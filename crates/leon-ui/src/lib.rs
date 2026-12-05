@@ -12,6 +12,7 @@
 
 mod agent_color;
 mod attach;
+mod baseline_view;
 mod click_slop;
 mod click_under;
 mod clipboard;

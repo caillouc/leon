@@ -1,0 +1,222 @@
+//! What a Project workspace knows (PW-5): its item files read from the
+//! folders of their kinds, and one written whole.
+//!
+//! Must not: stop at a file it cannot read (it is reported, the others
+//! read), or write outside the Project workspace's folder.
+
+use std::path::Path;
+
+use leon_core::files::write_atomic;
+use leon_core::ports::PortError;
+use leon_domain::{Item, ItemKind, is_machine_path};
+
+/// The items of the Project workspace in `folder`, each kind's in its
+/// folder's file order, and the files that cannot be read, `(file, why)`.
+/// A missing folder holds nothing; a file other than Markdown is not an
+/// item.
+pub(crate) fn read_items(folder: &Path) -> (Vec<Item>, Vec<(String, String)>) {
+    let (mut items, mut unreadable) = (Vec::new(), Vec::new());
+    for kind in ItemKind::ALL {
+        let Ok(entries) = std::fs::read_dir(folder.join(kind.folder())) else {
+            continue;
+        };
+        let mut names: Vec<String> = entries
+            .filter_map(Result::ok)
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_file()) && is_markdown(&e.path()))
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        for name in names {
+            let file = format!("{}/{name}", kind.folder());
+            let read = std::fs::read_to_string(folder.join(kind.folder()).join(&name))
+                .map_err(|e| e.to_string())
+                .and_then(|text| Item::parse(&file, &text));
+            match read {
+                Ok(item) => items.push(item),
+                Err(why) => unreadable.push((file, why)),
+            }
+        }
+    }
+    (items, unreadable)
+}
+
+/// Writes `item` whole at its file in `folder`, in place of what was there.
+pub(crate) fn write_item(folder: &Path, item: &Item) -> Result<(), PortError> {
+    let fail = |e: &dyn std::fmt::Display| {
+        PortError::new(
+            "writing what a Project workspace knows",
+            format!("{}: {e}", item.file),
+        )
+    };
+    let in_its_folder = item
+        .file
+        .strip_prefix(item.kind.folder())
+        .and_then(|name| name.strip_prefix('/'))
+        .is_some_and(|name| {
+            is_markdown(Path::new(name)) && !name.contains(['/', '\\']) && !is_machine_path(name)
+        });
+    if !in_its_folder {
+        return Err(fail(&format!("not a file of {}/", item.kind.folder())));
+    }
+    let path = item
+        .file
+        .split('/')
+        .fold(folder.to_owned(), |p, part| p.join(part));
+    write_atomic(&path, item.render().as_bytes()).map_err(|e| fail(&e))
+}
+
+fn is_markdown(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext == "md")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use leon_core::ports::WorkspaceFiles;
+    use leon_domain::{Item, ItemKind, Profile, Section};
+
+    use crate::WorkspaceToml;
+
+    /// A Project workspace's folder holding one file of each kind, one with
+    /// a header field Leon does not know, and one it cannot read.
+    const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/known-v1");
+
+    /// A copy of the fixture's folder, written to.
+    fn copy() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for kind in ItemKind::ALL {
+            let to = dir.path().join(kind.folder());
+            std::fs::create_dir_all(&to).unwrap();
+            let from = Path::new(FIXTURE).join(kind.folder());
+            for entry in std::fs::read_dir(from).unwrap() {
+                let entry = entry.unwrap();
+                std::fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
+            }
+        }
+        std::fs::create_dir_all(dir.path().join(".leon")).unwrap();
+        std::fs::copy(
+            Path::new(FIXTURE).join(".leon/workspace.toml"),
+            dir.path().join(".leon/workspace.toml"),
+        )
+        .unwrap();
+        dir
+    }
+
+    #[test]
+    fn each_kind_is_read_and_a_bad_file_reported() {
+        let read = WorkspaceToml.read(Path::new(FIXTURE)).unwrap().unwrap();
+        let files: Vec<(&str, ItemKind)> = read
+            .items
+            .iter()
+            .map(|i| (i.file.as_str(), i.kind))
+            .collect();
+        assert_eq!(
+            files,
+            [
+                ("projects/atlas.md", ItemKind::Profile),
+                (
+                    "lessons/2026-12-05-start-the-local-database-before-the-tests.md",
+                    ItemKind::Lesson
+                ),
+                (
+                    "decisions/2026-12-04-results-are-final-once-published.md",
+                    ItemKind::Decision
+                ),
+                ("features/2026-12-03-match-results.md", ItemKind::Feature),
+                (
+                    "records/2026-12-04-retry-time-released.md",
+                    ItemKind::Record
+                ),
+            ]
+        );
+        assert_eq!(
+            read.unreadable,
+            [(
+                "lessons/2026-12-06-no-header.md".to_owned(),
+                "it has no header".to_owned()
+            )]
+        );
+
+        let lesson = &read.items[1];
+        assert_eq!(lesson.about.as_deref(), Some("atlas"));
+        assert_eq!(lesson.date.as_deref(), Some("2026-12-05"));
+        assert_eq!(
+            lesson.source.as_deref(),
+            Some("user, flow \"Retry time on the alert\"")
+        );
+        assert_eq!(lesson.status.as_deref(), Some("kept"));
+        assert_eq!(lesson.line, "Start the local database before the tests.");
+        assert!(lesson.detail.starts_with("Why: the tests read its schema"));
+        assert_eq!(
+            read.items[3].other,
+            [("reviewer".to_owned(), "hermes".to_owned())]
+        );
+
+        let atlas = read.profile("atlas").unwrap();
+        let profile = Profile::of(atlas);
+        assert_eq!(profile.what, "Match results API.");
+        assert_eq!(
+            profile.uses.as_deref(),
+            Some("stats, mercury, hermes (worker/results.py).")
+        );
+        assert_eq!(
+            profile.section(Section::Runs),
+            Some("production from main, staging from staging")
+        );
+        assert_eq!(
+            profile
+                .sections
+                .iter()
+                .map(|(t, _)| t.as_str())
+                .collect::<Vec<_>>(),
+            Section::ALL.map(Section::title)
+        );
+    }
+
+    /// Each file comes back as it was, an unknown header field included,
+    /// written through the port; a profile through its sections too.
+    #[test]
+    fn each_kind_round_trips() {
+        let dir = copy();
+        let read = WorkspaceToml.read(dir.path()).unwrap().unwrap();
+        for item in &read.items {
+            let text = std::fs::read_to_string(Path::new(FIXTURE).join(&item.file)).unwrap();
+            assert_eq!(item.render(), text, "{}", item.file);
+            let mut again = item.clone();
+            if item.kind == ItemKind::Profile {
+                Profile::of(item).write_into(&mut again);
+            }
+            WorkspaceToml.write_item(dir.path(), &again).unwrap();
+        }
+        let again = WorkspaceToml.read(dir.path()).unwrap().unwrap();
+        assert_eq!(again.items, read.items);
+    }
+
+    #[test]
+    fn an_item_is_written_only_in_its_kinds_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let item = |file: &str| Item {
+            file: file.into(),
+            ..Item::parse("lessons/a.md", "---\nkind: lesson\n---\nA line.\n").unwrap()
+        };
+        for bad in [
+            "projects/a.md",
+            "lessons/../a.md",
+            "lessons/sub/a.md",
+            "lessons/",
+        ] {
+            assert!(
+                WorkspaceToml.write_item(dir.path(), &item(bad)).is_err(),
+                "{bad}"
+            );
+        }
+        WorkspaceToml
+            .write_item(dir.path(), &item("lessons/a.md"))
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("lessons/a.md")).unwrap(),
+            "---\nkind: lesson\n---\nA line.\n"
+        );
+    }
+}

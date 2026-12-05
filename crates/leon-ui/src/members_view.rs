@@ -1,6 +1,8 @@
 //! A Project workspace's members on its page (PW-4, PW-15): each member's
-//! row, its parts edited in place, and the members' folders drawer (PW-3).
+//! row with its profile's summary and age, its parts edited in place, and
+//! the members' folders drawer (PW-3).
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use gpui::{
@@ -8,8 +10,8 @@ use gpui::{
     Window, div, prelude::*,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
-use leon_core::{Intent, MemberChange};
-use leon_domain::{Member, ProjectId};
+use leon_core::{Baseline, Intent, MemberChange};
+use leon_domain::{Member, Profile, ProjectId, ProjectWorkspace};
 
 use crate::theme::{self, rem};
 use crate::widgets::{empty, text_action};
@@ -18,7 +20,8 @@ use crate::workspace_page::{MemberRow, page, row};
 
 impl Workspace {
     /// A member: its name, role and group, each edited in place on a
-    /// click; its folder here; "Remove".
+    /// click, its profile's summary and age; its folder here; "Discover"
+    /// when it is on this machine (PW-8); "Remove".
     pub(crate) fn member_row(
         &self,
         id: ProjectId,
@@ -47,9 +50,22 @@ impl Workspace {
                             .gap_3()
                             .child(part(Part::Role, 12., theme::fg_muted(), "Role", cx))
                             .child(part(Part::Group, 12., theme::fg_muted(), "Group", cx)),
-                    ),
+                    )
+                    .child(profile_text(m)),
             )
             .child(folder_text(m.folder.as_deref()))
+            .children(m.folder.is_some().then(|| {
+                let member = name.clone();
+                text_action(
+                    SharedString::from(format!("member-discover-{name}")),
+                    "Discover",
+                    cx.listener(move |this, _, _, cx| {
+                        this.members.baseline =
+                            Some((id, Baseline::Discover(Some(member.clone()))));
+                        cx.notify();
+                    }),
+                )
+            }))
             .child(text_action(
                 SharedString::from(format!("member-remove-{name}")),
                 "Remove",
@@ -267,6 +283,66 @@ impl Part {
     }
 }
 
+/// A member's profile (PW-15): its summary, 12 muted, and its age, 12
+/// faint; "No profile yet", faint, without one.
+fn profile_text(m: &MemberRow) -> AnyElement {
+    if m.summary.is_empty() {
+        return div()
+            .text_size(rem(12.))
+            .text_color(theme::fg_faint())
+            .child("No profile yet")
+            .into_any_element();
+    }
+    div()
+        .flex()
+        .flex_col()
+        .text_size(rem(12.))
+        .text_color(theme::fg_muted())
+        .children(m.summary.iter().map(|line| div().child(line.clone())))
+        .children(
+            m.age
+                .clone()
+                .map(|age| div().text_color(theme::fg_faint()).child(age)),
+        )
+        .into_any_element()
+}
+
+/// Member `member`'s profile in Project workspace `w` (`id`), as its row
+/// shows it (PW-15): its summary lines (none without a profile), and its
+/// age, the date it was written and how many commits the member got
+/// since, when git told (`ages`).
+pub(crate) fn profile_parts(
+    w: &ProjectWorkspace,
+    ages: &HashMap<(ProjectId, String), u32>,
+    id: ProjectId,
+    member: &str,
+) -> (Vec<String>, Option<String>) {
+    let Some(item) = w.profile(member) else {
+        return (Vec::new(), None);
+    };
+    let profile = Profile::of(item);
+    let labelled = [
+        ("Called", &profile.called),
+        ("Owns", &profile.owns),
+        ("Uses", &profile.uses),
+    ];
+    let summary = std::iter::once(profile.what.clone())
+        .chain(
+            labelled
+                .into_iter()
+                .filter_map(|(label, text)| Some(format!("{label}: {}", text.as_deref()?))),
+        )
+        .collect();
+    let age = item
+        .day()
+        .zip(ages.get(&(id, member.to_owned())))
+        .map(|(day, commits)| {
+            let s = if *commits == 1 { "" } else { "s" };
+            format!("Written {day}, {commits} commit{s} since")
+        });
+    (summary, age)
+}
+
 /// A member's folder here, mono and muted, or "not on this machine".
 fn folder_text(folder: Option<&Path>) -> AnyElement {
     let text = div()
@@ -287,4 +363,72 @@ fn folder_text(folder: Option<&Path>) -> AnyElement {
             .child("not on this machine"),
     }
     .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use leon_domain::{Item, ProjectId, ProjectWorkspace};
+
+    use super::profile_parts;
+
+    /// atlas's profile, written on `date` when there is one.
+    fn league(date: Option<&str>) -> ProjectWorkspace {
+        let date = date.map_or_else(String::new, |d| format!("date: {d}\n"));
+        let text = format!(
+            "---\nkind: profile\nabout: atlas\n{date}---\nMatch results API.\n\n\
+             Called: \"the API\".\nOwns: matches.\nUses: stats.\n\n## Runs\nproduction from main\n"
+        );
+        ProjectWorkspace {
+            items: vec![Item::parse("projects/atlas.md", &text).unwrap()],
+            ..ProjectWorkspace::default()
+        }
+    }
+
+    /// The summary from the profile; the age only once git told how many
+    /// commits the member got since the profile's date.
+    #[test]
+    fn a_members_summary_and_age_come_from_its_profile_and_git() {
+        let summary = [
+            "Match results API.",
+            "Called: \"the API\".",
+            "Owns: matches.",
+            "Uses: stats.",
+        ];
+        let git = |commits| HashMap::from([((ProjectId(1), "atlas".to_owned()), commits)]);
+        let cases = [
+            (
+                Some("2026-12-04"),
+                git(3),
+                "atlas",
+                &summary[..],
+                Some("Written 2026-12-04, 3 commits since"),
+            ),
+            (
+                Some("2026-12-04"),
+                git(1),
+                "atlas",
+                &summary[..],
+                Some("Written 2026-12-04, 1 commit since"),
+            ),
+            // Without git: no age.
+            (
+                Some("2026-12-04"),
+                HashMap::new(),
+                "atlas",
+                &summary[..],
+                None,
+            ),
+            // No date to count from.
+            (None, git(3), "atlas", &summary[..], None),
+            // No profile.
+            (Some("2026-12-04"), git(3), "stats", &[][..], None),
+        ];
+        for (date, ages, member, summary, age) in cases {
+            let (shown, aged) = profile_parts(&league(date), &ages, ProjectId(1), member);
+            assert_eq!(shown, summary, "{date:?} {member}");
+            assert_eq!(aged.as_deref(), age, "{date:?} {member}");
+        }
+    }
 }

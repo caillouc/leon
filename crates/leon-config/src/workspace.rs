@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use leon_core::files::write_atomic;
 use leon_core::ports::{PortError, WorkspaceFiles};
-use leon_domain::{KNOWN_FOLDERS, Member, ProjectWorkspace, is_machine_path};
+use leon_domain::{ItemKind, Member, ProjectWorkspace, is_machine_path};
 use toml::{Table, Value};
 use toml_edit::{ArrayOfTables, DocumentMut, Item, value};
 
@@ -35,15 +35,12 @@ impl WorkspaceFiles for WorkspaceToml {
             Err(error) => return Some(Err(format!("cannot read {}: {error}", path.display()))),
         };
         Some(parse_workspace(&text).map(|(name, members)| {
-            let profiles = members
-                .iter()
-                .filter(|m| profile(folder, &m.name).is_file())
-                .map(|m| m.name.clone())
-                .collect();
+            let (items, unreadable) = crate::known::read_items(folder);
             ProjectWorkspace {
                 name,
                 members,
-                profiles,
+                items,
+                unreadable,
             }
         }))
     }
@@ -79,17 +76,16 @@ impl WorkspaceFiles for WorkspaceToml {
         if !guide.exists() {
             write_atomic(&guide, starter_guide(name).as_bytes()).map_err(|e| fail(&guide, &e))?;
         }
-        for known in KNOWN_FOLDERS {
-            let dir = folder.join(known);
+        for kind in ItemKind::ALL {
+            let dir = folder.join(kind.folder());
             std::fs::create_dir_all(&dir).map_err(|e| fail(&dir, &e))?;
         }
         Ok(())
     }
-}
 
-/// A member's profile (PW-6).
-fn profile(folder: &Path, member: &str) -> PathBuf {
-    folder.join("projects").join(format!("{member}.md"))
+    fn write_item(&self, folder: &Path, item: &leon_domain::Item) -> Result<(), PortError> {
+        crate::known::write_item(folder, item)
+    }
 }
 
 /// The `AGENTS.md` a new Project workspace starts with: what the folder is
@@ -251,7 +247,7 @@ mod tests {
     use std::path::Path;
 
     use leon_core::ports::WorkspaceFiles;
-    use leon_domain::{KNOWN_FOLDERS, Member};
+    use leon_domain::{ItemKind, Member};
 
     use super::{WorkspaceToml, parse_workspace, workspace_file, write_members};
 
@@ -360,8 +356,8 @@ mod tests {
             std::fs::read_to_string(folder.join("AGENTS.md")).unwrap(),
             "mine"
         );
-        for known in KNOWN_FOLDERS {
-            assert!(folder.join(known).is_dir(), "{known}");
+        for kind in ItemKind::ALL {
+            assert!(folder.join(kind.folder()).is_dir(), "{kind:?}");
         }
         let read = WorkspaceToml.read(&folder).unwrap().unwrap();
         assert_eq!((read.name.as_str(), read.members.len()), ("League", 0));
@@ -370,12 +366,14 @@ mod tests {
         // of this machine, the profile is seen.
         let members = [member("api", Some("gitlab.com/acme/api"), Some("svc"))];
         WorkspaceToml.write_members(&folder, &members).unwrap();
-        std::fs::write(folder.join("projects/api.md"), "API").unwrap();
+        std::fs::write(
+            folder.join("projects/api.md"),
+            "---\nkind: profile\n---\nAPI\n",
+        )
+        .unwrap();
         let read = WorkspaceToml.read(&folder).unwrap().unwrap();
-        assert_eq!(
-            (read.members.as_slice(), read.profiles.as_slice()),
-            (&members[..], &["api".to_owned()][..])
-        );
+        assert_eq!(read.members, members);
+        assert!(read.profile("api").is_some());
         let text = std::fs::read_to_string(workspace_file(&folder)).unwrap();
         let here = dir.path().to_string_lossy();
         assert!(!text.contains(here.as_ref()), "{text}");

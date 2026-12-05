@@ -101,7 +101,7 @@ Ports and adapters: dependencies point inward, to the core and the domain.
 |---|---|---|---|
 | 1 | `leon-domain` | Pure types and rules: ids, projects, settings; later conversation state, events, status/unread rules, PR badge, fold matching | nothing internal |
 | 2 | `leon-core` | Owns state, publishes snapshots, defines the ports (traits); later starts/resumes conversations and routes events. Also what every adapter shares with Leon's own processes: `ipc` (their local connections), `programs` (finding and starting a program) and `files` (`write_atomic`: a file written whole, through a temporary file then one rename) | domain |
-| 3 | adapters: `leon-config` (TOML → settings; writes the user's file for Settings: `ConfigFile`; a Project workspace's shared file: `WorkspaceFiles`), `leon-store` (SQLite: `Storage`), `leon-backends` (Claude Code stream-json; Codex app-server and ACP for Copilot CLI through one JSON-RPC runner: `Backends`), `leon-catalog` (agent files: `Catalog`), `leon-git` (`git` command: `Git`), `leon-github` (`gh` command: `GitHub`), `leon-app-tools` (MCP server for agents: `AppTools`, tool calls sent to the core as `AppToolRequest`s) | Implement one port each against the outside world | domain, core; never another adapter |
+| 3 | adapters: `leon-config` (TOML → settings; writes the user's file for Settings: `ConfigFile`; a Project workspace's shared file and what it knows: `WorkspaceFiles`), `leon-store` (SQLite: `Storage`), `leon-backends` (Claude Code stream-json; Codex app-server and ACP for Copilot CLI through one JSON-RPC runner: `Backends`), `leon-catalog` (agent files: `Catalog`), `leon-git` (`git` command: `Git`), `leon-github` (`gh` command: `GitHub`), `leon-app-tools` (MCP server for agents: `AppTools`, tool calls sent to the core as `AppToolRequest`s) | Implement one port each against the outside world | domain, core; never another adapter |
 | 3 | `leon-ui` | Views, input → intents. The only crate that uses GPUI | domain, core |
 | 4 | `leon` (bin) | Builds the adapters, starts the core, starts the UI; Leon's own facts for Doctor (`about.rs`) and updating itself (`update.rs`: `Updater`) | any |
 | — | `xtask` | `cargo xtask ci`, `cargo xtask layers` | no Leon crate |
@@ -416,7 +416,7 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   snapshot on its own (`Snapshot::tools`), `Snapshot::tools_pending` naming
   the CLIs still asked.
 
-## Project workspaces (PW-1 to PW-4, PW-15, D10, I38)
+## Project workspaces (PW-1 to PW-8, PW-15, D10, I38, I40, I42)
 
 - A project is a Project workspace when its folder holds
   `.leon/workspace.toml`: `version = 1`, `name`, then one `[[members]]`
@@ -433,9 +433,52 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   same under https and ssh), `folder` its place inside that repository,
   `/`-separated.
 - Creating one (`Intent::CreateWorkspace`) puts the shared file, a starter
-  `AGENTS.md` and the empty folders of `leon_domain::KNOWN_FOLDERS` in the
+  `AGENTS.md` and the empty folder of each `leon_domain::ItemKind` in the
   folder, keeping what is there, then registers it as a project. No git
   command (D4).
+- What it knows (PW-5, I40) is one Markdown file per item, a
+  `leon_domain::Item`, in its kind's folder at the root: `projects/`
+  (profiles, `projects/<member>.md`), `lessons/`, `decisions/`,
+  `features/`, `records/`; the others named by `leon_domain::item_file`,
+  `<date>-<title as lowercase words joined by ->.md`, cut at 60
+  characters. A header (`kind`, `about`, `date`, `source`, `status`; other
+  fields kept in their order and written back), the line that says it all,
+  then the detail. The header is read by `leon_domain::frontmatter`, the
+  reader of agent files' headers (EXT-4, moved there from `leon-catalog`,
+  which uses it too). The files are version 1 of the Project workspace,
+  the shared file's `version`. `WorkspaceFiles::read` reads them with the
+  shared file (`leon-config/src/known.rs`): a file that cannot be read (no
+  header, an unknown kind, a kind in another kind's folder, no line) is
+  left out and named in `ProjectWorkspace::unreadable`, the core flashing
+  each one once; `WorkspaceFiles::write_item` writes one whole
+  (`files::write_atomic`), only as a file of its kind's folder. The core
+  reads a Project workspace again whenever a turn of one of its
+  conversations ends (`Core::reread_workspace_of`), since agents write
+  these files.
+- A member's profile (PW-6, I40, I46) is `leon_domain::Profile`, read from
+  and written into its item: the line says what the member is, then the
+  summary's `Called:`, `Owns:`, `Uses:` lines, then `## ` sections
+  (`leon_domain::Section`: Where things are, Contracts, Uses, Build and
+  test, Runs, Guides, Learned); other lines and sections are kept.
+- The baseline (PW-7, PW-8, I42): `Intent::Baseline` with
+  `leon_core::Baseline` (`Import`, or `Discover` of every member on this
+  machine or of one) starts an ordinary flow in the Project workspace's
+  folder (`Core::new_flow`), on the user's defaults for a new conversation
+  (no agent file), its first message one of the prompts Leon ships
+  (`crates/leon-core/src/baseline/`: `import.md`, `discover.md`, and
+  `keep.md`, how agents write the files themselves, the place `remember`
+  takes in a later step), the members, their folders here and the profile's
+  shape (from `Section`) filled in. Discover's first agent starts one agent
+  per member with `start_agent`, ten at a time. Nothing starts it but the
+  intent. `leon_core::announce` says beforehand how many agents run, on
+  which CLI and model; the page shows it.
+- A profile's age (PW-15): for each member bound here with a dated
+  profile, `Git::commits_since` (`git rev-list --count
+  --since=<date>T23:59:59 HEAD -- .` in the member's folder: a date alone
+  is read at the current time of day, git 2.55, run 2026-12-05), one call
+  per member in a job after the Project workspaces or the members change,
+  into `Snapshot::profile_ages`; an older reading landing late is dropped.
+  None without git.
 - Which folder a member is on this machine is a `leon_domain::Binding`,
   SQLite `member_folders` (store migration 26), loaded at start. The core
   (`crates/leon-core/src/workspaces.rs`) reads each project's shared file
@@ -450,10 +493,13 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   folder in it.
 - The page (PW-15, PW-4) is `Screen::ProjectWorkspace`, a place of NAV-12:
   its view-model, `leon_ui::workspace_page::page`, is built from the
-  snapshot's `workspaces` and `bindings` (the first steps, each member with
-  its folder here or none, the projects that can join), and later steps add
-  fields to it; `members_view.rs` draws the members, their parts edited in
-  place, and the members' folders drawer. "+ Add project" opens a menu:
+  snapshot's `workspaces`, `bindings` and `profile_ages` (the first steps,
+  each member with its folder here or none, its profile's summary and age,
+  `members_view::profile_parts`, the projects that can join), and later
+  steps add fields to it; `members_view.rs` draws the members, their parts
+  edited in place, and the members' folders drawer; `baseline_view.rs` the
+  baseline's actions and the card that says what will run before
+  "Start". "+ Add project" opens a menu:
   adding a folder, or creating a Project workspace in a folder the system's
   picker gives (it can create one), whose page opens once the core has
   read it.

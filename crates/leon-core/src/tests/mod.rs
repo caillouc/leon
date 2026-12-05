@@ -2,6 +2,7 @@
 
 mod agents;
 mod archive;
+mod baseline;
 mod editor;
 mod folders;
 mod held;

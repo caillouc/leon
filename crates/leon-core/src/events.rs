@@ -93,6 +93,8 @@ pub(crate) fn apply(core: &mut Core, id: ConversationId, event: BackendEvent) {
                 );
             }
             core.finish_turn(id, usage, None);
+            // Its agents may have written what a Project workspace knows.
+            core.reread_workspace_of(id);
         }
         BackendEvent::Failed(text) => {
             if let Some(s) = core.state_mut().conversations.get_mut(&id) {

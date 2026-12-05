@@ -273,11 +273,12 @@ pub trait ConfigFile: Send + Sync + 'static {
     fn save(&self, settings: &leon_domain::Settings) -> Result<(), PortError>;
 }
 
-/// A Project workspace's own files in its folder (PW-1, PW-2, PW-4). Calls
-/// may block.
+/// A Project workspace's own files in its folder (PW-1, PW-2, PW-4, PW-5).
+/// Calls may block.
 pub trait WorkspaceFiles: Send + Sync + 'static {
     /// The Project workspace in `folder`: `None` without a shared file (an
-    /// ordinary project), else it, or why it cannot be read (a file from a
+    /// ordinary project), else it with what it knows (each file it cannot
+    /// read named in `unreadable`), or why it cannot be read (a file from a
     /// newer Leon, or one it cannot read).
     fn read(&self, folder: &Path) -> Option<Result<leon_domain::ProjectWorkspace, String>>;
     /// Writes `members` into the shared file, keeping the rest of it.
@@ -290,6 +291,9 @@ pub trait WorkspaceFiles: Send + Sync + 'static {
     /// empty folders of what is known (PW-5) in `folder`; what is there
     /// already stays.
     fn create(&self, folder: &Path, name: &str) -> Result<(), PortError>;
+    /// Writes `item` whole at its file in `folder`, which must be in its
+    /// kind's folder (PW-5).
+    fn write_item(&self, folder: &Path, item: &leon_domain::Item) -> Result<(), PortError>;
 }
 
 /// Where agent definitions come from (EXT-1, P3).
@@ -690,6 +694,10 @@ pub trait Git: Send + Sync + 'static {
     /// holding `path`, a file or a folder that may be gone (deleted);
     /// `None` outside a repository (CTX-2).
     fn working_tree(&self, path: &Path) -> Option<PathBuf>;
+    /// How many commits of `HEAD` changed something in `dir` after day
+    /// `day` ended, in local time (a profile's age, PW-15); `None` outside
+    /// a repository or before its first commit.
+    fn commits_since(&self, dir: &Path, day: leon_domain::Day) -> Option<u32>;
 }
 
 /// Talks to GitHub with the user's own login (P7). Calls may block.

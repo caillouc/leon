@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use leon_core::ports::{SkillFile, SlashCommand};
 
-use crate::frontmatter::split;
+use crate::split;
 
 /// CLI-specific skill folders, read for the `/` list only.
 const CLI_SKILL_FOLDERS: [&str; 2] = [".claude/skills", ".github/skills"];

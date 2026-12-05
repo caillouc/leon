@@ -128,6 +128,13 @@ impl Git for GitCli {
         (!root.is_empty()).then(|| PathBuf::from(root))
     }
 
+    fn commits_since(&self, dir: &Path, day: leon_domain::Day) -> Option<u32> {
+        // A day alone would be read at the current time of day.
+        let since = format!("--since={day}T23:59:59");
+        let args = ["rev-list", "--count", &since, "HEAD", "--", "."];
+        git_line((self.path)(), dir, &args).ok()?.parse().ok()
+    }
+
     fn changes(&self, dir: &Path) -> Result<Vec<FileDiff>, PortError> {
         changes((self.path)(), dir).map_err(|e| PortError::new("reading git changes", e))
     }
@@ -237,6 +244,74 @@ mod remote_tests {
         for (url, expected) in cases {
             assert_eq!(github_repo_of(url).as_deref(), expected, "{url}");
         }
+    }
+}
+
+#[cfg(test)]
+mod commits_tests {
+    use std::path::Path;
+    use std::process::Command;
+
+    use leon_core::ports::Git;
+    use leon_domain::Day;
+
+    use super::GitCli;
+
+    /// Commits `file` in `repo`, dated `date` (committer's local time).
+    fn commit(repo: &Path, file: &str, date: &str) {
+        let path = repo.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, date).unwrap();
+        for args in [
+            vec!["add", "--all"],
+            vec![
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.com",
+                "commit",
+                "--quiet",
+                "--message",
+                date,
+            ],
+        ] {
+            let ok = Command::new("git")
+                .args(&args)
+                .current_dir(repo)
+                .env("GIT_COMMITTER_DATE", date)
+                .env("GIT_AUTHOR_DATE", date)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "git {args:?}");
+        }
+    }
+
+    /// Counted from the end of the profile's day, in the member's folder
+    /// only (git 2.55, run 2026-12-05).
+    #[test]
+    fn commits_since_a_day_count_in_the_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        assert!(
+            Command::new("git")
+                .args(["init", "--quiet"])
+                .current_dir(repo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let git = GitCli::default();
+        let day = Day::parse("2026-12-04").unwrap();
+        assert_eq!(git.commits_since(repo, day), None, "no commit yet");
+        commit(repo, "worker/a", "2026-12-03T10:00:00");
+        commit(repo, "worker/a", "2026-12-04T18:00:00");
+        commit(repo, "worker/a", "2026-12-05T08:00:00");
+        commit(repo, "api/b", "2026-12-06T08:00:00");
+        assert_eq!(git.commits_since(&repo.join("worker"), day), Some(1));
+        assert_eq!(git.commits_since(repo, day), Some(2));
+        let outside = tempfile::tempdir().unwrap();
+        assert_eq!(git.commits_since(outside.path(), day), None);
     }
 }
 

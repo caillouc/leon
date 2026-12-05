@@ -14,6 +14,9 @@ pub enum Intent {
     CreateWorkspace(PathBuf),
     /// Change the members of a Project workspace, or their folders here.
     Member(ProjectId, MemberChange),
+    /// Start a Project workspace's baseline: a flow in its folder (PW-7,
+    /// PW-8).
+    Baseline(ProjectId, crate::Baseline),
     /// Remove a project from Leon with its flows; the folder stays.
     RemoveProject(ProjectId),
     /// Put the stats of every flow of a project on the clipboard (USE-2).

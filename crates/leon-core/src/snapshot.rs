@@ -109,6 +109,10 @@ pub struct Snapshot {
     /// Which folder each member of a Project workspace is on this machine
     /// (PW-3); a member without one is not on this machine.
     pub bindings: Arc<Vec<leon_domain::Binding>>,
+    /// How many commits each member got since its profile was written, by
+    /// Project workspace and member (PW-15): none without git, a profile,
+    /// its date or the member's folder here.
+    pub profile_ages: Arc<HashMap<(ProjectId, String), u32>>,
     /// Desktop notifications to show (NOTIF-1), oldest first. Each has a
     /// unique id so the UI shows it once.
     pub notifications: Arc<Vec<Notification>>,

@@ -194,6 +194,19 @@ pub struct ConversationDefaults {
     pub permission: String,
 }
 
+impl ConversationDefaults {
+    /// A new conversation's settings, with no agent: the CLI's own.
+    pub fn settings(&self) -> crate::ConversationSettings {
+        crate::ConversationSettings {
+            backend: self.backend,
+            agent: None,
+            model: self.model.clone(),
+            effort: self.effort.clone(),
+            permission: self.permission.clone(),
+        }
+    }
+}
+
 impl Default for ConversationDefaults {
     fn default() -> Self {
         Self {

@@ -1,12 +1,14 @@
 //! A Project workspace's page (PW-15, PW-4), in the main pane, a place of
 //! NAV-12 like To do: its first steps until every member has a profile,
 //! then its members (`members_view`), each with its folder here or "not
-//! on this machine"; the members' folders drawer binds them (PW-3).
+//! on this machine", its profile's summary and age; the members' folders
+//! drawer binds them (PW-3); Import and Discover start the baseline
+//! (`baseline_view`, PW-7, PW-8).
 
 use std::path::{Path, PathBuf};
 
-use gpui::{AnyElement, Context, FontWeight, IntoElement, div, prelude::*};
-use leon_core::{Intent, MemberChange, Snapshot};
+use gpui::{AnyElement, Context, FontWeight, IntoElement, SharedString, div, prelude::*};
+use leon_core::{Baseline, Intent, MemberChange, Snapshot};
 use leon_domain::{Member, ProjectId};
 
 use crate::icons::{Icon, icon};
@@ -15,9 +17,8 @@ use crate::theme::{self, rem};
 use crate::widgets::{centered, empty, pane_header, text_action};
 use crate::workspace::Workspace;
 
-/// What the page shows. Later steps add beside these: each member's
-/// summary and profile's age, Import and Discover on the baseline, what is
-/// known, the work in progress and the numbers.
+/// What the page shows. Later steps add beside these: what is known, the
+/// work in progress and the numbers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Page {
     /// Its name, else its project's.
@@ -47,6 +48,10 @@ pub(crate) struct MemberRow {
     pub member: Member,
     /// Its folder here; `None`: not on this machine.
     pub folder: Option<PathBuf>,
+    /// Its profile's summary, line by line; empty without a profile.
+    pub summary: Vec<String>,
+    /// Its profile's age, when git told it (PW-15).
+    pub age: Option<String>,
 }
 
 /// The page of Project workspace `id`; `None` when it is none.
@@ -56,21 +61,23 @@ pub(crate) fn page(snapshot: &Snapshot, id: ProjectId) -> Option<Page> {
     let members: Vec<MemberRow> = w
         .members
         .iter()
-        .map(|m| MemberRow {
-            member: m.clone(),
-            folder: snapshot
-                .bindings
-                .iter()
-                .find(|b| b.workspace == id && b.member == m.name)
-                .map(|b| b.folder.clone()),
+        .map(|m| {
+            let (summary, age) =
+                crate::members_view::profile_parts(w, &snapshot.profile_ages, id, &m.name);
+            MemberRow {
+                member: m.clone(),
+                folder: snapshot
+                    .bindings
+                    .iter()
+                    .find(|b| b.workspace == id && b.member == m.name)
+                    .map(|b| b.folder.clone()),
+                summary,
+                age,
+            }
         })
         .collect();
     let total = members.len();
-    let written = w
-        .members
-        .iter()
-        .filter(|m| w.profiles.contains(&m.name))
-        .count();
+    let written = members.iter().filter(|m| !m.summary.is_empty()).count();
     let steps = (total == 0 || written < total).then(|| {
         [
             Step {
@@ -90,8 +97,8 @@ pub(crate) fn page(snapshot: &Snapshot, id: ProjectId) -> Option<Page> {
             Step {
                 title: "The baseline",
                 detail: format!(
-                    "Write each member's profile by hand, in projects/<name>.md: \
-                     {written} of {total} written"
+                    "Import what exists, discover the projects, or write each member's \
+                     profile by hand in projects/<name>.md: {written} of {total} written"
                 ),
                 done: false,
             },
@@ -104,13 +111,8 @@ pub(crate) fn page(snapshot: &Snapshot, id: ProjectId) -> Option<Page> {
         .filter(|p| p.id != id && !bound.contains(&p.path.as_path()))
         .map(|p| (p.name.clone(), p.path.clone()))
         .collect();
-    let title = if w.name.trim().is_empty() {
-        project.name.clone()
-    } else {
-        w.name.clone()
-    };
     Some(Page {
-        title,
+        title: w.name_or(&project.name).to_owned(),
         folder: project.path.clone(),
         steps,
         members,
@@ -128,6 +130,8 @@ pub(crate) struct PageState {
     pub folders_of: Option<ProjectId>,
     /// A member's part being edited in place.
     pub editing: Option<crate::members_view::Editing>,
+    /// The baseline the user asked for, said before it starts (PW-8).
+    pub baseline: Option<(ProjectId, Baseline)>,
 }
 
 impl Workspace {
@@ -160,7 +164,12 @@ impl Workspace {
                             .flex()
                             .flex_col()
                             .gap_5()
-                            .children(page.steps.as_ref().map(steps_card))
+                            .children(self.baseline_card(id, cx))
+                            .children(
+                                page.steps
+                                    .as_ref()
+                                    .map(|steps| steps_card(steps, Self::baseline_actions(id, cx))),
+                            )
                             .child(self.members_card(id, &page, cx)),
                     )),
             )
@@ -187,10 +196,13 @@ impl Workspace {
                 },
             )
         });
+        // On the first steps' baseline row while they show.
+        let baseline = page.steps.is_none().then(|| Self::baseline_actions(id, cx));
         let actions = div()
             .flex()
             .items_center()
             .gap_1()
+            .children(baseline)
             .children(add_project)
             .child(text_action(
                 "workspace-add-folder",
@@ -226,8 +238,9 @@ impl Workspace {
 }
 
 /// The first steps: each done (green check) or to do (muted square), its
-/// title and where it stands.
-fn steps_card(steps: &[Step; 3]) -> AnyElement {
+/// title and where it stands; the baseline's with `baseline`, its actions.
+fn steps_card(steps: &[Step; 3], baseline: AnyElement) -> AnyElement {
+    let mut baseline = Some(baseline);
     let rows = steps
         .iter()
         .enumerate()
@@ -262,7 +275,8 @@ fn steps_card(steps: &[Step; 3]) -> AnyElement {
                                 // The folder is a path.
                                 .when(i == 0, |d| d.font_family(theme::MONO))
                                 .child(step.detail.clone()),
-                        ),
+                        )
+                        .children(if i == 2 { baseline.take() } else { None }),
                 )
                 .into_any_element()
         })
@@ -272,7 +286,11 @@ fn steps_card(steps: &[Step; 3]) -> AnyElement {
 
 /// A card, as the To do page's groups: its title (14 semibold) with
 /// `actions` on its right, then its rows.
-fn card(title: &'static str, actions: Option<AnyElement>, rows: Vec<AnyElement>) -> AnyElement {
+pub(crate) fn card(
+    title: impl Into<SharedString>,
+    actions: Option<AnyElement>,
+    rows: Vec<AnyElement>,
+) -> AnyElement {
     div()
         .rounded_xl()
         .border_1()
@@ -291,7 +309,7 @@ fn card(title: &'static str, actions: Option<AnyElement>, rows: Vec<AnyElement>)
                         .flex_1()
                         .text_size(rem(14.))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(title),
+                        .child(title.into()),
                 )
                 .children(actions),
         )
@@ -316,7 +334,7 @@ mod tests {
     use std::sync::Arc;
 
     use leon_core::Snapshot;
-    use leon_domain::{Binding, Member, Project, ProjectId, ProjectWorkspace};
+    use leon_domain::{Binding, Item, Member, Project, ProjectId, ProjectWorkspace, profile_file};
 
     use super::{MemberRow, page};
 
@@ -346,7 +364,14 @@ mod tests {
         let league = ProjectWorkspace {
             name: String::new(),
             members: members.iter().map(|m| member(m)).collect(),
-            profiles: profiles.iter().map(|&p| p.to_owned()).collect(),
+            items: profiles
+                .iter()
+                .map(|p| {
+                    let text = format!("---\nkind: profile\n---\nWhat {p} is.\n");
+                    Item::parse(&profile_file(p), &text).unwrap()
+                })
+                .collect(),
+            ..ProjectWorkspace::default()
         };
         Snapshot {
             projects: Arc::new(vec![
@@ -392,11 +417,12 @@ mod tests {
         );
     }
 
-    /// Each member with its folder here, or none: not on this machine; the
-    /// projects to add leave out this one and those bound already.
+    /// Each member with its folder here, or none: not on this machine, and
+    /// its profile's summary; the projects to add leave out this one and
+    /// those bound already.
     #[test]
     fn members_show_their_folder_here() {
-        let page = page(&snapshot(&["atlas", "stats"], &[]), ProjectId(1)).unwrap();
+        let page = page(&snapshot(&["atlas", "stats"], &["atlas"]), ProjectId(1)).unwrap();
         assert_eq!(page.title, "league");
         assert_eq!(
             page.members,
@@ -404,10 +430,14 @@ mod tests {
                 MemberRow {
                     member: member("atlas"),
                     folder: Some("/src/api".into()),
+                    summary: vec!["What atlas is.".into()],
+                    age: None,
                 },
                 MemberRow {
                     member: member("stats"),
                     folder: None,
+                    summary: Vec::new(),
+                    age: None,
                 },
             ]
         );

@@ -57,6 +57,14 @@ impl Day {
     }
 }
 
+impl std::fmt::Display for Day {
+    /// `YYYY-MM-DD`.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (year, month, day) = self.ymd();
+        write!(f, "{year:04}-{month:02}-{day:02}")
+    }
+}
+
 /// Unix milliseconds of an RFC 3339 timestamp, in UTC (`Z`) or with an
 /// offset (`+01:00`); fractions of a second are dropped. `None` when it is
 /// not one.
