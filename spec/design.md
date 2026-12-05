@@ -41,7 +41,11 @@ maintainer first.
   Doctor, Connectors, the GitHub lists, the To do page, a new flow) leaves it
   out, and a flow shows it again as it was. Its tabs at the header's height (48), the close
   button at their right. Info is the whole flow's: PR rows under a
-  "Pull requests" section label, then issue rows under "Issues", no box;
+  "Pull requests" section label ("Merge requests" on GitLab, both words
+  when the flow has both: `host_words`), a folder's branch without one
+  last in that group (`gh_rows::branch_row`: the row's look, the branch
+  icon faint, the branch as title, its repository and CI indicator under
+  it, no click; HOST-5), then issue rows under "Issues", no box;
   each group's merge rail first, when agents marked an order in it. On Changes and Branch, one line (36) under the tabs names
   the worktree they show, as Zed's two pickers — folder icon, the
   repository (a title picker when the flow works in several), its worktree
@@ -181,7 +185,7 @@ Use these; do not restyle them in place.
 | Key hint | `widgets::with_key` | a button's shortcut after its label at 60 % opacity, in the label's colour, gap 4: "Send ↵", "Queue ↵", "Start ↵", "Stop esc", "Send review ↵" (QUAL-6); keys as `keys::label` writes them (⌘⇧O; ↵ for Enter, esc for Escape) |
 | Drag to reorder | `on_drag` / `on_drop`, `widgets::moved` | Projects: the project's line, folded, lifted (accent border, `surface`, shadow, closed hand), follows the mouse up and down only, in the pane's column, tilting with its speed about where the hand holds it (at most 4°, the far end lagging: `/` going down, `\` going up), rocking back level through the other way when the mouse stops (`drag_line.rs`: GPUI turns no box holding text, so the line is drawn in 2 px upright strips, each moved up or down); its place in the list stays empty from the drag's start and moves as it passes the others: it goes before the one under the mouse on that one's upper half, after it on its lower half (never by where that one shows, so the order holds still as the list makes room); a drop anywhere in the pane keeps that order. To do page groups: the same, by their header, the line as wide as the group (its project's mark, title, open count). CLI order: a lifted copy follows (accent border, `surface`, shadow, closed hand), the box under it is tinted `accent_soft`, a drop gives it that place |
 | Button under way | `Workspace::act` + `snapshot.acting` | the same button, its label in "…ing" ("Posting…"), at 60 % opacity, a second click ignored, until the action's notice |
-| Drawer header button | `header_button` (gh_detail) | icon + label, quiet until hovered. A PR's header, right to left: Open on GitHub, Copy link, Files changed, always there from the first frame; then its actions (draft, merge…), which come with its details, on their left, so nothing moves under the mouse when they appear |
+| Drawer header button | `header_button` (gh_detail) | icon + label, quiet until hovered. A PR's header, right to left: Open on GitHub ("Open on GitLab" for a merge request), Copy link, Files changed, always there from the first frame; then its actions (draft, merge…), which come with its details, on their left, so nothing moves under the mouse when they appear |
 | Small text action | `widgets::text_action` | 11.5, muted, hover `surface_2` and `fg` ("+ Add project", "Remove", "Open in Zed" at the end of a diff's file header, "Mark as unread" at the right of a flow's title bar, hidden when already unread) |
 | Segmented choice | `widgets::segmented` | options side by side, chosen one `accent_soft` |
 | Section label | `widgets::label` | 10.5 uppercase faint |
@@ -198,7 +202,7 @@ Use these; do not restyle them in place.
 | Page column | `widgets::centered` | see Layout |
 | Drawer | `drawer::drawer` | see Layout; each drawer has its own id |
 | Card | Doctor cards only: `rounded_xl`, `panel`, header row with icon + 14 semibold title. Lists (Info, the GitHub lists, the left pane) are plain rows and sections, never boxed | |
-| PR and issue row | `gh_rows::pr_row`, `Workspace::issue_row` | the one look of a PR or an issue in every list (GitHub lists, Info, hover list): icon 16 in its state's colour (an issue's board column's), title medium, `#number` faint at the line's end (no state word, no age); under it a 12 muted line: repository, branch → base, lines, the CI indicator (one, in its state's colour: ✓ "Checks passing", □ "3/13 done", ✗ and the failing jobs' names, each opening its run, ⧄ "Checks skipped"), conflicts, labels. Folded (a merged or closed PR in Info): that first line alone, muted. In the GitHub lists, an issue's details line ends with "Open flow" (the row link) when a flow was started for it, and "Start flow" (a button) floats over the row's right end on hover, always; its drawer's header has both. No card, no colour bar |
+| PR and issue row | `gh_rows::pr_row`, `Workspace::issue_row` | the one look of a PR or an issue in every list (GitHub lists, Info, hover list): icon 16 in its state's colour (an issue's board column's), title medium, `#number` faint at the line's end (`!number` for a GitLab merge request) (no state word, no age); under it a 12 muted line: repository, branch → base, lines, the CI indicator (one, in its state's colour: ✓ "Checks passing", □ "3/13 done", ✗ and the failing jobs' names, each opening its run, ⧄ "Checks skipped"), conflicts, labels. Folded (a merged or closed PR in Info): that first line alone, muted. In the GitHub lists, an issue's details line ends with "Open flow" (the row link) when a flow was started for it, and "Start flow" (a button) floats over the row's right end on hover, always; its drawer's header has both. No card, no colour bar |
 | Pill | `attention_pill`, labels | radius full, colour at 18 %, 10.5 semibold |
 | Chip | CLI, model, counts | `surface_2`, radius 4, 10.5–11 muted |
 | Message box | `composer::message_box` | `surface`, `border_strong`, radius 8: the text, then a row of inline pickers and the action (Send, Stop, Start) kept right; the same in a conversation and a start page. A long paste is a "Pasted text · N lines" token, an image a "[Image #N]" token (no thumbnail), both as the text box draws its tokens; files dragged over it turn its border `accent` |
@@ -307,3 +311,11 @@ Only what shows work going on moves:
   "34 %", "125 %". No time since ("15h ago", "checked 5m ago"): only how
   long something running has run, and when a limit resets.
 - Numbers of lines as GitHub: "+52 −12", green and red.
+- Each host's own words (I49): "pull request" and `#12` on GitHub, "merge
+  request" and `!12` on GitLab; a screen showing both names both ("My open
+  pull requests and merge requests"; the left pane's section "GitHub and
+  GitLab"). A merge request's actions are "Approve" (a `button`, "Approving…"
+  under way) beside draft or ready, where a pull request has "Request
+  Copilot review"; who approved it ends its header's line ("· approved by
+  …", GL-2). A GitLab issue's milestone is a `sprints::chip` after its
+  sprints.
