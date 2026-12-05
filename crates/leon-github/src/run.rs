@@ -51,9 +51,21 @@ pub(crate) fn gh(
     args: &[String],
     dir: Option<&Path>,
 ) -> Result<String, GhError> {
-    let out = command(path, args, dir)
-        .output()
-        .map_err(|e| spawn_error(&e, dir))?;
+    let mut command = command(path, args, dir);
+    let out = match deadline(args) {
+        Some(timeout) => leon_core::programs::output_within(&mut command, timeout),
+        None => leon_core::programs::output(&mut command),
+    }
+    .map_err(|e| match e.kind() {
+        io::ErrorKind::InvalidData => {
+            let name = args.iter().take(2).map(String::as_str).collect::<Vec<_>>();
+            GhError::Failed(format!(
+                "the output of gh {} is too large to show",
+                name.join(" ")
+            ))
+        }
+        _ => spawn_error(&e, dir),
+    })?;
     if out.status.success() {
         return String::from_utf8(out.stdout).map_err(|e| GhError::Failed(e.to_string()));
     }
@@ -61,6 +73,14 @@ pub(crate) fn gh(
         out.status.code(),
         &String::from_utf8_lossy(&out.stderr),
     ))
+}
+
+/// A release download or a clone transfers from the network: the long
+/// deadline. Other commands read or change little: the one-off default
+/// (`None`).
+fn deadline(args: &[String]) -> Option<std::time::Duration> {
+    matches!(args, [a, b, ..] if (a == "release" && b == "download") || (a == "repo" && b == "clone"))
+        .then_some(leon_core::programs::TRANSFER_TIMEOUT)
 }
 
 /// The `gh` command: no prompt, no colour, no update notice, and the
@@ -127,7 +147,22 @@ mod tests {
     use std::io;
     use std::path::Path;
 
-    use super::{GhError, classify, command, spawn_error};
+    use leon_core::programs::TRANSFER_TIMEOUT;
+
+    use super::{GhError, classify, command, deadline, spawn_error};
+
+    /// Leon's download and a clone may take minutes; reads keep the short
+    /// deadline.
+    #[test]
+    fn only_transfers_get_the_long_deadline() {
+        let download = crate::release::download("acme/leon", "0.4.2", "a.dmg", Path::new("/x"));
+        assert_eq!(deadline(&download), Some(TRANSFER_TIMEOUT));
+        let clone = crate::query::clone("acme/api", Path::new("/x"));
+        assert_eq!(deadline(&clone), Some(TRANSFER_TIMEOUT));
+        assert_eq!(deadline(&crate::release::latest("acme/leon")), None);
+        assert_eq!(deadline(&crate::query::comment("acme/api", 1, "hi")), None);
+        assert_eq!(deadline(&crate::query::my_repositories()), None);
+    }
 
     /// Recorded from gh 2.101.0 (2026-11-17).
     #[test]

@@ -237,7 +237,7 @@ pub(crate) fn tinted_chip(text: &str, color: Rgba) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use leon_domain::{Day, Iteration};
+    use leon_domain::{Day, Issue, Iteration};
 
     use super::{dates, in_sprint, sprint_name};
 
@@ -247,6 +247,25 @@ mod tests {
             title: "Sprint 23".into(),
             start: Day::parse(start).unwrap(),
             days,
+        }
+    }
+
+    fn issue(iterations: Vec<Iteration>) -> Issue {
+        Issue {
+            repo: "org/project".into(),
+            number: 1,
+            title: "Issue".into(),
+            url: String::new(),
+            closed: false,
+            labels: vec![],
+            updated_at: 0,
+            status: None,
+            priority: None,
+            milestone: None,
+            iterations,
+            assignees: vec![],
+            body: String::new(),
+            comments: vec![],
         }
     }
 
@@ -302,5 +321,17 @@ mod tests {
             assert_eq!(in_sprint(&issue, Some(&shown)), expected, "{}", issue.repo);
             assert!(in_sprint(&issue, None));
         }
+    }
+
+    #[test]
+    fn an_issue_matches_the_selected_sprint_or_everything() {
+        let selected = ("Sprint".to_owned(), "Sprint 23".to_owned());
+        let issue = issue(vec![sprint("2026-11-09", 12)]);
+        assert!(in_sprint(&issue, None));
+        assert!(in_sprint(&issue, Some(&selected)));
+        assert!(!in_sprint(
+            &issue,
+            Some(&("Sprint".to_owned(), "Sprint 24".to_owned()))
+        ));
     }
 }

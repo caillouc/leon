@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use leon_core::ports::{Editors, PortError, SearchPath};
-use leon_core::programs::{find, hide_console, runnable};
+use leon_core::programs::{hide_console, resolve, runnable};
 use leon_domain::Editor;
 
 /// [`Editors`] on this machine, looked up with the `PATH` that `path` gives.
@@ -29,14 +29,10 @@ impl LocalEditors {
 
     /// The editor's command-line tool, if installed.
     fn program(&self, editor: Editor) -> Option<PathBuf> {
-        let search = (self.path)()
-            .cloned()
-            .or_else(|| std::env::var_os("PATH"))
-            .unwrap_or_default();
         let (names, apps) = places(editor);
         names
             .iter()
-            .find_map(|name| find(&search, name))
+            .find_map(|name| resolve((self.path)(), name))
             .or_else(|| {
                 cfg!(target_os = "macos")
                     .then(|| apps.iter().map(PathBuf::from).find(|p| runnable(p)))

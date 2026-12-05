@@ -222,7 +222,10 @@ fn usage(usage: &Value) -> Option<Usage> {
 
 #[cfg(test)]
 mod tests {
-    use super::{OpenTool, describe};
+    use leon_core::ports::BackendEvent;
+    use serde_json::json;
+
+    use super::{OpenTool, Turn, describe};
 
     /// A command's title says what it is for; the row shows the command.
     #[test]
@@ -250,5 +253,39 @@ mod tests {
                 (verb, detail, purpose)
             );
         }
+    }
+
+    #[test]
+    fn a_failed_tool_update_closes_the_tool() {
+        let mut turn = Turn::default();
+        assert_eq!(
+            turn.update(&json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "t1",
+                "title": "Run tests",
+                "kind": "execute",
+                "rawInput": { "command": "cargo test" }
+            })),
+            [BackendEvent::Tool {
+                id: "t1".into(),
+                name: "Ran".into(),
+                detail: "cargo test".into(),
+                purpose: Some("Run tests".into()),
+            }]
+        );
+        assert_eq!(
+            turn.update(&json!({
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "t1",
+                "status": "failed",
+                "content": [{ "type": "content", "content": { "type": "text", "text": "compiler error" } }]
+            })),
+            [BackendEvent::ToolDone {
+                id: "t1".into(),
+                output: "compiler error".into(),
+                failed: true,
+            }]
+        );
+        assert!(turn.tool("t1").is_none());
     }
 }

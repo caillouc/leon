@@ -151,7 +151,7 @@ impl Workspace {
             primary(
                 "form-start",
                 "Start",
-                cx.listener(|this, _, window, cx| this.submit_form(window, cx)),
+                cx.listener(|this, _, _, cx| this.submit_form(cx)),
             ),
             self.key_label(leon_domain::Shortcut::Send, cx),
         )
@@ -377,69 +377,104 @@ impl Workspace {
 
     /// Start, or Enter in the form's message: a new flow, or a new
     /// conversation in the flow whose form is shown.
-    pub(crate) fn submit_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.screen {
-            Screen::Flow(id) if self.tabs.get(&id) == Some(&Tab::New) => {
-                self.start_in_flow(id, window, cx);
+    pub(crate) fn submit_form(&mut self, cx: &mut Context<Self>) {
+        if self.pending.is_some() {
+            return;
+        }
+        let content = self.form_text.read(cx).content();
+        let text = crate::message_input::message(&content, &self.put.pasted);
+        if text.is_empty() {
+            return;
+        }
+        let images = crate::attach::images_in(&content, &self.put.images);
+        let settings = self.form.settings.clone();
+        let target = match self.screen {
+            Screen::Flow(flow) if self.tabs.get(&flow) == Some(&Tab::New) => {
+                let Some(working_dir) = self.form_folder(flow) else {
+                    return;
+                };
+                self.core.send(Intent::NewConversation {
+                    flow,
+                    settings,
+                    working_dir,
+                    text,
+                    images,
+                });
+                Some(flow)
             }
-            _ => self.start_flow(window, cx),
-        }
-    }
-
-    /// Starts another conversation in `flow`; its tab opens once it exists.
-    fn start_in_flow(&mut self, flow: FlowId, window: &mut Window, cx: &mut Context<Self>) {
-        let content = self.form_text.read(cx).content();
-        let text = crate::message_input::message(&content, &self.put.pasted);
-        let images = crate::attach::images_in(&content, &self.put.images);
-        let (Some(working_dir), Some(view)) = (self.form_folder(flow), self.snapshot.flow(flow))
-        else {
-            return;
+            _ => {
+                let Some(project) = self
+                    .form
+                    .project
+                    .or_else(|| self.snapshot.projects.first().map(|p| p.id))
+                else {
+                    return;
+                };
+                self.core.send(Intent::NewFlow {
+                    project,
+                    settings,
+                    text,
+                    images,
+                    issue: self.form.issue.clone(),
+                });
+                None
+            }
         };
-        if text.is_empty() {
-            return;
-        }
-        let before = view.conversations.len();
-        self.put = crate::attach::Put::default();
-        self.form.changed = false;
-        self.core.send(Intent::NewConversation {
-            flow,
-            settings: self.form.settings.clone(),
-            working_dir,
-            text,
-            images,
-        });
-        self.form_text
-            .update(cx, |state, cx| state.set_value("", window, cx));
-        self.tabs.insert(flow, Tab::Flow);
-        self.pending_conversation = Some((flow, before));
+        self.pending = Some(crate::drafts::Pending::Form(
+            target,
+            self.form.issue.clone(),
+            content,
+        ));
         cx.notify();
     }
+}
 
-    pub(crate) fn start_flow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let content = self.form_text.read(cx).content();
-        let text = crate::message_input::message(&content, &self.put.pasted);
-        let images = crate::attach::images_in(&content, &self.put.images);
-        let project = self
-            .form
-            .project
-            .or_else(|| self.snapshot.projects.first().map(|p| p.id));
-        let Some(project) = project else { return };
-        if text.is_empty() {
-            return;
-        }
-        self.put = crate::attach::Put::default();
-        self.form.changed = false;
-        self.core.send(Intent::NewFlow {
-            project,
-            settings: self.form.settings.clone(),
-            text,
-            images,
-            issue: self.form.issue.take(),
+#[cfg(all(test, feature = "preview"))]
+mod tests {
+    use std::path::PathBuf;
+
+    use gpui::TestAppContext;
+    use leon_core::Intent;
+    use leon_domain::{Project, ProjectId};
+
+    use crate::message_input::write_in;
+    use crate::workspace::text_of;
+    use crate::workspace_tests::{one_flow, workspace};
+
+    fn with_project() -> leon_core::Snapshot {
+        let mut snapshot = one_flow();
+        snapshot.projects = vec![Project {
+            id: ProjectId(2),
+            name: "project".into(),
+            path: PathBuf::from("project"),
+            collapsed: false,
+        }]
+        .into();
+        snapshot
+    }
+
+    #[gpui::test]
+    fn starting_a_flow_keeps_the_draft_until_storage_confirms(cx: &mut TestAppContext) {
+        let (view, mut core, cx) = workspace(cx, with_project());
+        cx.update(|window, cx| {
+            view.update(cx, |w, cx| {
+                w.prepare_form(Some(ProjectId(2)));
+                write_in(&w.form_text, "start with tests".into(), window, cx);
+                w.submit_form(cx);
+                assert_eq!(
+                    core.intents.try_recv().unwrap(),
+                    Intent::NewFlow {
+                        project: ProjectId(2),
+                        settings: w.form.settings.clone(),
+                        text: "start with tests".into(),
+                        images: vec![],
+                        issue: None,
+                    }
+                );
+                assert_eq!(text_of(&w.form_text, cx), "start with tests");
+                w.submit_form(cx);
+                assert!(core.intents.try_recv().is_err());
+            });
         });
-        self.form_text
-            .update(cx, |state, cx| state.set_value("", window, cx));
-        self.screen = Screen::Nothing;
-        self.pending_open = true;
-        cx.notify();
     }
 }

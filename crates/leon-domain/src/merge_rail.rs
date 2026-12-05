@@ -409,4 +409,23 @@ mod tests {
             assert_eq!(set_after(&start, &link, &needs), expected, "{name}");
         }
     }
+
+    #[test]
+    fn a_saved_cycle_still_produces_a_stable_rail_order() {
+        let links = [pr(1), pr(2)];
+        let marks = [mark(&pr(1), &pr(2)), mark(&pr(2), &pr(1))];
+        let rail = merge_rail(GhKind::PullRequest, &links, &marks, |_| false).unwrap();
+        assert_eq!(
+            rail.steps
+                .iter()
+                .map(|step| step.item.number)
+                .collect::<Vec<_>>(),
+            [1, 2]
+        );
+        assert!(
+            rail.steps
+                .iter()
+                .all(|step| step.state == RailState::Waiting)
+        );
+    }
 }

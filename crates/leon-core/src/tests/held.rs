@@ -383,3 +383,33 @@ async fn unread_marks_survive_a_restart() {
     assert!(s.flows[0].flow.unread, "viewing the Flow tab reads nothing");
     assert!(storage.list_flows().unwrap()[0].unread);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_conversation_read_keeps_live_holders_and_shows_error() {
+    let storage = Arc::new(FakeStorage {
+        fail_list: true,
+        ..FakeStorage::default()
+    });
+    storage
+        .add_project("api", Path::new("/code/api"), 0)
+        .unwrap();
+    let id = recorded(&storage);
+    let backends = Arc::new(FakeBackends::default());
+    backends.held.lock().unwrap().push((id, true));
+    let core = start(
+        &tokio::runtime::Handle::current(),
+        ports(storage, Arc::clone(&backends) as Arc<dyn Backends>),
+        Settings::default(),
+    );
+    let snapshot = until(&core, "startup error", |s| {
+        s.loaded
+            && s.flash
+                .as_ref()
+                .is_some_and(|(_, text)| text.contains("listing conversations"))
+    })
+    .await;
+    assert!(snapshot.conversations.is_empty());
+    assert!(snapshot.flows.is_empty());
+    assert!(snapshot.projects.is_empty());
+    assert!(backends.discarded.lock().unwrap().is_empty());
+}

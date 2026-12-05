@@ -73,4 +73,20 @@ mod tests {
         let empty = tempfile::tempdir().unwrap();
         assert_eq!(read(empty.path()).mcp_servers, Vec::new());
     }
+
+    #[test]
+    fn malformed_mcp_json_is_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".mcp.json"), "{ not json").unwrap();
+
+        assert_eq!(read(dir.path()).mcp_servers, []);
+    }
+
+    #[test]
+    fn a_non_object_server_list_is_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".mcp.json"), r#"{"mcpServers": []}"#).unwrap();
+
+        assert_eq!(read(dir.path()).mcp_servers, []);
+    }
 }

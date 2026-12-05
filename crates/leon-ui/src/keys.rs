@@ -264,7 +264,7 @@ impl Workspace {
         if custom(Shortcut::Send) && focused(&self.composer) {
             self.send_composer(window, cx);
         } else if custom(Shortcut::Send) && focused(&self.form_text) {
-            self.submit_form(window, cx);
+            self.submit_form(cx);
         } else if custom(Shortcut::AddComment) && focused(&self.right.comment) {
             self.save_comment(window, cx);
         } else {
@@ -306,10 +306,10 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use gpui::OperatingSystem::Mac;
+    use gpui::{Keystroke, OperatingSystem::Mac};
     use leon_domain::Shortcut;
 
-    use super::label;
+    use super::{label, pressed};
 
     /// Every default reads; a few labels.
     #[test]
@@ -328,5 +328,13 @@ mod tests {
             assert_eq!(label(key, Mac).as_deref(), Some(shown), "{key}");
         }
         assert_eq!(label("cmd-", Mac), None);
+    }
+
+    #[test]
+    fn pressed_requires_the_same_key_and_modifiers() {
+        let typed = Keystroke::parse_with_os("cmd-enter", Mac).unwrap();
+        assert!(pressed(&typed, "cmd-enter", Mac));
+        assert!(!pressed(&typed, "enter", Mac));
+        assert!(!pressed(&typed, "cmd-shift-enter", Mac));
     }
 }

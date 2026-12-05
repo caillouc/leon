@@ -66,6 +66,28 @@ mod tests {
     use super::counts;
 
     #[test]
+    fn the_first_activity_after_leaving_reports_the_return_only_once() {
+        use leon_core::{Intent, Snapshot, detached};
+
+        let (core, mut channel) = detached(Snapshot::default());
+        let present = super::Present::default();
+        for _ in 0..2 {
+            super::leave(&present, &core);
+            super::arrive(&present, &core);
+            super::arrive(&present, &core);
+            assert_eq!(
+                channel.intents.try_recv().unwrap(),
+                Intent::WindowActive(false)
+            );
+            assert_eq!(
+                channel.intents.try_recv().unwrap(),
+                Intent::WindowActive(true)
+            );
+            assert!(channel.intents.try_recv().is_err());
+        }
+    }
+
+    #[test]
     fn the_click_that_brings_leon_up_is_not_reading() {
         let main = Bounds::new(point(px(300.), px(0.)), size(px(800.), px(700.)));
         let cases = [

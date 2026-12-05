@@ -298,15 +298,55 @@ impl GitHub for GhCli {
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
+    use std::fs;
+    use std::path::Path;
+    use std::process::Command;
     use std::sync::OnceLock;
 
     use leon_core::ports::GitHub;
-    use leon_domain::Health;
+    use leon_domain::{Health, PrState};
+    use tempfile::TempDir;
 
     use super::GhCli;
 
+    static FAKE_PATH: OnceLock<OsString> = OnceLock::new();
+
+    fn fake_search_path() -> Option<&'static OsString> {
+        FAKE_PATH.get()
+    }
+
+    /// Builds a local `gh` executable that only serves the recorded fixtures.
+    fn fake_cli(temp: &TempDir) -> GhCli {
+        let source_file = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/gh/fake.rs");
+        let executable = temp
+            .path()
+            .join(if cfg!(windows) { "gh.exe" } else { "gh" });
+        let status = Command::new("rustc")
+            .args(["--edition", "2024"])
+            .arg(&source_file)
+            .args(["-o"])
+            .arg(&executable)
+            .status()
+            .unwrap();
+        assert!(status.success(), "could not build fake gh");
+        let path = std::env::join_paths([temp.path()]).unwrap();
+        let found = leon_core::programs::find(&path, "gh").unwrap();
+        assert_eq!(
+            found.canonicalize().unwrap(),
+            executable.canonicalize().unwrap()
+        );
+        assert!(
+            FAKE_PATH.set(path).is_ok(),
+            "fake gh path already initialized"
+        );
+        GhCli::new(fake_search_path)
+    }
+
+    // Windows starts a program found on Leon's own `PATH` too, whatever
+    // `PATH` the child gets: gh cannot be hidden this way there.
     /// The GitHub CLI missing is a problem only while a project is on
     /// GitHub (DOCTOR-1).
+    #[cfg(unix)]
     #[test]
     fn without_gh_doctor_says_whether_it_is_needed() {
         #[allow(clippy::unnecessary_wraps, reason = "a `SearchPath`")]
@@ -323,5 +363,73 @@ mod tests {
             section.checks[0].detail,
             "optional: needed only for projects on GitHub"
         );
+    }
+
+    #[test]
+    fn numbered_errors_identify_the_repository_and_number() {
+        let error =
+            super::numbered("reading the pull request", "acme/api", 42)(&"permission denied");
+        assert_eq!(error.context, "reading the pull request");
+        assert_eq!(error.message, "acme/api#42: permission denied");
+    }
+
+    #[test]
+    fn cli_routes_recorded_answers_and_errors() {
+        let temp = tempfile::tempdir().unwrap();
+        let gh = fake_cli(&temp);
+        let folder = temp.path();
+
+        assert_eq!(gh.doctor(true).health(), Health::Ok);
+        assert_eq!(gh.latest_release("acme/leon").unwrap().version, "0.4.2");
+        assert_eq!(
+            gh.pull_request(folder, None, "feature")
+                .unwrap()
+                .unwrap()
+                .state,
+            PrState::Open
+        );
+        assert_eq!(gh.my_issues().unwrap().len(), 4);
+        assert_eq!(gh.my_pull_requests().unwrap().len(), 3);
+        assert_eq!(
+            gh.pull_request_by_number("cli/cli", 15083).unwrap().number,
+            15083
+        );
+        assert_eq!(gh.issue("acme/api", 101).unwrap().number, 101);
+        assert_eq!(gh.pull_request_diff("acme/api", 12).unwrap().len(), 1);
+        let error = gh.pull_request_diff("big/repo", 12).unwrap_err();
+        assert!(error.message.contains("too large to show"), "{error}");
+
+        gh.request_copilot_review("acme/api", 12).unwrap();
+        let pr = leon_domain::GhRef::pull_request("acme/api", 12);
+        gh.comment(&pr, "Looks good").unwrap();
+        gh.reply_to_thread("acme/api", 12, "PRRT_1", "Fixed")
+            .unwrap();
+        gh.resolve_thread("acme/api", 12, "PRRT_1").unwrap();
+        gh.set_draft("acme/api", 12, true).unwrap();
+        gh.set_draft("acme/api", 12, false).unwrap();
+
+        fs::write(temp.path().join("present.dmg"), "fixture").unwrap();
+        assert_eq!(
+            gh.download_release("acme/leon", "0.4.2", "present.dmg", temp.path())
+                .unwrap(),
+            temp.path().join("present.dmg")
+        );
+        let error = gh
+            .download_release("acme/leon", "0.4.2", "missing.dmg", temp.path())
+            .unwrap_err();
+        assert_eq!(error.context, "downloading Leon");
+        assert!(error.message.contains("missing.dmg"), "{error}");
+
+        assert_eq!(gh.pull_request(folder, None, "no-repo").unwrap(), None);
+        let invalid = gh.pull_request(folder, None, "bad-json").unwrap_err();
+        assert_eq!(invalid.context, "reading the pull request");
+        assert!(invalid.message.contains("expected"), "{invalid}");
+
+        let error = gh.request_copilot_review("fail/repo", 12).unwrap_err();
+        assert_eq!(error.context, "requesting a Copilot review");
+        assert!(error.message.contains("fail/repo#12"), "{error}");
+        let error = gh.pull_request_by_number("fail/repo", 12).unwrap_err();
+        assert_eq!(error.context, "reading the pull request");
+        assert!(error.message.contains("fail/repo#12"), "{error}");
     }
 }

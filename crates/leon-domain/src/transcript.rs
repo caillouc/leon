@@ -318,6 +318,51 @@ mod tests {
         }
     }
 
+    #[test]
+    fn figures_count_messages_and_tools_but_not_status_entries() {
+        use super::Entry;
+        let at = |entry| TimedEntry { at: 0, entry };
+        let entries = [
+            at(Entry::User { text: "ask".into() }),
+            at(Entry::Agent {
+                text: "answer".into(),
+            }),
+            at(Entry::FromAgent {
+                from: crate::ConversationId(2),
+                text: "review".into(),
+                answer: false,
+            }),
+            at(Entry::ForYou {
+                from: crate::ConversationId(2),
+                text: "for you".into(),
+            }),
+            at(Entry::Tool {
+                id: "1".into(),
+                name: "Ran".into(),
+                detail: "cargo test".into(),
+                purpose: None,
+                output: Some("ok".into()),
+                failed: false,
+            }),
+            at(Entry::Notice {
+                text: "notice".into(),
+            }),
+            at(Entry::Error {
+                text: "error".into(),
+            }),
+            at(Entry::TurnEnd { usage: None }),
+        ];
+        let mut figures = crate::Figures::default();
+        figures.add(&entries);
+        assert_eq!(
+            (figures.messages, figures.yours, figures.tool_calls),
+            (4, 1, 1)
+        );
+        let mut none = crate::Figures::default();
+        none.add(&[]);
+        assert_eq!((none.messages, none.tool_calls), (0, 0));
+    }
+
     use super::{Entry, RunningTool, TimedEntry, Usage, running_tools};
 
     #[test]

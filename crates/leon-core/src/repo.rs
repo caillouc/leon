@@ -69,6 +69,8 @@ pub(crate) enum Internal {
     LinkedIssue(GhRef, Box<Issue>),
     /// A linked pull request, read (CTX-2).
     LinkedPr(GhRef, Box<PullRequest>),
+    /// A linked item read failed; release its in-flight refresh marker.
+    LinkReadDone(GhRef),
     /// Time to refresh pull request badges.
     Tick,
     /// Between two ticks: time to refresh the flow looked at, if its checks
@@ -262,6 +264,11 @@ impl Core {
 
     /// Re-reads my issues and requests on both hosts at once (HOST-1).
     pub(crate) fn refresh_lists(&mut self) {
+        if self.lists_in_flight {
+            self.lists_dirty = true;
+            return;
+        }
+        self.lists_in_flight = true;
         let hosts = self.hosts();
         let tx = self.internal_tx.clone();
         crate::jobs::spawn(move || {
@@ -271,6 +278,14 @@ impl Core {
             });
             let _ = tx.send(Internal::Lists(lists));
         });
+    }
+
+    fn lists_read_done(&mut self) {
+        self.lists_in_flight = false;
+        if self.lists_dirty {
+            self.lists_dirty = false;
+            self.refresh_lists();
+        }
     }
 
     /// Asks Copilot to review a pull request (GH-5).
@@ -482,7 +497,11 @@ impl Core {
                 main,
                 came,
             } => self.working_tree_found((conversation, seq), flow, dir, (root, main), came),
-            Internal::Lists(read) => self.lists_read(read),
+            Internal::Lists(read) => {
+                self.lists_read(read);
+                self.lists_read_done();
+            }
+            Internal::LinkReadDone(item) => self.link_read_done(item),
             Internal::Done(item, acting, done) => {
                 Arc::make_mut(&mut self.state.acting).remove(&acting);
                 // Approved: shown at once, before GitLab is read again (GL-2).
@@ -544,9 +563,11 @@ impl Core {
                 }
             }
             Internal::LinkedIssue(item, issue) => {
+                self.link_read_done(item.clone());
                 Arc::make_mut(&mut self.state.linked_issues).insert(item, *issue);
             }
             Internal::LinkedPr(item, pr) => {
+                self.link_read_done(item.clone());
                 self.fresh_pr(&pr);
                 Arc::make_mut(&mut self.state.linked_prs).insert(item, *pr);
             }

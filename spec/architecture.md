@@ -7,19 +7,28 @@ How the code is organised. Owned by agents; must follow
 ## Processes
 
 - One app process: UI thread (GPUI, P1), core on tokio (P8), and the app
-  tools' MCP server (P10) listening at `tools.sock` in the data folder (folder
-  mode 0700). A second Leon finding it in use stops.
+  tools' MCP server (P10) listening at `tools.sock` in the data folder (on
+  Unix the folder is set to mode 0700 at each start). The app first takes
+  an exclusive file lock on `instance.lock` in its data folder, before
+  opening SQLite or recovering conversations; a second Leon finding it
+  locked stops. The OS releases the lock when the process exits, even
+  after a crash.
 - Leon's processes reach each other through `leon_core::ipc`, one listener
   per path: on Unix the socket at that path (the 0700 data folder keeps
-  other users out); on Windows the file at that path names the listener's
-  named pipe, a fresh random `\\.\pipe\leon-<128 random bits>` per
-  listener, written whole once the pipe exists (written aside, then moved
-  in place). Connecting reads the file; a missing file, or a pipe gone, is
-  nothing listening, and the next listener writes over it. Local clients
-  only, clients identify themselves but cannot be impersonated, Windows'
-  default pipe security (only the user and administrators can write), no
-  half-close. ⚠️ Pipe names are listable by every account while in use,
-  but a name is never used again, so none can be taken ahead of Leon.
+  other users out; a socket in use refuses a second listener); on Windows
+  the file at that path names the listener's named pipe, a fresh random
+  `\\.\pipe\leon-<128 random bits>` per listener, written whole once the
+  pipe exists (written aside, then moved in place), over whatever the file
+  named before. Connecting reads the file; a missing file, or a pipe gone,
+  is nothing listening. Local clients only, clients identify themselves
+  but cannot be impersonated, Windows' default pipe security (only the
+  user and administrators can write), no half-close. ⚠️ Pipe names are
+  listable by every account while in use, but a name is never used again,
+  so none can be taken ahead of Leon. A file outlives its pipe, though
+  (`tools.sock` after Leon quits, a holder's `sock` after a crash), and
+  another account may then create a pipe of that name: a new listener
+  ignores it, but reconnecting to a crashed holder trusts it (checking the
+  pipe server's owner needs unsafe Windows calls: not decided).
 - Each CLI starts `leon mcp` (the app's own binary) as a stdio MCP server; that
   bridge only pipes bytes between its stdio and the socket, after one line
   naming its conversation (`LEON_SESSION`, `LEON_SOCKET` in its environment)
@@ -42,7 +51,8 @@ How the code is organised. Owned by agents; must follow
   The holder keeps the
   CLI's stdin open, appends its stdout to `out` and stderr to `err`, takes
   the app's lines at `sock` (`>line` to stdin, `!stop`; on Windows a stop
-  ends the CLI's process tree, `taskkill /PID <pid> /T /F`, since an npm
+  ends the CLI's process tree, `%SystemRoot%\System32\taskkill.exe /PID
+  <pid> /T /F`, never one found on `PATH`, since an npm
   `.cmd` runs `node` under `cmd.exe`: a `.cmd` CLI's grandchild ended, run
   2026-12-04, `conn::tests::stopping_a_cmd_cli_ends_what_it_started`), and
   writes `exit` once the CLI has ended and its
@@ -85,7 +95,10 @@ How the code is organised. Owned by agents; must follow
   Windows an app gets the user's whole `PATH`: none is read. Programs start
   through `leon_core::programs`: found on that `PATH` (with `PATHEXT` on
   Windows, where npm installs a CLI as a `.cmd` next to a shell script:
-  npm 11.16.0, 2026-12-04), with no console window.
+  npm 11.16.0, 2026-12-04), with no console window. A relative `PATH`
+  folder (`.`, an empty entry) is skipped: the holder runs in the
+  repository. On Windows the path found is kept for the next call; a
+  program not found is looked for again.
 - On Windows a release build is a GUI program (`windows_subsystem`): no
   console opens next to Leon; it logs to `%LOCALAPPDATA%\leon\logs\leon.log`
   (`crates/leon/src/logs.rs`, shown in Doctor), the previous run's moved to
@@ -123,6 +136,19 @@ CLI output ─▶ adapter ─▶ domain Event ─▶ apply(state, event) ─▶ 
 ```
 
 - The core is the only writer of state; the UI reads snapshots.
+- Startup recovery requires a complete project, flow and conversation list.
+  Each live CLI connection has its own token so a delayed event from a
+  previous connection cannot affect its replacement (CONV-3, CONV-7).
+- SQLite migration 30 records the next flow and conversation IDs in
+  `id_sequences`. Allocation and insertion share a transaction. A deletion
+  after migration 30 never frees an ID for reuse by a later conversation or
+  its files (NAV-8); an ID deleted before it, above the highest one left,
+  can come back once. A database where a build made `id_sequences` as
+  migration 26 keeps it: each next ID is the higher of its own and the
+  rows'.
+- The UI keeps a submitted form or message with attachments until the core
+  confirms it in a snapshot. Queued images are copied before the message
+  is saved and checked again before delivery (CONV-2, CONV-18, CONV-19).
 - `apply(ConversationState, Event) -> ConversationState` is pure (in `leon-domain`);
   status, unread and usage derive from events. Replaying stored events rebuilds
   a conversation.
@@ -376,8 +402,16 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
 - Read off the core's async workers, through `jobs::spawn`: blocking jobs
   (git, `gh`, the doctor) run a few at a time (6), so a burst of them at
   launch or on a tick never runs out of open files (a macOS app gets 256);
-  refreshes of one
-  flow coalesce. Triggers: opening the flow, clicking the
+  overlapping reads of a folder, linked item or a host's lists coalesce.
+  Git, GitHub and GitLab commands have a 30 second deadline (10 minutes
+  for the network transfers: `git fetch` of a base, `gh release download`,
+  and each host's clone, `gh repo clone` and `glab repo clone`) and an
+  8 MiB limit per output stream (`leon_core::programs`). A command
+  past either is stopped with what it started (its process tree on
+  Windows, its process group on Unix) and fails the request without
+  parsing partial output; a diff past the limit says it is too large to
+  show. The Doctor's one-off CLI checks and flow titles run the same way
+  with their own deadline. Triggers: opening the flow, clicking the
   Changes or Branch tab, an agent's edit or command finishing, the turn ending.
   No file watcher yet.
 - The UI renders a diff as one virtualised list of rows (summary, file,
@@ -495,10 +529,11 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   shared with `leon-backends`' `ask`), each adapter's parser finding the
   one-time code and the page in them (`Internal::LoginSaid`,
   `Snapshot::login`), and ends it when its flag is set (checked every
-  100 ms) with what it started (`programs::end`: on Windows
-  `programs::taskkill_tree`, shared with the holder, `ask` and the one-off
-  runner's timeout). The flag is set by `Intent::CancelLogIn`, a new
-  login, or the core being dropped (`login::CancelOnDrop`): Leon quitting
+  100 ms) with what it started (`programs::end`, shared with `ask` and the
+  one-off runner: on Windows `programs::taskkill_tree`, also the holder's,
+  elsewhere its process group when it leads one). The flag is set by
+  `Intent::CancelLogIn`, a new login, or the core being dropped
+  (`login::CancelOnDrop`): Leon quitting
   or restarting for an update ends the CLI and never waits for it. Both
   login commands drop the CLIs' debug variables (`GH_DEBUG`, `DEBUG`,
   `GH_TELEMETRY`; `DEBUG`, `GLAB_DEBUG_HTTP`, `GLAB_DEBUG`), and a failure

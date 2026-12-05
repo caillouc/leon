@@ -218,6 +218,20 @@ const MIGRATIONS: &[&str] = &[
         noted_at INTEGER NOT NULL,
         undone INTEGER NOT NULL DEFAULT 0
     ) STRICT;",
+    // 30: high-water marks keep flow and conversation ids stable after a
+    // delete, including when the database is reopened (NAV-8, CONV-1). A
+    // build that numbered this migration 26 may have made the table
+    // already: its marks stay unless a row is past them.
+    "CREATE TABLE IF NOT EXISTS id_sequences (
+        entity TEXT PRIMARY KEY,
+        next_id INTEGER NOT NULL CHECK (next_id > 0)
+    ) STRICT;
+    INSERT INTO id_sequences (entity, next_id)
+      SELECT 'flow', COALESCE(MAX(id), 0) + 1 FROM flows WHERE true
+      ON CONFLICT (entity) DO UPDATE SET next_id = MAX(next_id, excluded.next_id);
+    INSERT INTO id_sequences (entity, next_id)
+      SELECT 'conversation', COALESCE(MAX(id), 0) + 1 FROM conversations WHERE true
+      ON CONFLICT (entity) DO UPDATE SET next_id = MAX(next_id, excluded.next_id);",
 ];
 
 /// Latest schema version this build knows.
@@ -352,6 +366,60 @@ mod tests {
         let mut conn = Connection::open_in_memory().unwrap();
         run(&mut conn).unwrap();
         assert_eq!(version(&conn).unwrap(), latest());
+    }
+
+    /// Rows saved at migration `found` (by [`MIGRATIONS`] up to there),
+    /// then `extra` run, migrated: each entity's next id.
+    fn next_ids_after(found: u32, extra: &str) -> Vec<(String, i64)> {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        for sql in &MIGRATIONS[..found as usize] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", found).unwrap();
+        conn.execute_batch(
+            "INSERT INTO projects (id, name, path, added_at) VALUES (7, 'api', '/code/api', 0);
+             INSERT INTO flows (id, project_id, title, updated_at) VALUES (41, 7, 'Fix', 0);
+             INSERT INTO conversations (id, flow_id, backend, permission, working_dir)
+               VALUES (83, 41, 'codex', 'auto', '/code/api');",
+        )
+        .unwrap();
+        conn.execute_batch(extra).unwrap();
+        run(&mut conn).unwrap();
+        assert_eq!(version(&conn).unwrap(), latest());
+        conn.prepare("SELECT entity, next_id FROM id_sequences ORDER BY entity")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
+    /// A database at migration 29, the Project workspace's last: ids go on
+    /// after the rows.
+    #[test]
+    fn id_sequences_start_after_existing_rows_when_upgrading() {
+        assert_eq!(
+            next_ids_after(29, ""),
+            [("conversation".into(), 84), ("flow".into(), 42)]
+        );
+    }
+
+    /// A database a build made `id_sequences` in as migration 26: 26 to 29
+    /// still run, and each next id is the higher of its mark (flow 50 was
+    /// deleted) and the rows', so none is used again.
+    #[test]
+    fn id_sequences_made_as_migration_26_keep_their_marks() {
+        let made = "CREATE TABLE id_sequences (
+                entity TEXT PRIMARY KEY,
+                next_id INTEGER NOT NULL CHECK (next_id > 0)
+            ) STRICT;
+            INSERT INTO id_sequences VALUES ('flow', 51), ('conversation', 80);
+            PRAGMA user_version = 26;";
+        assert_eq!(
+            next_ids_after(25, made),
+            [("conversation".into(), 84), ("flow".into(), 51)]
+        );
     }
 
     #[test]

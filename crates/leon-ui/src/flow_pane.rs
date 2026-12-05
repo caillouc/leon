@@ -282,3 +282,83 @@ fn close_tab(
         }))
         .into_any_element()
 }
+
+#[cfg(test)]
+mod tests {
+    use leon_domain::Status;
+
+    use super::Workspace;
+    use crate::test_data::conversation;
+
+    #[test]
+    fn status_line_reports_the_attention_state_and_outliving_subagents() {
+        let mut view = conversation(1, None);
+        for (status, expected) in [
+            (Status::Idle, None),
+            (Status::Running, Some("Working…")),
+            (Status::NeedsInput, Some("Waiting for your answer")),
+            (
+                Status::Error,
+                Some("The last turn failed. Send a message to try again."),
+            ),
+        ] {
+            view.status = status;
+            assert_eq!(Workspace::status_line(&view).as_deref(), expected);
+        }
+        view.status = Status::Idle;
+        view.subagents.started = 3;
+        for (running, expected) in [
+            (1, "Working… · Subagents: 3 started, 1 running"),
+            (0, "Subagents: 3 started, 0 running"),
+        ] {
+            view.subagents.running = running;
+            assert_eq!(Workspace::status_line(&view).as_deref(), Some(expected));
+        }
+    }
+}
+
+#[cfg(all(test, feature = "preview"))]
+mod preview_tests {
+    use std::sync::Arc;
+
+    use gpui::TestAppContext;
+    use leon_domain::{ConversationId, Entry, FlowId};
+
+    use crate::flow_tabs::FlowTabs;
+    use crate::test_data::{conversation, transcript};
+    use crate::workspace_tests::{one_flow, workspace};
+
+    #[gpui::test]
+    fn agent_tabs_keep_opened_tabs_then_conversations_the_user_talked_with(
+        cx: &mut TestAppContext,
+    ) {
+        let flow = FlowId(1);
+        let mut snapshot = one_flow();
+        Arc::make_mut(&mut snapshot.flows)[0]
+            .conversations
+            .extend([ConversationId(4), ConversationId(5)]);
+        let conversations = Arc::make_mut(&mut snapshot.conversations);
+        conversations.insert(ConversationId(4), conversation(4, Some(3)));
+        conversations.insert(ConversationId(5), conversation(5, Some(3)));
+        snapshot.transcripts.insert(
+            ConversationId(4),
+            transcript(vec![Entry::User {
+                text: "please check this".into(),
+            }]),
+        );
+        let (view, _core, cx) = workspace(cx, snapshot);
+        cx.update(|_, cx| {
+            view.update(cx, |w, _| {
+                w.flow_tabs.insert(flow, FlowTabs::default());
+                w.flow_tabs.get_mut(&flow).unwrap().open(ConversationId(5));
+                assert_eq!(
+                    w.agent_tabs(
+                        flow,
+                        &[ConversationId(3), ConversationId(4), ConversationId(5)]
+                    ),
+                    vec![ConversationId(5), ConversationId(3), ConversationId(4)]
+                );
+            });
+        });
+    }
+}

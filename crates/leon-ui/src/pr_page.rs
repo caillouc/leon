@@ -676,3 +676,50 @@ impl Workspace {
             .child(self.comment_box(item, input, cx))
     }
 }
+
+#[cfg(all(test, feature = "preview"))]
+mod tests {
+    use std::collections::HashSet;
+    use std::sync::Arc;
+
+    use gpui::TestAppContext;
+    use leon_core::{Acting, Intent};
+    use leon_domain::{FlowId, GhRef};
+
+    use crate::workspace_tests;
+
+    #[gpui::test]
+    fn a_github_action_is_not_sent_again_while_it_is_under_way(cx: &mut TestAppContext) {
+        let item = GhRef::pull_request("acme/api", 12);
+        let thread = "thread-1".to_owned();
+        let mut snapshot = workspace_tests::one_flow();
+        snapshot.acting = Arc::new(HashSet::from([
+            Acting::Draft(item.clone()),
+            Acting::CopilotReview(item.clone()),
+            Acting::Comment(item.clone()),
+            Acting::Reply(thread.clone()),
+            Acting::Resolve(thread.clone()),
+        ]));
+        let (view, mut core, cx) = workspace_tests::workspace(cx, snapshot);
+        cx.update(|_, cx| {
+            view.update(cx, |w, _| {
+                w.act(Intent::SetDraft(item.clone(), true));
+                w.act(Intent::RequestCopilotReview(item.clone()));
+                w.act(Intent::Comment(item.clone(), "hello".into()));
+                w.act(Intent::ReplyToThread {
+                    pr: item.clone(),
+                    thread: thread.clone(),
+                    body: "answer".into(),
+                    resolve: false,
+                });
+                w.act(Intent::ResolveThread { pr: item, thread });
+                w.act(Intent::View(Some(FlowId(1))));
+            });
+        });
+        assert_eq!(
+            core.intents.try_recv().unwrap(),
+            Intent::View(Some(FlowId(1)))
+        );
+        assert!(core.intents.try_recv().is_err());
+    }
+}

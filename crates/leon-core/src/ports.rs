@@ -162,8 +162,10 @@ pub trait Storage: Send + Sync + 'static {
     fn update_flow(&self, flow: &Flow) -> Result<(), PortError>;
     /// Deletes a flow, its conversations and their transcripts.
     fn delete_flow(&self, id: FlowId) -> Result<(), PortError>;
-    /// Creates an conversation.
+    /// Creates a conversation.
     fn create_conversation(&self, new: &NewConversation) -> Result<Conversation, PortError>;
+    /// Rolls back a new conversation whose first attachments could not be saved.
+    fn delete_conversation(&self, id: ConversationId) -> Result<(), PortError>;
     /// Saves settings, working directory and CLI session id.
     fn update_conversation(&self, conversation: &Conversation) -> Result<(), PortError>;
     /// Appends one transcript entry.

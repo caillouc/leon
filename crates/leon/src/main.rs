@@ -50,6 +50,7 @@ fn app(started: Instant, log: Option<std::path::PathBuf>) -> anyhow::Result<()> 
         .and_then(|c| c.parent())
         .map(|dir| dir.join("mcp.json"));
     let data = data_dir()?;
+    let _instance_lock = instance_lock(&data)?;
     let store = open_store(&data)?;
     let socket = data.join("tools.sock");
     let exe = std::env::current_exe().context("finding Leon's own program")?;
@@ -243,13 +244,38 @@ fn load_settings() -> (Settings, Option<std::path::PathBuf>, Vec<String>) {
 
 /// App data lives in the platform data folder (P9): `~/Library/Application
 /// Support/leon` on macOS, `$XDG_DATA_HOME/leon` on Linux, `%APPDATA%\leon`
-/// on Windows.
+/// on Windows. On Unix only its user may enter it: it holds the sockets.
 fn data_dir() -> anyhow::Result<std::path::PathBuf> {
     let dir = dirs::data_dir()
         .context("no data folder for this user")?
         .join("leon");
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+    #[cfg(unix)]
+    std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .with_context(|| format!("keeping {} to this user", dir.display()))?;
     Ok(dir)
+}
+
+/// Keeps a second instance from recovering the same store and tools. The
+/// file remains after a clean exit; its OS lock does not.
+fn instance_lock(data: &std::path::Path) -> anyhow::Result<std::fs::File> {
+    let path = data.join("instance.lock");
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&path)
+        .with_context(|| format!("opening {}", path.display()))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => {
+            anyhow::bail!("another Leon instance is already running")
+        }
+        Err(std::fs::TryLockError::Error(error)) => {
+            Err(error).with_context(|| format!("locking {}", path.display()))
+        }
+    }
 }
 
 fn open_store(dir: &std::path::Path) -> anyhow::Result<leon_store::Store> {
@@ -259,7 +285,11 @@ fn open_store(dir: &std::path::Path) -> anyhow::Result<leon_store::Store> {
 
 #[cfg(test)]
 mod tests {
-    use super::marked_path;
+    #[cfg(unix)]
+    use std::ffi::OsStr;
+
+    use super::{marked_path, now_ms, open_store};
+    use leon_core::ports::Storage;
 
     #[test]
     fn the_path_is_read_between_marks_whatever_the_shell_prints() {
@@ -275,5 +305,47 @@ mod tests {
         for (out, expected) in cases {
             assert_eq!(marked_path(out).as_deref(), expected, "{out:?}");
         }
+    }
+
+    #[test]
+    fn a_store_is_created_under_the_data_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open_store(dir.path()).unwrap();
+        assert!(dir.path().join("state.db").exists());
+        assert_eq!(store.list_projects().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn timestamps_use_milliseconds_since_the_unix_epoch() {
+        let now = now_ms();
+        let seconds = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        assert!(now.unsigned_abs().div_euclid(1_000).abs_diff(seconds) <= 1);
+    }
+
+    #[test]
+    fn the_instance_lock_is_exclusive_but_reopens_after_exit() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = super::instance_lock(dir.path()).unwrap();
+        assert!(dir.path().join("instance.lock").is_file());
+        assert!(super::instance_lock(dir.path()).is_err());
+        drop(first);
+        assert!(super::instance_lock(dir.path()).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn login_shell_path_is_taken_from_between_the_marks() {
+        let path = super::shell_path(OsStr::new("/bin/sh"), "-c");
+        assert!(path.is_some_and(|path| path.contains("/")));
+        assert_eq!(super::shell_path(OsStr::new("/no/such/shell"), "-c"), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_uses_its_own_path_for_doctor() {
+        assert!(super::login_path().is_none());
     }
 }

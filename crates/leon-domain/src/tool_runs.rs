@@ -251,4 +251,18 @@ mod tests {
             }
         );
     }
+
+    #[test]
+    fn tool_names_with_invalid_server_syntax_stay_whole() {
+        let run = [
+            tool("server.search", Some("ok"), false),
+            tool("server name.search", Some("ok"), false),
+            tool("server.", Some("ok"), false),
+            tool(".search", Some("ok"), false),
+        ];
+        assert_eq!(
+            run_summary(&run).text,
+            "server · server name.search · server. · .search"
+        );
+    }
 }

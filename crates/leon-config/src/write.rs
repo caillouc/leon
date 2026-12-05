@@ -206,6 +206,9 @@ fn set(doc: &mut DocumentMut, section: &str, key: &str, item: Option<Item>) {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
+    use leon_core::ports::ConfigFile;
     use leon_domain::{BackendKind, Settings};
 
     use super::{save, update};
@@ -333,5 +336,69 @@ mod tests {
             std::fs::read_to_string(&path).unwrap(),
             "version = 1\n\n[sources]\nfolders = [\"~/kit\"]\n"
         );
+    }
+
+    #[test]
+    fn user_config_reports_its_path_and_missing_home() {
+        let no_path = super::UserConfig::new(None);
+        assert_eq!(no_path.path(), None);
+        assert!(no_path.save(&Settings::default()).is_err());
+
+        let path = Path::new("/tmp/leon-test-config.toml");
+        let with_path = super::UserConfig::new(Some(path.to_owned()));
+        assert_eq!(with_path.path(), Some(path));
+    }
+
+    #[test]
+    fn user_config_preserves_invalid_file_and_reports_read_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "this = = not toml").unwrap();
+        let error = super::UserConfig::new(Some(path))
+            .save(&Settings::default())
+            .unwrap_err();
+        assert!(error.to_string().contains("not valid TOML"), "{error}");
+
+        let error = super::UserConfig::new(Some(dir.path().to_owned()))
+            .save(&Settings::default())
+            .unwrap_err();
+        assert!(error.to_string().contains("cannot read"), "{error}");
+    }
+
+    #[test]
+    fn user_config_reports_a_write_error() {
+        let dir = tempfile::tempdir().unwrap();
+        // A folder that reads as missing but cannot be made: on Unix a link
+        // to nowhere, on Windows a file (a path under a file is "not found"
+        // there, "not a directory" on Unix).
+        let parent = dir.path().join("settings");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dir.path().join("nowhere"), &parent).unwrap();
+        #[cfg(windows)]
+        std::fs::write(&parent, "").unwrap();
+        let error = super::UserConfig::new(Some(parent.join("config.toml")))
+            .save(&Settings::default())
+            .unwrap_err();
+
+        assert!(error.to_string().contains("cannot write"), "{error}");
+    }
+
+    #[test]
+    fn update_replaces_a_non_table_section() {
+        let text = super::update(
+            "version = 1\ndefaults = \"old\"\n",
+            &Settings {
+                defaults: leon_domain::ConversationDefaults {
+                    backend: BackendKind::Codex,
+                    agent: Some("planner".into()),
+                    ..Default::default()
+                },
+                ..Settings::default()
+            },
+        )
+        .unwrap();
+
+        assert!(text.contains("[defaults"));
+        assert!(text.contains("agent = \"planner\""));
     }
 }

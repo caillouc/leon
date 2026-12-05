@@ -87,6 +87,34 @@ pub(crate) fn toast() -> Div {
 mod tests {
     use super::unseen;
 
+    #[cfg(feature = "preview")]
+    #[gpui::test]
+    fn a_new_flash_gets_its_full_time_even_as_the_previous_one_expires(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::workspace_tests::{one_flow, workspace};
+
+        let mut snapshot = one_flow();
+        let (view, core, cx) = workspace(cx, snapshot.clone());
+        for (id, text) in [(1, "Saved"), (2, "Published")] {
+            snapshot.flash = Some((id, text.into()));
+            core.publish.send(snapshot.clone().into()).unwrap();
+            cx.run_until_parked();
+            cx.executor().advance_clock(super::SHOWN / 2);
+            cx.run_until_parked();
+            assert_eq!(
+                view.read_with(cx, |w, _| w.flash.text.clone()).as_deref(),
+                Some(text)
+            );
+        }
+        cx.executor().advance_clock(super::SHOWN / 2);
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |w, _| w.flash.text.is_none()));
+        core.publish.send(snapshot.into()).unwrap();
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |w, _| w.flash.text.is_none()));
+    }
+
     #[test]
     fn a_message_shows_once() {
         let latest = (3, "#12 is a draft again".to_owned());

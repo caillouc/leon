@@ -180,6 +180,11 @@ mod tests {
             ("https://github.com/acme/api.git", Some("acme/api")),
             ("https://github.com/acme/api", Some("acme/api")),
             ("ssh://git@github.com/acme/api.git\n", Some("acme/api")),
+            ("https://alice@github.com/acme/api.git", Some("acme/api")),
+            ("ssh://alice@github.com:22/acme/api.git", Some("acme/api")),
+            ("https://notgithub.com/acme/api.git", None),
+            ("https://github.com.evil/acme/api.git", None),
+            ("https://github.com@evil.com/acme/api.git", None),
             ("https://github.com/acme", None),
             ("https://github.com/acme/api/extra", None),
             // gitlab.com, https and ssh, with subgroups.

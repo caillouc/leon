@@ -55,7 +55,9 @@ impl Core {
             return;
         };
         let settings = baseline_settings(&self.state.settings, &self.state.options);
-        self.new_flow(id, settings, (&text, &[]), None);
+        if let Err(error) = self.new_flow(id, settings, (&text, &[]), None) {
+            self.flash(error.to_string());
+        }
     }
 }
 

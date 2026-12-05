@@ -42,7 +42,7 @@ pub(crate) struct ConversationState {
     pub inbox: VecDeque<Waiting>,
     /// The user's messages written while it answered, each with its
     /// images: sent as one when the answer ends, before the inbox (CONV-19).
-    pub queued: Vec<(String, Vec<crate::ports::Image>)>,
+    pub queued: Vec<(String, Vec<PathBuf>)>,
 }
 
 impl ConversationState {
@@ -138,6 +138,7 @@ pub(crate) struct State {
     pub flash: Option<(u64, String)>,
     /// Text for the clipboard, with its flash message's id (USE-2).
     pub copy: Option<(u64, Arc<str>)>,
+    pub submission: (u64, Option<ConversationId>),
     /// The last doctor report and when it was made.
     pub doctor: Option<(i64, Arc<Vec<leon_domain::DoctorSection>>)>,
     pub doctor_running: bool,
@@ -370,7 +371,7 @@ impl State {
         }
     }
 
-    pub(crate) fn snapshot(&self) -> Snapshot {
+    fn flow_views(&self) -> Vec<FlowView> {
         let mut flows: Vec<FlowView> = self
             .flows
             .iter()
@@ -393,6 +394,10 @@ impl State {
             })
             .collect();
         flows.sort_by_key(|c| std::cmp::Reverse(c.flow.updated_at));
+        flows
+    }
+
+    pub(crate) fn snapshot(&self) -> Snapshot {
         let conversations = self.conversation_views();
         let transcripts = self
             .conversations
@@ -407,7 +412,7 @@ impl State {
             loaded: self.loaded,
             settings: self.settings.clone(),
             projects: Arc::clone(&self.projects),
-            flows: Arc::new(flows),
+            flows: Arc::new(self.flow_views()),
             conversations: Arc::new(conversations),
             transcripts,
             agents: Arc::clone(&self.agents),
@@ -441,6 +446,7 @@ impl State {
             fold: Arc::clone(&self.fold),
             flash: self.flash.clone(),
             copy: self.copy.clone(),
+            submission: self.submission,
             doctor: self.doctor.clone(),
             doctor_running: self.doctor_running,
             leon: self.leon.clone(),
@@ -478,7 +484,20 @@ impl State {
                     waiting_for: self.waiting_for(s.conversation.id),
                     name: self.conversation_name(s.conversation.id),
                     folder: self.folder_of(s),
-                    queued: s.queued.clone(),
+                    queued: s
+                        .queued
+                        .iter()
+                        .map(|(text, files)| {
+                            (
+                                text.clone(),
+                                files
+                                    .iter()
+                                    .cloned()
+                                    .map(crate::ports::Image::File)
+                                    .collect(),
+                            )
+                        })
+                        .collect(),
                 };
                 (s.conversation.id, view)
             })

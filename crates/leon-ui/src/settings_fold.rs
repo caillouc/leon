@@ -179,3 +179,74 @@ mod tests {
         assert!(added(&saved, "re:(").is_err());
     }
 }
+
+#[cfg(all(test, feature = "preview"))]
+mod workspace_tests {
+    use gpui::TestAppContext;
+    use leon_core::Intent;
+
+    use crate::workspace::value_of;
+    use crate::workspace_tests::{one_flow, workspace};
+
+    #[gpui::test]
+    fn adding_a_fold_pattern_saves_it_and_resets_the_form(cx: &mut TestAppContext) {
+        let mut snapshot = one_flow();
+        snapshot.settings.diff_fold = vec!["glob:**/*.lock".into()];
+        let expected = {
+            let mut settings = snapshot.settings.clone();
+            settings.diff_fold.push("re:^generated/".into());
+            settings
+        };
+        let (view, mut core, cx) = workspace(cx, snapshot);
+        cx.update(|window, cx| {
+            view.update(cx, |w, cx| {
+                w.settings_form.error = Some("old error".into());
+                w.settings_form.fold.update(cx, |state, cx| {
+                    state.set_value(" re:^generated/ ", window, cx);
+                });
+                w.add_fold_pattern(window, cx);
+                assert_eq!(
+                    core.intents.try_recv().unwrap(),
+                    Intent::SaveSettings(expected)
+                );
+                assert_eq!(value_of(&w.settings_form.fold, cx), "");
+                assert_eq!(w.settings_form.error, None);
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn an_invalid_fold_pattern_reports_the_error_and_does_not_save(cx: &mut TestAppContext) {
+        let (view, mut core, cx) = workspace(cx, one_flow());
+        cx.update(|window, cx| {
+            view.update(cx, |w, cx| {
+                w.settings_form.fold.update(cx, |state, cx| {
+                    state.set_value("re:(", window, cx);
+                });
+                w.add_fold_pattern(window, cx);
+                assert_eq!(
+                    w.settings_form.error.as_deref(),
+                    Some("\"re:(\" is neither a glob nor a regex: start it with glob: or re:.")
+                );
+                assert!(core.intents.try_recv().is_err());
+                assert_eq!(value_of(&w.settings_form.fold, cx), "re:(");
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn loading_settings_clears_a_stale_pattern_and_error(cx: &mut TestAppContext) {
+        let (view, _, cx) = workspace(cx, one_flow());
+        cx.update(|window, cx| {
+            view.update(cx, |w, cx| {
+                w.settings_form.error = Some("bad".into());
+                w.settings_form.fold.update(cx, |state, cx| {
+                    state.set_value("glob:tmp/**", window, cx);
+                });
+                w.load_settings_form(window, cx);
+                assert_eq!(value_of(&w.settings_form.fold, cx), "");
+                assert_eq!(w.settings_form.error, None);
+            });
+        });
+    }
+}

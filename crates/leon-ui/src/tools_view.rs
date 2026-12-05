@@ -241,12 +241,7 @@ impl Workspace {
             )
             .children(problems)
             .child(
-                div()
-                    .rounded_xl()
-                    .border_1()
-                    .border_color(theme::border())
-                    .bg(theme::panel())
-                    .overflow_hidden()
+                crate::doctor::card()
                     .text_size(crate::theme::rem(13.))
                     .child(head)
                     .children(body)
@@ -494,5 +489,75 @@ mod tests {
                 "{name} {command} {env}"
             );
         }
+    }
+}
+
+#[cfg(all(test, feature = "preview"))]
+mod workspace_tests {
+    use std::path::PathBuf;
+
+    use gpui::TestAppContext;
+    use leon_core::Intent;
+    use leon_domain::McpServer;
+
+    use crate::workspace::value_of;
+    use crate::workspace_tests::{one_flow, workspace};
+
+    #[gpui::test]
+    fn adding_a_shared_server_sends_it_and_clears_the_form(cx: &mut TestAppContext) {
+        let (view, mut core, cx) = workspace(cx, one_flow());
+        cx.update(|window, cx| {
+            view.update(cx, |w, cx| {
+                w.tools_form.name.update(cx, |state, cx| {
+                    state.set_value("metabase", window, cx);
+                });
+                w.tools_form.command.update(cx, |state, cx| {
+                    state.set_value("npx -y @org/metabase-mcp", window, cx);
+                });
+                w.tools_form.env.update(cx, |state, cx| {
+                    state.set_value("URL=https://example.test API_KEY='a b'", window, cx);
+                });
+                w.add_tool(window, cx);
+                assert_eq!(
+                    core.intents.try_recv().unwrap(),
+                    Intent::AddTool(McpServer {
+                        name: "metabase".into(),
+                        command: PathBuf::from("npx"),
+                        args: vec!["-y".into(), "@org/metabase-mcp".into()],
+                        env: vec![
+                            ("URL".into(), "https://example.test".into()),
+                            ("API_KEY".into(), "a b".into())
+                        ],
+                        trusted: false,
+                    })
+                );
+                assert_eq!(value_of(&w.tools_form.name, cx), "");
+                assert_eq!(value_of(&w.tools_form.command, cx), "");
+                assert_eq!(value_of(&w.tools_form.env, cx), "");
+                assert_eq!(w.tools_form.error, None);
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn an_invalid_shared_server_stays_in_the_form_without_an_intent(cx: &mut TestAppContext) {
+        let (view, mut core, cx) = workspace(cx, one_flow());
+        cx.update(|window, cx| {
+            view.update(cx, |w, cx| {
+                w.tools_form.name.update(cx, |state, cx| {
+                    state.set_value("server with spaces", window, cx);
+                });
+                w.tools_form.command.update(cx, |state, cx| {
+                    state.set_value("npx server", window, cx);
+                });
+                w.add_tool(window, cx);
+                assert_eq!(
+                    w.tools_form.error.as_deref(),
+                    Some("Give the server a name without spaces.")
+                );
+                assert!(core.intents.try_recv().is_err());
+                assert_eq!(value_of(&w.tools_form.name, cx), "server with spaces");
+            });
+        });
     }
 }

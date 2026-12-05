@@ -186,4 +186,20 @@ mod tests {
             .push(("LEON_REMEMBER".to_owned(), "1".to_owned()));
         assert_eq!(tools.server(ConversationId(42), true), learning);
     }
+
+    #[tokio::test]
+    async fn doctor_reports_when_the_tools_socket_is_missing_or_listening() {
+        use leon_core::ipc::Listener;
+        use leon_core::ports::AppTools;
+        use leon_domain::Health;
+
+        let temp = tempfile::tempdir().unwrap();
+        let missing = LocalTools::new(PathBuf::from("leon"), temp.path().join("missing.sock"));
+        assert_eq!(missing.doctor().health, Health::Problem);
+
+        let socket = temp.path().join("tools.sock");
+        let _listener = Listener::bind(&socket).unwrap();
+        let listening = LocalTools::new(PathBuf::from("leon"), socket);
+        assert_eq!(listening.doctor().health, Health::Ok);
+    }
 }

@@ -90,3 +90,75 @@ fn notifications(exe: &std::path::Path) -> DoctorCheck {
         DoctorCheck::new(Health::Ok, "Notifications", "on")
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsString;
+    use std::sync::OnceLock;
+
+    use super::{Facts, Health, about};
+
+    #[allow(clippy::unnecessary_wraps)]
+    fn login_path() -> Option<&'static OsString> {
+        static PATH: OnceLock<OsString> = OnceLock::new();
+        Some(PATH.get_or_init(|| OsString::from("/usr/local/bin")))
+    }
+
+    #[test]
+    fn doctor_distinguishes_defaults_from_invalid_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let report = |config, config_warnings| {
+            about(Facts {
+                config,
+                config_warnings,
+                data: dir.path().to_owned(),
+                exe: dir.path().join("leon"),
+                log: None,
+                login_path: || None,
+            })()
+            .into_iter()
+            .find(|check| check.name == "Config")
+            .unwrap()
+        };
+        let config = Some(path.clone());
+        assert_eq!(report(None, vec![]).health, Health::Warning);
+        assert_eq!(report(config.clone(), vec![]).health, Health::Info);
+        assert!(!path.exists());
+        std::fs::write(&path, "").unwrap();
+        let valid = report(config.clone(), vec![]);
+        assert_eq!(valid.health, Health::Ok);
+        assert_eq!(valid.detail, path.display().to_string());
+        let invalid = report(config, vec!["bad model".into(), "bad zoom".into()]);
+        assert_eq!(invalid.health, Health::Warning);
+        assert!(invalid.detail.contains("bad model; bad zoom"));
+        assert!(invalid.fix.is_some());
+    }
+
+    #[test]
+    fn doctor_reports_data_log_path_and_login_shell() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.toml");
+        std::fs::write(&config, "").unwrap();
+        let log = dir.path().join("leon.log");
+        let checks = about(Facts {
+            config: Some(config),
+            config_warnings: Vec::new(),
+            data: dir.path().join("data"),
+            exe: dir.path().join("Leon.app/Contents/MacOS/leon"),
+            log: Some(log.clone()),
+            login_path,
+        })();
+        assert_eq!(checks.len(), 6);
+        assert_eq!(checks[0].name, "Version");
+        assert_eq!(checks[1].name, "Config");
+        assert_eq!(
+            checks[2].detail,
+            dir.path().join("data").display().to_string()
+        );
+        assert_eq!(checks[3].detail, log.display().to_string());
+        assert_eq!(checks[4].health, Health::Ok);
+        assert_eq!(checks[4].detail, "read from your login shell");
+        assert_eq!(checks[5].detail, "on");
+    }
+}

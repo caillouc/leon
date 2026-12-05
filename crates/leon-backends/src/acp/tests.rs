@@ -44,6 +44,18 @@ fn server(name: &str, command: &str) -> McpServer {
     }
 }
 
+#[test]
+fn start_reports_a_missing_cli_without_running_one() {
+    let path = tempfile::tempdir().unwrap();
+    let mut session = spec(None);
+    session.working_dir = path.path().to_path_buf();
+    let cli = copilot(&session, None);
+    let search = path.path().as_os_str().to_os_string();
+    let error = super::start(&session, &cli, Some(&search), None)
+        .expect_err("the temporary PATH has no Copilot CLI");
+    assert!(error.to_string().contains("starting a CLI"));
+}
+
 /// Feeds `lines` to a session, sending each command once `after` lines were
 /// read; returns the events and every message Leon sent.
 fn replay(
@@ -64,7 +76,9 @@ fn replay(
             sent.extend(replies);
         }
         while let Some((_, command)) = commands.next_if(|(after, _)| *after == read) {
-            sent.extend(session.command(command));
+            let (new_events, replies) = session.command(command);
+            events.extend(new_events);
+            sent.extend(replies);
         }
     }
     (events, sent)
@@ -258,7 +272,7 @@ fn allow_once_comes_first_and_free_text_rejects() {
             options: vec!["Allow".into(), "Always allow".into(), "Deny".into()],
         }]
     );
-    let replies = session.command(BackendCommand::Answer {
+    let (_, replies) = session.command(BackendCommand::Answer {
         id: "acp-p1".into(),
         answer: "not now".into(),
     });
@@ -359,6 +373,24 @@ fn images_go_before_the_text_in_the_prompt() {
             { "type": "text", "text": "What is [Image #1]?" }
         ]))
     );
+}
+
+#[test]
+fn a_missing_image_is_reported_instead_of_being_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("1.png");
+    let prompt = BackendCommand::Send(leon_core::ports::Prompt {
+        text: "What is [Image #1]?".into(),
+        images: vec![missing],
+    });
+    let lines = include_str!("../../fixtures/acp/1.32.0/new-only.jsonl");
+    let (events, sent) = replay(&spec(None), lines, vec![(0, prompt)]);
+    assert!(!sent.iter().any(|m| m["method"] == "session/prompt"));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        BackendEvent::Failed(text) if text.contains("could not read")
+    )));
+    assert!(events.contains(&ended(false)));
 }
 
 /// Copilot's session lists its models: they go to the pickers (I31).

@@ -35,9 +35,18 @@ pub(crate) fn git(path: Option<&OsString>, dir: &Path, args: &[&str]) -> Result<
     for name in REPO_ENV {
         command.env_remove(name);
     }
-    let output = command
-        .output()
-        .map_err(|e| format!("{NOT_STARTED}: {e}"))?;
+    let output = match deadline(args) {
+        Some(timeout) => leon_core::programs::output_within(&mut command, timeout),
+        None => leon_core::programs::output(&mut command),
+    };
+    let output = output.map_err(|error| match error.kind() {
+        std::io::ErrorKind::TimedOut => error.to_string(),
+        std::io::ErrorKind::InvalidData => {
+            let command = args.first().copied().unwrap_or_default();
+            format!("the output of git {command} is too large to show")
+        }
+        _ => format!("{NOT_STARTED}: {error}"),
+    })?;
     if output.status.success() {
         return Ok(output.stdout);
     }
@@ -50,6 +59,12 @@ pub(crate) fn git(path: Option<&OsString>, dir: &Path, args: &[&str]) -> Result<
     }
 }
 
+/// A fetch transfers from the network: the long deadline. Other commands
+/// read the repository: the one-off default (`None`).
+fn deadline(args: &[&str]) -> Option<std::time::Duration> {
+    matches!(args, ["fetch", ..]).then_some(leon_core::programs::TRANSFER_TIMEOUT)
+}
+
 /// Runs `git <args>` in `dir` and returns its output as one trimmed line.
 pub(crate) fn git_line(
     path: Option<&OsString>,
@@ -58,4 +73,38 @@ pub(crate) fn git_line(
 ) -> Result<String, String> {
     let output = git(path, dir, args)?;
     Ok(String::from_utf8_lossy(&output).trim().to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use leon_core::programs::TRANSFER_TIMEOUT;
+
+    use super::deadline;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_git_path_reports_a_start_error() {
+        use super::{NOT_STARTED, git, git_line};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().as_os_str().to_owned();
+        let error = git(Some(&path), dir.path(), &["--version"]).unwrap_err();
+        assert!(error.starts_with(NOT_STARTED), "{error}");
+        assert!(git_line(Some(&path), dir.path(), &["--version"]).is_err());
+    }
+
+    /// A fetch of the base may take minutes; reads keep the short deadline.
+    #[test]
+    fn only_a_fetch_gets_the_long_deadline() {
+        let cases: [(&[&str], _); 3] = [
+            (
+                &["fetch", "--quiet", "origin", "main"],
+                Some(TRANSFER_TIMEOUT),
+            ),
+            (&["diff", "HEAD"], None),
+            (&["status", "--porcelain=v2"], None),
+        ];
+        for (args, expected) in cases {
+            assert_eq!(deadline(args), expected, "{args:?}");
+        }
+    }
 }

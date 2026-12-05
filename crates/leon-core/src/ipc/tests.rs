@@ -47,9 +47,11 @@ async fn lines_go_both_ways_for_each_connection() {
     echoing.abort();
 }
 
-/// A second listener at the same path finds the first one in use; once it
-/// has gone, the path can be listened at again (a Unix socket's file, or
-/// a Windows pipe's name, is left behind).
+/// A second listener at the same Unix path finds the first one in use;
+/// once it has gone, the path can be listened at again (its socket file
+/// is left behind). On Windows, `instance.lock` and the holder's emptied
+/// folder keep a path to one listener instead.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_path_has_one_listener_at_a_time() {
     let temp = tempfile::tempdir().unwrap();
@@ -100,6 +102,25 @@ async fn each_windows_listener_gets_a_new_pipe_name() {
     assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 1);
 }
 
+/// A Windows path naming a pipe someone else made (another account, once
+/// Leon's had gone) gets a listener of its own all the same.
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_windows_listener_takes_a_path_whose_pipe_is_another_s() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("sock");
+    let foreign = format!(r"\\.\pipe\leon-test-{}", std::process::id());
+    let _other = tokio::net::windows::named_pipe::ServerOptions::new()
+        .create(&foreign)
+        .unwrap();
+    std::fs::write(&path, &foreign).unwrap();
+    assert!(exists(&path));
+    let echoing = echo(Listener::bind(&path).unwrap());
+    assert_ne!(std::fs::read_to_string(&path).unwrap(), foreign);
+    assert_eq!(round_trip(&path, "mine").await, "mine");
+    echoing.abort();
+}
+
 /// A blocking writer reaches the listener, as a word sent from a thread.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_blocking_connection_writes_a_line() {
@@ -117,6 +138,23 @@ async fn a_blocking_connection_writes_a_line() {
         .unwrap();
     assert_eq!(line, "!stop\n");
     writer.await.unwrap().unwrap();
+}
+
+/// A blocking connection made while the listener's waiting connection is
+/// taken, before it accepts, waits for the next one (a busy Windows pipe).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_blocking_connection_waits_while_the_listener_is_busy() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("sock");
+    let mut listener = Listener::bind(&path).unwrap();
+    let _first = connect_blocking(&path).unwrap();
+    let second = tokio::task::spawn_blocking({
+        let path = path.clone();
+        move || connect_blocking(&path)
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let _taken = listener.accept().await.unwrap();
+    second.await.unwrap().unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

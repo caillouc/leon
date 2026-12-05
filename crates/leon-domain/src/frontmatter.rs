@@ -12,16 +12,25 @@ pub fn frontmatter(text: &str) -> (Vec<(String, String)>, &str) {
     else {
         return (Vec::new(), text);
     };
-    let Some(end) = rest.find("\n---") else {
+    let Some((header, body)) = closing(rest) else {
         return (Vec::new(), text);
     };
-    let header = &rest[..end];
-    // The body starts on the line after the closing `---`.
-    let body = rest[end + 4..]
-        .split_once('\n')
-        .map_or("", |(_, body)| body)
-        .trim_start_matches(['\r', '\n']);
     (fields(header), body)
+}
+
+/// The header before the closing `---`, which must be a whole line, and
+/// the body from the line after it.
+fn closing(rest: &str) -> Option<(&str, &str)> {
+    let mut start = 0;
+    for line in rest.split_inclusive('\n') {
+        let end = start + line.len();
+        let line = line.strip_suffix('\n').unwrap_or(line);
+        if line.strip_suffix('\r').unwrap_or(line) == "---" {
+            return Some((&rest[..start], rest[end..].trim_start_matches(['\r', '\n'])));
+        }
+        start = end;
+    }
+    None
 }
 
 fn fields(header: &str) -> Vec<(String, String)> {
@@ -104,5 +113,27 @@ mod tests {
         let (fields, body) = frontmatter("Just text");
         assert_eq!(fields, Vec::new());
         assert_eq!(body, "Just text");
+    }
+
+    #[test]
+    fn incomplete_and_indented_header_lines_are_ignored() {
+        let (fields, body) = frontmatter("---\nname: coder\n  ignored: value\n---\nBody");
+        assert_eq!(fields, [("name".to_owned(), "coder".to_owned())]);
+        assert_eq!(body, "Body");
+
+        let (fields, body) = frontmatter("---\nname: coder");
+        assert_eq!(fields, Vec::new());
+        assert_eq!(body, "---\nname: coder");
+    }
+
+    #[test]
+    fn closing_marker_is_a_full_line_and_body_keeps_leading_dashes() {
+        let (fields, body) = frontmatter("---\nname: coder\n---\n---\nBody");
+        assert_eq!(fields, [("name".to_owned(), "coder".to_owned())]);
+        assert_eq!(body, "---\nBody");
+
+        let (fields, body) = frontmatter("---\nname: coder\n--- is body\n---\nBody");
+        assert_eq!(fields, [("name".to_owned(), "coder".to_owned())]);
+        assert_eq!(body, "Body");
     }
 }

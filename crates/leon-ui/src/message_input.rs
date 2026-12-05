@@ -466,6 +466,22 @@ mod tests {
     }
 
     #[test]
+    fn slash_matches_are_case_insensitive_and_limited() {
+        let commands: Vec<_> = (0..10)
+            .map(|ix| SlashCommand {
+                name: format!("Build{ix}"),
+                description: String::new(),
+                argument_hint: None,
+            })
+            .collect();
+        let matches = slash_matches("/build", &commands).unwrap();
+        assert_eq!(matches.len(), 8);
+        assert_eq!(matches[0].name, "Build0");
+        assert_eq!(matches[7].name, "Build7");
+        assert_eq!(slash_matches("/build ", &commands), None);
+    }
+
+    #[test]
     fn argument_hints_fill_in_as_arguments_are_typed() {
         let deploy = SlashCommand {
             name: "deploy".into(),

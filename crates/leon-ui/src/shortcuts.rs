@@ -337,6 +337,65 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "preview")]
+    #[gpui::test]
+    fn back_and_forward_restore_the_tab_and_its_message_box(cx: &mut gpui::TestAppContext) {
+        use super::{Place, Screen};
+        use crate::workspace_tests::{one_flow, workspace};
+        use leon_domain::{ConversationId, FlowId};
+
+        let (view, _core, cx) = workspace(cx, one_flow());
+        cx.update(|window, cx| {
+            view.update(cx, |w, cx| {
+                let flow = FlowId(1);
+                w.history.visit(Place::Flow(flow, None));
+                w.history.visit(Place::Flow(flow, Some(ConversationId(3))));
+                w.history.visit(Place::Flow(flow, Some(ConversationId(9))));
+                w.toggle_todos(window, cx);
+                w.history.visit(Place::Page(w.screen));
+                assert_eq!(w.screen, Screen::Todos);
+                assert!(w.message_box_shown().is_none());
+
+                w.toggle_todos(window, cx);
+                assert_eq!(w.current_conversation(), Some(ConversationId(3)));
+                assert_eq!(w.message_box_shown().as_ref(), Some(&w.composer));
+                w.go(false, window, cx);
+                assert_eq!(w.screen, Screen::Flow(flow));
+                assert!(w.message_box_shown().is_none());
+                w.go(true, window, cx);
+                w.go(true, window, cx);
+                assert_eq!(w.screen, Screen::Todos);
+
+                w.select(flow, cx);
+                w.open_new_in_flow(flow, cx);
+                assert_eq!(w.message_box_shown().as_ref(), Some(&w.form_text));
+                w.show_new_flow(None, cx);
+                assert_eq!(w.message_box_shown().as_ref(), Some(&w.form_text));
+            });
+        });
+    }
+
+    #[cfg(feature = "preview")]
+    #[gpui::test]
+    fn escape_dismisses_one_overlay_at_a_time(cx: &mut gpui::TestAppContext) {
+        use crate::workspace_tests::{one_flow, workspace};
+        use leon_domain::FlowId;
+
+        let (view, mut core, cx) = workspace(cx, one_flow());
+        view.update(cx, |w, cx| {
+            let menu = crate::row_menu::MenuFor::Flow(FlowId(1));
+            w.row_menu = Some((menu, gpui::Point::default()));
+            w.open_picker = Some("session-model".into());
+            assert!(w.close_top(cx));
+            assert!(w.open_picker.is_none());
+            assert!(w.row_menu.is_some());
+            assert!(w.close_top(cx));
+            assert!(w.row_menu.is_none());
+            assert!(!w.close_top(cx));
+            assert!(core.intents.try_recv().is_err());
+        });
+    }
+
     #[test]
     fn every_shortcut_parses() {
         assert_eq!(super::fixed().len(), 6);

@@ -406,7 +406,7 @@ fn thousands(n: u64) -> String {
 mod tests {
     use leon_domain::{ConversationId, Entry, TimedEntry};
 
-    use super::last_mine;
+    use super::{last_mine, usage_text};
 
     /// An unread conversation opens at the user's last message, also when
     /// another agent wrote after it (CONV-15).
@@ -436,6 +436,39 @@ mod tests {
         ];
         for (entries, expected) in cases {
             assert_eq!(last_mine(&entries), expected);
+        }
+    }
+
+    #[test]
+    fn usage_is_compact_and_keeps_optional_cost() {
+        let cases = [
+            (
+                leon_domain::Usage {
+                    input_tokens: 0,
+                    output_tokens: 999,
+                    cost_usd: None,
+                },
+                "0 in · 999 out",
+            ),
+            (
+                leon_domain::Usage {
+                    input_tokens: 1_000,
+                    output_tokens: 15_968,
+                    cost_usd: Some(0.42),
+                },
+                "1.0k in · 16.0k out · $0.42",
+            ),
+            (
+                leon_domain::Usage {
+                    input_tokens: 1_000_000,
+                    output_tokens: 2_500_000,
+                    cost_usd: Some(12.0),
+                },
+                "1.0M in · 2.5M out · $12.00",
+            ),
+        ];
+        for (usage, expected) in cases {
+            assert_eq!(usage_text(usage), expected);
         }
     }
 }

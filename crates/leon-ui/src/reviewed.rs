@@ -75,3 +75,79 @@ pub(crate) fn reviewed_box(
         })
         .into_any_element()
 }
+
+#[cfg(all(test, feature = "preview"))]
+mod tests {
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use gpui::TestAppContext;
+    use leon_domain::{DiffLine, DiffTab, FileDiff, FileStatus, Hunk, LineKind, Reviewed};
+
+    use super::Place;
+    use crate::diff_view::DiffSource;
+    use crate::workspace::{Screen, Tab};
+    use crate::workspace_tests;
+
+    fn file(text: &str) -> FileDiff {
+        FileDiff {
+            path: "src/lib.rs".into(),
+            status: FileStatus::Modified,
+            added: 1,
+            removed: 0,
+            binary: false,
+            hunks: vec![Hunk {
+                header: "@@ -1 +1 @@".into(),
+                lines: vec![DiffLine {
+                    kind: LineKind::Added,
+                    old: None,
+                    new: Some(1),
+                    text: text.into(),
+                }],
+            }],
+        }
+    }
+
+    #[gpui::test]
+    fn review_places_follow_the_selected_folder_and_tab(cx: &mut TestAppContext) {
+        let (view, _core, cx) = workspace_tests::workspace(cx, workspace_tests::one_flow());
+        cx.update(|_, cx| {
+            view.update(cx, |w, _| {
+                w.screen = Screen::Flow(leon_domain::FlowId(1));
+                w.tabs.insert(
+                    leon_domain::FlowId(1),
+                    Tab::Conversation(leon_domain::ConversationId(3)),
+                );
+                assert_eq!(
+                    w.review_place(leon_domain::FlowId(1), DiffSource::Changes),
+                    Some(("project".into(), DiffTab::Changes))
+                );
+                assert_eq!(
+                    w.review_place(leon_domain::FlowId(1), DiffSource::Branch),
+                    Some(("project".into(), DiffTab::Branch))
+                );
+                assert_eq!(
+                    w.review_place(leon_domain::FlowId(1), DiffSource::PullRequest),
+                    None
+                );
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn a_review_mark_matches_the_same_diff_only(cx: &mut TestAppContext) {
+        let folder = Path::new("project");
+        let marked = file("same");
+        let mut snapshot = workspace_tests::one_flow();
+        snapshot.reviewed = Arc::new(vec![Reviewed::of(folder, DiffTab::Changes, &marked)]);
+        let (view, _core, cx) = workspace_tests::workspace(cx, snapshot);
+        cx.update(|_, cx| {
+            view.update(cx, |w, _| {
+                let place: Place = (folder.to_owned(), DiffTab::Changes);
+                assert!(w.is_reviewed(Some(&place), &marked));
+                assert!(!w.is_reviewed(Some(&place), &file("edited")));
+                assert!(!w.is_reviewed(None, &marked));
+            });
+        });
+    }
+}

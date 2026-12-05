@@ -91,5 +91,11 @@ mod tests {
             review_message(&[range]),
             "**Review of the diff** (1 comment)\n\n`src/retry.rs:42-44`\n> let a = 1;\n> let b = 2;\n> let c = 3;\n\nMerge these.\n"
         );
+        let removed = ReviewComment {
+            kind: LineKind::Removed,
+            end: 44,
+            ..comment(LineKind::Removed, 42, "Remove both.")
+        };
+        assert!(review_message(&[removed]).contains("src/retry.rs (removed lines 42-44)"));
     }
 }

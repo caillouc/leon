@@ -229,15 +229,27 @@ fn bytes(path: &str) -> Option<&'static [u8]> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ALL, bytes};
+    use super::{ALL, Assets};
+    use gpui::AssetSource as _;
 
     #[test]
     fn every_icon_is_embedded() {
+        let paths = Assets.list("icons/").unwrap();
+        assert_eq!(paths.len(), ALL.len());
         for icon in ALL {
+            assert!(paths.iter().any(|path| path == icon.path()));
             assert!(
-                bytes(icon.path()).is_some_and(|b| b.starts_with(b"<svg")),
+                Assets
+                    .load(icon.path())
+                    .unwrap()
+                    .is_some_and(|b| b.starts_with(b"<svg")),
                 "{icon:?}"
             );
         }
+        assert_eq!(
+            Assets.list("other/").unwrap(),
+            Vec::<gpui::SharedString>::new()
+        );
+        assert!(Assets.load("icons/missing.svg").unwrap().is_none());
     }
 }

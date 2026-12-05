@@ -11,7 +11,7 @@ use leon_domain::{
     FileDiff, FlowId, FoldPattern, LineKind, ReviewComment, fold_reason, in_review_order,
 };
 
-use crate::diff_rows::{counts, path_text, status_letter};
+use crate::diff_rows::{counts, file_badge, path_text, status_letter};
 use crate::right::Pending;
 use crate::theme;
 use crate::widgets::empty;
@@ -240,11 +240,11 @@ impl Workspace {
                         path_text(&file.path)
                             .when(folded || reviewed, |d| d.text_color(theme::fg_muted())),
                     )
-                    .when(reviewed, |d| d.child(tag("reviewed".to_owned())))
-                    .when(folded, |d| d.child(tag("folded".to_owned())))
+                    .when(reviewed, |d| d.child(file_badge("reviewed".to_owned())))
+                    .when(folded, |d| d.child(file_badge("folded".to_owned())))
                     .when(comments > 0, |d| {
                         d.child(
-                            tag(format!(
+                            file_badge(format!(
                                 "{comments} comment{}",
                                 if comments == 1 { "" } else { "s" }
                             ))
@@ -310,16 +310,4 @@ fn fold_rule(fold: &[FoldPattern]) -> String {
     }
     let patterns: Vec<&str> = fold.iter().map(FoldPattern::source).collect();
     patterns.join(", ")
-}
-
-/// A small grey label next to a file.
-fn tag(text: String) -> gpui::Div {
-    div()
-        .flex_none()
-        .px(crate::theme::rem(6.))
-        .rounded(crate::theme::rem(4.))
-        .bg(theme::surface_2())
-        .text_size(crate::theme::rem(10.5))
-        .text_color(theme::fg_muted())
-        .child(text)
 }

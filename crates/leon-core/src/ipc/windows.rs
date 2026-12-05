@@ -3,7 +3,11 @@
 //! the pipe exists (whole: written aside, then moved in place); connecting
 //! reads the file, then opens the pipe. A name is never used twice, so
 //! another account cannot take a listener's name before it: pipe names are
-//! listable while in use, but by then they are taken, and gone after.
+//! listable while in use, but by then they are taken. The file outlives
+//! its pipe, though, and another account may then create a pipe of that
+//! name: a listener never trusts what it replaces (`instance.lock` keeps
+//! Leon to one instance, and a holder's folder is emptied before it
+//! starts).
 //!
 //! Each listener keeps one instance of its pipe waiting for the next
 //! connection. Only this machine's processes may connect
@@ -20,7 +24,7 @@
 use std::fmt::Write as _;
 use std::io;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::net::windows::named_pipe::{
     ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions,
@@ -28,8 +32,10 @@ use tokio::net::windows::named_pipe::{
 
 /// `ERROR_PIPE_BUSY`: every instance of the pipe is connected.
 const PIPE_BUSY: i32 = 231;
-/// How long [`connect`] waits for a busy pipe.
+/// How long a connection waits for a busy pipe.
 const BUSY_WAIT: Duration = Duration::from_secs(2);
+/// How often it tries again meanwhile.
+const BUSY_RETRY: Duration = Duration::from_millis(20);
 /// `SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION`: the listener may
 /// identify the client, not act as it.
 const IDENTIFICATION_ONLY: u32 = 0x0010_0000 | 0x0001_0000;
@@ -56,16 +62,8 @@ pub struct Listener {
 
 impl Listener {
     /// Listens at `path`, within a tokio runtime: a new pipe, its name
-    /// written at `path`. A name left there by a listener that ended is
-    /// replaced; one whose pipe still exists fails with
-    /// [`io::ErrorKind::AddrInUse`].
+    /// written at `path` over whatever was there.
     pub fn bind(path: &Path) -> io::Result<Self> {
-        if exists(path) {
-            return Err(io::Error::new(
-                io::ErrorKind::AddrInUse,
-                "another process listens there",
-            ));
-        }
         let pipe = fresh_name()?;
         let next = options().first_pipe_instance(true).create(&pipe)?;
         crate::files::write_atomic(path, pipe.as_bytes())?;
@@ -118,32 +116,48 @@ fn pipe(path: &Path) -> io::Result<String> {
     }
 }
 
+/// Whether `error` is a busy pipe (between two connections) that is still
+/// worth waiting for.
+fn busy(error: &io::Error, started: Instant) -> bool {
+    error.raw_os_error() == Some(PIPE_BUSY) && started.elapsed() < BUSY_WAIT
+}
+
 /// Connects to the listener at `path`, waiting a little while its pipe is
-/// busy (between two connections).
+/// busy.
 pub async fn connect(path: &Path) -> io::Result<Connected> {
     let pipe = pipe(path)?;
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     loop {
         match ClientOptions::new().open(&pipe) {
-            Err(error)
-                if error.raw_os_error() == Some(PIPE_BUSY) && started.elapsed() < BUSY_WAIT =>
-            {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
+            Err(error) if busy(&error, started) => tokio::time::sleep(BUSY_RETRY).await,
             opened => return opened,
         }
     }
 }
 
-/// Connects to the listener at `path`, blocking.
+/// Connects to the listener at `path`, blocking, waiting a little while
+/// its pipe is busy.
 pub fn connect_blocking(path: &Path) -> io::Result<Blocking> {
-    std::os::windows::fs::OpenOptionsExt::security_qos_flags(
-        std::fs::OpenOptions::new().read(true).write(true),
-        IDENTIFICATION_ONLY,
-    )
-    .open(pipe(path)?)
+    let pipe = pipe(path)?;
+    let started = Instant::now();
+    loop {
+        match std::os::windows::fs::OpenOptionsExt::security_qos_flags(
+            std::fs::OpenOptions::new().read(true).write(true),
+            IDENTIFICATION_ONLY,
+        )
+        .open(&pipe)
+        {
+            Err(error) if busy(&error, started) => std::thread::sleep(BUSY_RETRY),
+            opened => return opened,
+        }
+    }
 }
 
+// shortcut: after a holder crash its `sock` file stays, and a pipe another
+// account made under that name counts as the holder, so Leon would send it
+// the conversation's lines; ruling it out means checking the pipe server's
+// owner (`GetNamedPipeServerProcessId`), which needs windows-sys and unsafe
+// code: do it once that is decided.
 /// Whether something listens at `path`: the pipe named there is in
 /// Windows' list of pipes. Connects to nothing (opening a pipe, even for
 /// its attributes, would take its waiting instance).

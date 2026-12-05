@@ -540,22 +540,24 @@ pub(crate) fn path_text(path: &str) -> gpui::Div {
     .child(path.to_owned())
 }
 
+/// A small muted badge in a file header.
+pub(crate) fn file_badge(text: String) -> gpui::Div {
+    div()
+        .flex_none()
+        .px(crate::theme::rem(6.))
+        .rounded(crate::theme::rem(4.))
+        .bg(theme::surface_2())
+        .text_size(crate::theme::rem(10.5))
+        .text_color(theme::fg_muted())
+        .child(text)
+}
+
 /// File `f`'s header: in the list, or `sticky` at the drawer's top while
 /// its rows are read (`diff_sticky`).
 pub(crate) fn file_header(data: &Rc<Data>, f: usize, sticky: bool) -> AnyElement {
     let file = &data.files[f];
     let open = data.opened[f];
     let (id, source, path, view) = (data.flow, data.source, file.path.clone(), data.view.clone());
-    let tag = |text: String| {
-        div()
-            .flex_none()
-            .px(crate::theme::rem(6.))
-            .rounded(crate::theme::rem(4.))
-            .bg(theme::surface_2())
-            .text_size(crate::theme::rem(10.5))
-            .text_color(theme::fg_muted())
-            .child(text)
-    };
     div()
         .id((
             if sticky {
@@ -584,9 +586,9 @@ pub(crate) fn file_header(data: &Rc<Data>, f: usize, sticky: bool) -> AnyElement
         .children(
             data.folded_by[f]
                 .as_ref()
-                .map(|by| tag(format!("auto-folded by {by}"))),
+                .map(|by| file_badge(format!("auto-folded by {by}"))),
         )
-        .children(file.binary.then(|| tag("binary".to_owned())))
+        .children(file.binary.then(|| file_badge("binary".to_owned())))
         .child(counts(file.added, file.removed))
         .children(data.place.as_ref().map(|place| {
             crate::reviewed::reviewed_box(
@@ -871,13 +873,16 @@ mod tests {
     use crate::diff_view::{DiffSource, DraftAt};
     use crate::right::Pending;
 
-    fn file(path: &str) -> FileDiff {
-        let line = |kind, old, new| DiffLine {
+    fn line(kind: LineKind, old: Option<u32>, new: Option<u32>) -> DiffLine {
+        DiffLine {
             kind,
             old,
             new,
             text: "x".into(),
-        };
+        }
+    }
+
+    fn file(path: &str) -> FileDiff {
         FileDiff {
             path: path.into(),
             status: FileStatus::Modified,
@@ -972,12 +977,7 @@ mod tests {
     #[test]
     fn side_by_side_pairs_removed_with_added_lines() {
         use LineKind::{Added, Context, Removed};
-        let line = |kind| DiffLine {
-            kind,
-            old: None,
-            new: None,
-            text: String::new(),
-        };
+        let line = |kind| line(kind, None, None);
         let lines = [
             line(Context),
             line(Removed),
@@ -994,6 +994,49 @@ mod tests {
                 (Some(2), None),
                 (Some(4), Some(4)),
                 (None, Some(5)),
+            ]
+        );
+        let lines = [line(Added), line(Added), line(Context), line(Removed)];
+
+        assert_eq!(
+            pair_lines(&lines),
+            [
+                (None, Some(0)),
+                (None, Some(1)),
+                (Some(2), Some(2)),
+                (Some(3), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_selection_uses_the_new_number_except_for_removed_lines() {
+        use super::line_number;
+        use LineKind::{Added, Context, Removed};
+
+        assert_eq!(line_number(&line(Added, None, Some(8))), 8);
+        assert_eq!(line_number(&line(Context, Some(7), Some(8))), 8);
+        assert_eq!(line_number(&line(Removed, Some(7), None)), 7);
+        assert_eq!(line_number(&line(Removed, None, None)), 0);
+    }
+
+    #[test]
+    fn a_split_diff_places_comments_under_their_side() {
+        let files = [file("a.rs")];
+        let review = [
+            pending(DiffSource::Changes, LineKind::Removed, 2),
+            pending(DiffSource::Changes, LineKind::Added, 2),
+        ];
+
+        assert_eq!(
+            build_rows(&files, &[true], DiffSource::Changes, &review, None, true),
+            [
+                Row::File(0),
+                Row::Hunk(0, 0),
+                Row::Pair(0, 0, Some(0), Some(0)),
+                Row::Pair(0, 0, Some(1), Some(2)),
+                Row::Comment(0),
+                Row::Comment(1),
             ]
         );
     }

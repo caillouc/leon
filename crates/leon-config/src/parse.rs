@@ -343,6 +343,68 @@ mod tests {
     }
 
     #[test]
+    fn an_invalid_value_does_not_discard_other_values_in_its_section() {
+        let loaded = parse("[defaults]\nbackend = \"codex\"\nmodel = 42\n");
+
+        assert_eq!(loaded.settings.defaults.backend, BackendKind::Codex);
+        assert_eq!(loaded.settings.defaults.model, None);
+        assert_eq!(loaded.warnings.len(), 1);
+        assert_eq!(loaded.warnings[0].key, "defaults.model");
+    }
+
+    #[test]
+    fn warning_display_includes_a_key_only_when_one_exists() {
+        let with_key = super::Warning {
+            key: "ui.zoom".into(),
+            message: "bad value".into(),
+        };
+        let without_key = super::Warning {
+            key: String::new(),
+            message: "bad file".into(),
+        };
+
+        assert_eq!(with_key.to_string(), "ui.zoom: bad value");
+        assert_eq!(without_key.to_string(), "bad file");
+    }
+
+    #[test]
+    fn valid_ui_values_and_non_table_sections_are_handled() {
+        let loaded = parse(
+            "version = 1\n[ui]\nzoom = 150\nopen_flows_on = \"flow\"\neditor = \"zed\"\n[shortcuts]\nsend = \" cmd-enter \"\n",
+        );
+
+        assert_eq!(loaded.settings.zoom, leon_domain::Zoom(150));
+        assert_eq!(loaded.settings.open_on, leon_domain::OpenOn::Flow);
+        assert_eq!(loaded.settings.editor, Some(leon_domain::Editor::Zed));
+        assert_eq!(
+            loaded.settings.shortcuts.get(&leon_domain::Shortcut::Send),
+            Some(&"cmd-enter".to_owned())
+        );
+        let invalid_ui = parse("ui = 3\n");
+        assert!(invalid_ui.warnings.iter().any(|w| w.key == "ui"));
+        let invalid_diff = parse("diff = 3\n");
+        assert!(invalid_diff.warnings.iter().any(|w| w.key == "diff"));
+    }
+
+    #[test]
+    fn lists_warn_for_non_strings() {
+        let loaded = parse("[sources]\nfolders = [1]\n");
+
+        assert_eq!(loaded.settings.sources, Vec::<String>::new());
+        assert_eq!(loaded.warnings[0].key, "sources.folders");
+        assert_eq!(loaded.warnings[0].message, "entries must be strings");
+    }
+
+    #[test]
+    fn load_reads_an_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "version = 1\n").unwrap();
+
+        assert_eq!(load(&path), parse("version = 1\n"));
+    }
+
+    #[test]
     fn reads_leon_s_powers_when_alone_and_warns_on_unknown_ones() {
         let loaded = parse("[companion]\npowers = [\"double_jump\", \"fly\", \"dash\"]");
         assert_eq!(
