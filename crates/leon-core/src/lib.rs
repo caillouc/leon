@@ -12,6 +12,7 @@ mod app;
 mod doctor;
 mod editor;
 mod events;
+pub mod files;
 mod folders;
 mod fresh;
 mod held;

@@ -98,12 +98,7 @@ pub fn save(path: &Path, settings: &Settings) -> Result<(), SaveError> {
         path: path.to_owned(),
         source,
     };
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(write)?;
-    }
-    let temporary = path.with_extension("toml.saving");
-    std::fs::write(&temporary, text).map_err(write)?;
-    std::fs::rename(&temporary, path).map_err(write)
+    leon_core::files::write_atomic(path, text.as_bytes()).map_err(write)
 }
 
 /// The config text with `settings` written into it.

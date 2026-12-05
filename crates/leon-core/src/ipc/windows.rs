@@ -19,7 +19,7 @@
 
 use std::fmt::Write as _;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use tokio::net::windows::named_pipe::{
@@ -68,13 +68,7 @@ impl Listener {
         }
         let pipe = fresh_name()?;
         let next = options().first_pipe_instance(true).create(&pipe)?;
-        let mut staged = path.as_os_str().to_owned();
-        staged.push(format!(".{}.new", std::process::id()));
-        let staged = PathBuf::from(staged);
-        std::fs::write(&staged, &pipe)?;
-        std::fs::rename(&staged, path).inspect_err(|_| {
-            let _ = std::fs::remove_file(&staged);
-        })?;
+        crate::files::write_atomic(path, pipe.as_bytes())?;
         Ok(Self { pipe, next })
     }
 
