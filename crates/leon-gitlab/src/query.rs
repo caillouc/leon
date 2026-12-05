@@ -106,6 +106,34 @@ pub(crate) fn auth_status() -> Vec<String> {
     owned(["auth", "status", "--all", "--output", "json"])
 }
 
+/// How many repositories a page of `glab repo list` holds.
+pub(crate) const PER_PAGE: usize = 100;
+
+/// `glab repo list --member`: one page of the repositories the user is a
+/// member of, on the host `GITLAB_HOST` names (HOST-2; run 2026-12-05).
+pub(crate) fn my_repositories(page: usize) -> Vec<String> {
+    owned([
+        "repo",
+        "list",
+        "--member",
+        "--output",
+        "json",
+        &format!("--per-page={PER_PAGE}"),
+        &format!("--page={page}"),
+    ])
+}
+
+/// `glab repo clone <address> <folder>`: the clone with the protocol set
+/// in `glab` (HOST-3; I47). ⚠️ not run against the account.
+pub(crate) fn clone(host: &str, path: &str, into: &std::path::Path) -> Vec<String> {
+    vec![
+        "repo".to_owned(),
+        "clone".to_owned(),
+        format!("https://{host}/{path}"),
+        into.to_string_lossy().into_owned(),
+    ]
+}
+
 /// `-R` for `glab`'s own commands: the repository's address.
 fn repo_flag(host: &str, path: &str) -> String {
     format!("--repo=https://{host}/{path}")
@@ -182,7 +210,7 @@ pub(crate) fn resolve(host: &str, path: &str, number: u64, thread: &str) -> Vec<
 
 #[cfg(test)]
 mod tests {
-    use super::{comment, host_and_path, merge_request, reply, resolve};
+    use super::{clone, comment, host_and_path, merge_request, my_repositories, reply, resolve};
 
     #[test]
     fn a_repository_is_its_host_and_path() {
@@ -191,6 +219,32 @@ mod tests {
             Some(("gitlab.com", "acme/platform/api"))
         );
         assert_eq!(host_and_path("acme/api"), None);
+    }
+
+    #[test]
+    fn listing_and_cloning_repositories() {
+        assert_eq!(
+            my_repositories(2),
+            [
+                "repo",
+                "list",
+                "--member",
+                "--output",
+                "json",
+                "--per-page=100",
+                "--page=2"
+            ]
+        );
+        let into = std::path::Path::new("/src/api");
+        assert_eq!(
+            clone("gitlab.example.com", "acme/platform/api", into),
+            [
+                "repo",
+                "clone",
+                "https://gitlab.example.com/acme/platform/api",
+                &into.to_string_lossy()
+            ]
+        );
     }
 
     /// What a user wrote stays one value, never a flag.

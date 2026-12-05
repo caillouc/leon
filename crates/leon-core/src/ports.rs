@@ -754,6 +754,15 @@ pub trait GitHub: Send + Sync + 'static {
         let _ = (repo, version, name, dir);
         Err(PortError::new("downloading Leon", "only on GitHub"))
     }
+    /// The repositories the user is a member of on this host, on each
+    /// one its CLI is logged in to (HOST-2). Blocks.
+    fn my_repositories(&self) -> Result<Vec<leon_domain::Repository>, PortError>;
+    /// Clones `repo` (as Leon writes it: `owner/name`, `<host>/<path>`)
+    /// into folder `into` with the host's own clone, with the protocol and
+    /// login set in its CLI, and returns that folder (HOST-3). With
+    /// [`Git::fetch`], the only git command Leon runs that writes. Blocks
+    /// as long as the clone runs.
+    fn clone_repository(&self, repo: &str, into: &Path) -> Result<PathBuf, PortError>;
     /// Doctor: its CLI installed, its version, logged in; missing or logged
     /// out is a problem only while one of the user's projects is on this
     /// host (`needed`, DOCTOR-1). Blocks.

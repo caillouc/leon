@@ -133,7 +133,7 @@ impl Workspace {
                 let project = this.form.project;
                 this.open_new_flow(project, None, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &AddProject, _, cx| this.add_project(cx)))
+            .on_action(cx.listener(|_, _: &AddProject, _, cx| Self::add_project(cx)))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
                 this.open_screen(Screen::Settings, window, cx);
             }))
@@ -200,7 +200,8 @@ impl Workspace {
             | Screen::Doctor
             | Screen::Tools
             | Screen::Settings
-            | Screen::Todos => None,
+            | Screen::Todos
+            | Screen::Repositories => None,
         }
     }
 

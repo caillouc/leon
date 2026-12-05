@@ -237,6 +237,20 @@ impl GitHub for GhCli {
             .map_err(|e| numbered("reading the pull request's changes", repo, number)(&e))
     }
 
+    fn my_repositories(&self) -> Result<Vec<leon_domain::Repository>, PortError> {
+        let error = |cause: &dyn Display| PortError::new("listing my GitHub repositories", cause);
+        let text = gh((self.path)(), &query::my_repositories(), None).map_err(|e| error(&e))?;
+        parse::repositories(&text).map_err(|e| error(&e))
+    }
+
+    fn clone_repository(&self, repo: &str, into: &Path) -> Result<std::path::PathBuf, PortError> {
+        query::owner_and_name(repo)
+            .ok_or_else(|| PortError::new("cloning", format!("{repo}: {NOT_OWNER_NAME}")))?;
+        gh((self.path)(), &query::clone(repo, into), None)
+            .map_err(|e| PortError::new("cloning", format!("{repo}: {e}")))?;
+        Ok(into.to_owned())
+    }
+
     fn request_copilot_review(&self, repo: &str, number: u64) -> Result<(), PortError> {
         let args = query::copilot_review(repo, number);
         self.change("requesting a Copilot review", repo, number, &args)

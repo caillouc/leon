@@ -6,6 +6,8 @@ use std::sync::Mutex;
 
 use leon_domain::{Check, CheckState, GhRef, Health, Host, Issue, PrState, PullRequest};
 
+use crate::Cloning;
+
 use super::*;
 use crate::ports::{GitHub, Storage};
 
@@ -81,6 +83,12 @@ impl GitHub for MissingHost {
     fn resolve_thread(&self, _repo: &str, _number: u64, _thread: &str) -> Result<(), PortError> {
         self.missing()
     }
+    fn my_repositories(&self) -> Result<Vec<leon_domain::Repository>, PortError> {
+        self.missing()
+    }
+    fn clone_repository(&self, _repo: &str, _into: &Path) -> Result<PathBuf, PortError> {
+        self.missing()
+    }
 }
 
 /// gitlab.com, where `/code/lab` is `acme/lab`: its branch `lab-fix` has
@@ -88,6 +96,8 @@ impl GitHub for MissingHost {
 #[derive(Default)]
 struct FakeGitLab {
     approved: Mutex<Vec<(String, u64)>>,
+    /// `(repository, folder)` of each clone, in order.
+    cloned: Mutex<Vec<(String, PathBuf)>>,
 }
 
 const LAB: &str = "gitlab.com/acme/lab";
@@ -202,7 +212,30 @@ impl GitHub for FakeGitLab {
     fn resolve_thread(&self, _repo: &str, _number: u64, _thread: &str) -> Result<(), PortError> {
         Ok(())
     }
+    fn my_repositories(&self) -> Result<Vec<leon_domain::Repository>, PortError> {
+        Ok([LAB, NEW, BROKEN]
+            .map(|repo| leon_domain::Repository {
+                repo: repo.into(),
+                url: format!("https://{repo}"),
+                description: String::new(),
+            })
+            .to_vec())
+    }
+    /// `gitlab.com/acme/broken` fails, as a clone into a folder taken would.
+    fn clone_repository(&self, repo: &str, into: &Path) -> Result<PathBuf, PortError> {
+        if repo == BROKEN {
+            return Err(PortError::new("cloning", "destination path already exists"));
+        }
+        self.cloned
+            .lock()
+            .unwrap()
+            .push((repo.into(), into.to_owned()));
+        Ok(into.to_owned())
+    }
 }
+
+const NEW: &str = "gitlab.com/acme/new";
+const BROKEN: &str = "gitlab.com/acme/broken";
 
 /// A core whose projects, `/code/lab` and `/code/lab-main`, are on GitLab,
 /// the GitHub CLI missing.
@@ -372,4 +405,60 @@ async fn a_project_added_or_removed_mid_run_changes_the_hosts_in_use() {
     h.core.send(Intent::RemoveProject(lab));
     let s = until(&h.core, "removed", |s| s.project_repos.len() == 1).await;
     assert!(!s.project_repos.contains_key(&lab));
+}
+
+/// HOST-2, HOST-3: my repositories on GitLab, `gh` missing; one picked not
+/// here is cloned then added, one whose folder already has it as `origin`
+/// is only added, a clone that fails says why.
+#[tokio::test(flavor = "multi_thread")]
+async fn picked_repositories_are_cloned_when_not_here_then_added() {
+    let storage = Arc::new(FakeStorage::default());
+    let (backends, gitlab) = (
+        Arc::new(FakeBackends::default()),
+        Arc::new(FakeGitLab::default()),
+    );
+    let core = start(
+        &tokio::runtime::Handle::current(),
+        Ports {
+            github: Arc::new(MissingHost(Host::GitHub)),
+            gitlab: Arc::clone(&gitlab) as Arc<dyn GitHub>,
+            ..ports(
+                Arc::clone(&storage) as Arc<dyn Storage>,
+                Arc::clone(&backends) as Arc<dyn Backends>,
+            )
+        },
+        Settings::default(),
+    );
+    until(&core, "loaded", |s| s.loaded).await;
+    core.send(Intent::RefreshRepositories);
+    let s = until(&core, "repositories", |s| s.repositories.is_some()).await;
+    assert_eq!(s.repositories.as_ref().unwrap().len(), 3);
+    assert_eq!(s.repositories_error, None);
+
+    core.send(Intent::AddRepositories {
+        repos: vec![LAB.into(), NEW.into(), BROKEN.into()],
+        parent: Some(PathBuf::from("/code")),
+    });
+    let s = until(&core, "added", |s| {
+        s.projects.len() == 2
+            && s.cloning
+                .get(BROKEN)
+                .is_some_and(|c| c != &Cloning::Running)
+    })
+    .await;
+    let mut paths: Vec<&Path> = s.projects.iter().map(|p| p.path.as_path()).collect();
+    paths.sort();
+    assert_eq!(paths, [Path::new("/code/lab"), Path::new("/code/new")]);
+    // `/code/lab` already has it as `origin`: added, not cloned.
+    assert_eq!(
+        *gitlab.cloned.lock().unwrap(),
+        [(NEW.to_owned(), PathBuf::from("/code/new"))]
+    );
+    assert_eq!(
+        s.cloning.get(BROKEN),
+        Some(&Cloning::Failed(
+            "cloning: destination path already exists".to_owned()
+        ))
+    );
+    assert!(!s.cloning.contains_key(NEW));
 }

@@ -114,6 +114,12 @@ pub(crate) struct State {
     pub my_issues: Arc<Vec<leon_domain::Issue>>,
     pub my_prs: Arc<Vec<leon_domain::PullRequest>>,
     pub github_error: Option<String>,
+    /// The repositories the user is a member of, `None` until read
+    /// (HOST-2), and why a host in use could not give its own.
+    pub repositories: Option<Arc<Vec<leon_domain::Repository>>>,
+    pub repositories_error: Option<String>,
+    /// The repositories being cloned, or whose clone failed (HOST-3).
+    pub cloning: Arc<HashMap<String, crate::snapshot::Cloning>>,
     /// The issue or pull request whose details are shown.
     pub detail: Option<crate::Detail>,
     pub pr_diff: Option<crate::PrDiff>,
@@ -396,6 +402,9 @@ impl State {
             my_issues: Arc::clone(&self.my_issues),
             my_prs: Arc::clone(&self.my_prs),
             github_error: self.github_error.clone(),
+            repositories: self.repositories.clone(),
+            repositories_error: self.repositories_error.clone(),
+            cloning: Arc::clone(&self.cloning),
             detail: self.detail.clone(),
             pr_diff: self.pr_diff.clone(),
             fold: Arc::clone(&self.fold),

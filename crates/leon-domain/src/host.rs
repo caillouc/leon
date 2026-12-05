@@ -112,6 +112,38 @@ impl Host {
     }
 }
 
+/// A repository the user is a member of on a host (HOST-2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Repository {
+    /// As Leon writes it: `owner/name` on GitHub, `<host>/<path>` on GitLab.
+    pub repo: String,
+    /// Its page on its host.
+    pub url: String,
+    /// What it holds, as its host says; empty without.
+    pub description: String,
+}
+
+impl Repository {
+    /// Its host.
+    pub fn host(&self) -> Host {
+        Host::of(&self.repo)
+    }
+}
+
+/// A repository as its host shows it: `owner/name`, `group/sub/name`,
+/// without a GitLab's host.
+pub fn repo_path(repo: &str) -> &str {
+    match Host::of(repo) {
+        Host::GitHub => repo,
+        Host::GitLab => repo.split_once('/').map_or(repo, |(_, path)| path),
+    }
+}
+
+/// The folder a repository is cloned into, in `parent`: its name (HOST-3).
+pub fn clone_folder(parent: &std::path::Path, repo: &str) -> std::path::PathBuf {
+    parent.join(crate::repo_name(repo))
+}
+
 /// A host name that is a GitLab's by its name alone: gitlab.com, or a
 /// company's `gitlab.…`. Others are GitLab when its CLI is logged in to
 /// them.
@@ -163,7 +195,7 @@ pub fn repo_address(url: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Host, named_gitlab, repo_address, repo_of_remote};
+    use super::{Host, named_gitlab, repo_address, repo_of_remote, repo_path};
     use crate::Health;
 
     #[test]
@@ -258,6 +290,19 @@ mod tests {
             let got = Host::of(repo);
             assert_eq!((got, got.request(), got.request_sign()), (host, word, sign));
         }
+    }
+
+    #[test]
+    fn a_repository_shows_as_its_host_does() {
+        assert_eq!(repo_path("acme/api"), "acme/api");
+        assert_eq!(
+            repo_path("gitlab.com/acme/platform/api"),
+            "acme/platform/api"
+        );
+        assert_eq!(
+            super::clone_folder(std::path::Path::new("/src"), "gitlab.com/acme/platform/api"),
+            std::path::Path::new("/src/api")
+        );
     }
 
     #[test]

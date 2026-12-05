@@ -1,7 +1,8 @@
 //! Right-click menus: a flow's in the left pane (NAV-3, NAV-4, NAV-8:
 //! rename in place, pin, mark as unread, archive, delete), a project's
 //! (remove it from Leon), and a conversation's on its Flow box (NAV-4: mark
-//! it as unread). Deleting and removing ask first.
+//! it as unread); and "+ Add project"'s (a folder, or one of the user's
+//! repositories, HOST-2). Deleting and removing ask first.
 
 use gpui::{
     AnyElement, Context, IntoElement, PromptLevel, Stateful, Window, anchored, deferred, div,
@@ -20,6 +21,8 @@ pub(crate) enum MenuFor {
     Flow(FlowId),
     Project(ProjectId),
     Conversation(ConversationId),
+    /// "+ Add project" in the left pane's Projects header.
+    AddProject,
 }
 
 impl Workspace {
@@ -42,6 +45,20 @@ impl Workspace {
                 cx,
                 move |this, _, _| this.core.send(Intent::MarkConversationUnread(id)),
             )],
+            MenuFor::AddProject => vec![
+                menu_item("add-folder", "Add a folder…", false, cx, |_, _, cx| {
+                    Self::add_project(cx);
+                }),
+                menu_item(
+                    "from-repositories",
+                    "From my repositories…",
+                    false,
+                    cx,
+                    |this, window, cx| {
+                        this.open_screen(crate::workspace::Screen::Repositories, window, cx);
+                    },
+                ),
+            ],
         };
         let menu = div()
             .id("row-menu")

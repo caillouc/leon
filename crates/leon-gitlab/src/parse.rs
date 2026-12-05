@@ -6,8 +6,8 @@
 //! (`leon_domain::GhRef::from_url`).
 
 use leon_domain::{
-    Check, CheckState, Comment, GhKind, GhRef, Issue, Label, PrState, PullRequest, ReviewThread,
-    unix_ms,
+    Check, CheckState, Comment, GhKind, GhRef, Issue, Label, PrState, PullRequest, Repository,
+    ReviewThread, repo_address, unix_ms,
 };
 use serde_json::Value;
 
@@ -36,6 +36,25 @@ pub(crate) fn hosts(json: &str) -> Result<Vec<LoggedIn>, serde_json::Error> {
             Some(LoggedIn {
                 host: text(&h["host"])?,
                 ok: h["state"].as_str() == Some("success"),
+            })
+        })
+        .collect())
+}
+
+/// The repositories of `glab repo list --member --output json` (recorded
+/// 2026-12-05): each as Leon writes it, from its page's address.
+pub(crate) fn repositories(json: &str) -> Result<Vec<Repository>, serde_json::Error> {
+    let root: Value = serde_json::from_str(json)?;
+    Ok(root
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| {
+            let url = text(&r["web_url"])?;
+            Some(Repository {
+                repo: repo_address(&url)?,
+                url,
+                description: text(&r["description"]).unwrap_or_default(),
             })
         })
         .collect())

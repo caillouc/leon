@@ -8,7 +8,7 @@ use serde_json::json;
 
 use super::{
     LoggedIn, branch_pipeline, closes_issues, hosts, issue, merge_request, merge_request_number,
-    my_issues, my_merge_requests,
+    my_issues, my_merge_requests, repositories,
 };
 
 macro_rules! fixture {
@@ -273,4 +273,21 @@ fn recorded_auth_status() {
             ok: true,
         }]
     );
+}
+
+/// HOST-2: my repositories, each as Leon writes it, its host first.
+#[test]
+fn recorded_repositories_i_am_a_member_of() {
+    let repos = repositories(fixture!("repo-list-member.json")).unwrap();
+    let names: Vec<&str> = repos.iter().map(|r| r.repo.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "gitlab.example.com/acme/repo-1",
+            "gitlab.example.com/acme-labs/repo-2",
+            "gitlab.example.com/acme/repo-3",
+            "gitlab.example.com/acme/repo-4"
+        ]
+    );
+    assert_eq!(repos[0].url, "https://gitlab.example.com/acme/repo-1");
 }

@@ -173,6 +173,17 @@ pub enum Intent {
     RefreshGit(FlowId),
     /// Re-read my issues and pull requests (GH-2, GH-3).
     RefreshGitHub,
+    /// Read again the repositories the user is a member of (HOST-2).
+    RefreshRepositories,
+    /// Add these repositories (as Leon writes them) as projects, each
+    /// cloned first into `parent` when it is not there yet (HOST-2,
+    /// HOST-3).
+    AddRepositories {
+        /// The repositories picked.
+        repos: Vec<String>,
+        /// The folder to clone into; `None` when every one is here.
+        parent: Option<std::path::PathBuf>,
+    },
     /// Run the doctor's checks again, and look for a newer Leon (DOCTOR-3).
     RunDoctor,
     /// Download, check and put in place the newer Leon found (DOCTOR-3).

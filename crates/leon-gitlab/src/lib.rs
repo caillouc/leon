@@ -24,11 +24,11 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use leon_core::ports::{GitHub, PortError, SearchPath, inherited_path};
-use leon_domain::{Check, FileDiff, GhKind, GhRef, Issue, PullRequest, parse_diff};
+use leon_domain::{Check, FileDiff, GhKind, GhRef, Issue, PullRequest, Repository, parse_diff};
 
 use crate::parse::LoggedIn;
 use crate::query::host_and_path;
-use crate::run::{GlabError, glab};
+use crate::run::{GlabError, glab, glab_on};
 
 /// [`GitHub`] for GitLab, through the `glab` command line and the login the
 /// user gave it.
@@ -293,6 +293,34 @@ impl GitHub for GlabCli {
             repo,
         )?
         .ok_or_else(|| PortError::new("reading the issue", format!("{item}: GitLab sent none")))
+    }
+
+    fn my_repositories(&self) -> Result<Vec<Repository>, PortError> {
+        let mut repos = Vec::new();
+        for host in self.logged_in()? {
+            let error = |e: &dyn Display| {
+                PortError::new("listing my GitLab repositories", format!("{host}: {e}"))
+            };
+            for page in 1.. {
+                let out = glab_on((self.path)(), &host, &query::my_repositories(page))
+                    .map_err(|e| error(&e))?;
+                let found = parse::repositories(&out).map_err(|e| error(&e))?;
+                let last = found.len() < query::PER_PAGE;
+                repos.extend(found);
+                if last {
+                    break;
+                }
+            }
+        }
+        Ok(repos)
+    }
+
+    fn clone_repository(&self, repo: &str, into: &Path) -> Result<std::path::PathBuf, PortError> {
+        let (host, path) = host_and_path(repo)
+            .ok_or_else(|| PortError::new("cloning", format!("{repo}: {NOT_GITLAB}")))?;
+        self.run(&query::clone(host, path, into))
+            .map_err(|e| PortError::new("cloning", format!("{repo}: {e}")))?;
+        Ok(into.to_owned())
     }
 
     fn approve(&self, repo: &str, number: u64) -> Result<(), PortError> {

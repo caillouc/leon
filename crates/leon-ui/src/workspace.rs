@@ -35,6 +35,8 @@ pub(crate) enum Screen {
     Settings,
     /// Every flow's to-dos (TODO-3).
     Todos,
+    /// The repositories the user is a member of (HOST-2).
+    Repositories,
 }
 
 /// The tab shown for a flow (FLOW-3): its diagram, one of its conversations,
@@ -109,6 +111,8 @@ pub struct Workspace {
     pub(crate) open_details: crate::markdown::OpenDetails,
     pub(crate) gh: crate::github::GhState,
     pub(crate) tools_form: crate::tools_view::ToolsForm,
+    /// The Repositories page's search and picks (HOST-2).
+    pub(crate) repos: crate::repositories_page::RepoState,
     pub(crate) settings_form: crate::settings_fold::SettingsForm,
     pub(crate) flash: crate::flash::Flash,
     /// Open the next new flow when it shows up.
@@ -191,6 +195,7 @@ impl Workspace {
         let (right, right_subscriptions) = RightState::new(window, cx);
         let (todos, todo_subscriptions) = crate::todos_view::TodoState::new(window, cx);
         let tools_form = crate::tools_view::ToolsForm::new(window, cx);
+        let repos = crate::repositories_page::RepoState::new(window, cx);
         let settings_form = crate::settings_fold::SettingsForm::new(window, cx);
         let mut subscriptions = vec![
             cx.subscribe_in(
@@ -273,6 +278,7 @@ impl Workspace {
             open_details: crate::markdown::OpenDetails::default(),
             gh,
             tools_form,
+            repos,
             settings_form,
             flash: crate::flash::Flash::default(),
             pending_open: false,
@@ -413,18 +419,35 @@ impl Workspace {
         self.form_text.focus_handle(cx).focus(window, cx);
     }
 
-    pub(crate) fn add_project(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn add_project(cx: &mut Context<Self>) {
+        Self::pick_folder(
+            "Add project",
+            |this, path| this.core.send(Intent::AddProject(path)),
+            cx,
+        );
+    }
+
+    /// Asks for a folder with the system's picker, which can also create
+    /// one; `on_pick` gets it.
+    pub(crate) fn pick_folder(
+        prompt: &'static str,
+        on_pick: impl Fn(&mut Self, std::path::PathBuf) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Add project".into()),
+            prompt: Some(prompt.into()),
         });
-        let core = self.core.clone();
-        cx.spawn(async move |_, _| {
+        cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = paths.await {
                 for path in paths {
-                    core.send(Intent::AddProject(path));
+                    // The window gone, nothing waits for the folder.
+                    let _ = this.update(cx, |this, cx| {
+                        on_pick(this, path);
+                        cx.notify();
+                    });
                 }
             }
         })
@@ -508,6 +531,7 @@ impl Render for Workspace {
             Screen::Tools => self.render_tools(cx),
             Screen::Settings => self.render_settings(cx),
             Screen::Todos => self.render_todos(cx),
+            Screen::Repositories => self.render_repositories(cx),
         };
         let root = self.shortcut_handlers(div(), cx);
         root.size_full()

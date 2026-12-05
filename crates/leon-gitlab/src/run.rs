@@ -28,7 +28,24 @@ impl fmt::Display for GlabError {
 
 /// Runs `glab args…` and returns what it printed.
 pub(crate) fn glab(path: Option<&OsString>, args: &[String]) -> Result<String, GlabError> {
-    let out = command(path, args).output().map_err(|e| spawn_error(&e))?;
+    output(command(path, args))
+}
+
+/// Runs `glab args…` on `host`, for a command that takes no host of its
+/// own: `GITLAB_HOST`, as `glab repo clone --help` shows for a
+/// self-managed GitLab (1.131.0, 2026-12-05).
+pub(crate) fn glab_on(
+    path: Option<&OsString>,
+    host: &str,
+    args: &[String],
+) -> Result<String, GlabError> {
+    let mut cmd = command(path, args);
+    cmd.env("GITLAB_HOST", host);
+    output(cmd)
+}
+
+fn output(mut cmd: Command) -> Result<String, GlabError> {
+    let out = cmd.output().map_err(|e| spawn_error(&e))?;
     if out.status.success() {
         return String::from_utf8(out.stdout).map_err(|e| GlabError::Failed(e.to_string()));
     }

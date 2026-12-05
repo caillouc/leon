@@ -470,3 +470,33 @@ fn a_pull_requests_diff_from_github() {
     assert_eq!((readme.added, readme.removed), (6, 1));
     assert_eq!(readme.status, leon_domain::FileStatus::Modified);
 }
+
+/// HOST-2: every repository the user is a member of, two pages as `gh api
+/// --paginate` prints them. Shaped as GitHub's REST docs show `GET
+/// /user/repos` (read 2026-12-05); ⚠️ not recorded: no `gh` here.
+#[test]
+fn repositories_over_pages() {
+    let page = |names: &[&str]| {
+        serde_json::Value::Array(
+            names
+                .iter()
+                .map(|n| {
+                    json!({ "id": 1, "full_name": n, "name": "x", "private": true,
+                    "html_url": format!("https://github.com/{n}"), "description": null,
+                    "owner": { "login": "acme" }, "clone_url": "", "ssh_url": "" })
+                })
+                .collect(),
+        )
+    };
+    let text = format!(
+        "{}\n{}",
+        page(&["acme/api", "acme/web"]),
+        page(&["other-org/tools", "not-a-repo"])
+    );
+    let repos = super::repositories(&text).unwrap();
+    let names: Vec<&str> = repos.iter().map(|r| r.repo.as_str()).collect();
+    assert_eq!(names, ["acme/api", "acme/web", "other-org/tools"]);
+    assert_eq!(repos[0].url, "https://github.com/acme/api");
+    assert_eq!(repos[0].description, "");
+    assert_eq!(super::repositories("").unwrap(), []);
+}

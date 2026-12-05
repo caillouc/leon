@@ -28,6 +28,7 @@ mod models;
 pub mod ports;
 pub mod programs;
 mod repo;
+mod repositories;
 mod reviewed;
 mod settings;
 mod snapshot;
@@ -44,8 +45,8 @@ pub use intent::Intent;
 pub use latest::latest_models;
 pub use model_pick::settings_for_agent;
 pub use snapshot::{
-    Acting, ConversationView, Detail, FlowView, GitView, Leon, Notification, PrDiff, Question,
-    Snapshot, Subagents, TranscriptView,
+    Acting, Cloning, ConversationView, Detail, FlowView, GitView, Leon, Notification, PrDiff,
+    Question, Snapshot, Subagents, TranscriptView,
 };
 
 #[cfg(test)]

@@ -1,0 +1,62 @@
+[
+  {
+    "id": 501,
+    "description": "",
+    "name": "Repo 1",
+    "name_with_namespace": "Acme / Repo 1",
+    "path": "repo-1",
+    "path_with_namespace": "acme/repo-1",
+    "default_branch": "main",
+    "visibility": "private",
+    "archived": false,
+    "ssh_url_to_repo": "git@gitlab.example.com:acme/repo-1.git",
+    "http_url_to_repo": "https://gitlab.example.com/acme/repo-1.git",
+    "web_url": "https://gitlab.example.com/acme/repo-1",
+    "open_issues_count": 0
+  },
+  {
+    "id": 502,
+    "description": "",
+    "name": "Repo 2",
+    "name_with_namespace": "Acme-Labs / Repo 2",
+    "path": "repo-2",
+    "path_with_namespace": "acme-labs/repo-2",
+    "default_branch": "master",
+    "visibility": "private",
+    "archived": false,
+    "ssh_url_to_repo": "git@gitlab.example.com:acme-labs/repo-2.git",
+    "http_url_to_repo": "https://gitlab.example.com/acme-labs/repo-2.git",
+    "web_url": "https://gitlab.example.com/acme-labs/repo-2",
+    "open_issues_count": 0
+  },
+  {
+    "id": 503,
+    "description": "",
+    "name": "Repo 3",
+    "name_with_namespace": "Acme / Repo 3",
+    "path": "repo-3",
+    "path_with_namespace": "acme/repo-3",
+    "default_branch": "main",
+    "visibility": "private",
+    "archived": false,
+    "ssh_url_to_repo": "git@gitlab.example.com:acme/repo-3.git",
+    "http_url_to_repo": "https://gitlab.example.com/acme/repo-3.git",
+    "web_url": "https://gitlab.example.com/acme/repo-3",
+    "open_issues_count": 0
+  },
+  {
+    "id": 504,
+    "description": "",
+    "name": "Repo 4",
+    "name_with_namespace": "Acme / Repo 4",
+    "path": "repo-4",
+    "path_with_namespace": "acme/repo-4",
+    "default_branch": "master",
+    "visibility": "private",
+    "archived": false,
+    "ssh_url_to_repo": "git@gitlab.example.com:acme/repo-4.git",
+    "http_url_to_repo": "https://gitlab.example.com/acme/repo-4.git",
+    "web_url": "https://gitlab.example.com/acme/repo-4",
+    "open_issues_count": 0
+  }
+]

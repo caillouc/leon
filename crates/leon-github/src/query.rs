@@ -149,6 +149,31 @@ pub(crate) fn pull_request_diff(repo: &str, number: u64) -> Vec<String> {
     ])
 }
 
+/// `gh api --paginate` for every repository the user is a member of: their
+/// own, those they collaborate on, their organizations' (HOST-2). `gh repo
+/// list` lists only what one user or organization owns (GitHub CLI manual,
+/// read 2026-12-05); GitHub's REST "List repositories for the authenticated
+/// user", `GET /user/repos` with `affiliation`, gives them all (GitHub REST
+/// API docs, read 2026-12-05). ⚠️ not run: no `gh` here.
+pub(crate) fn my_repositories() -> Vec<String> {
+    owned([
+        "api",
+        "--paginate",
+        "user/repos?affiliation=owner,collaborator,organization_member&per_page=100",
+    ])
+}
+
+/// `gh repo clone <owner/name> <folder>`: the clone with the protocol set in
+/// `gh` (HOST-3; GitHub CLI manual, read 2026-12-05). ⚠️ not run.
+pub(crate) fn clone(repo: &str, into: &std::path::Path) -> Vec<String> {
+    vec![
+        "repo".to_owned(),
+        "clone".to_owned(),
+        repo.to_owned(),
+        into.to_string_lossy().into_owned(),
+    ]
+}
+
 /// `gh pr edit` asking Copilot to review pull request `number` of `repo`.
 pub(crate) fn copilot_review(repo: &str, number: u64) -> Vec<String> {
     owned([
@@ -421,6 +446,20 @@ mod tests {
                 "-f".to_owned(),
                 format!("body={body}"),
             ]
+        );
+    }
+
+    #[test]
+    fn listing_and_cloning_repositories() {
+        let list = super::my_repositories();
+        assert_eq!(list[..2], ["api", "--paginate"]);
+        assert!(
+            list[2].starts_with("user/repos?affiliation=owner,collaborator,organization_member")
+        );
+        let into = std::path::Path::new("/src/api");
+        assert_eq!(
+            super::clone("acme/api", into),
+            ["repo", "clone", "acme/api", &into.to_string_lossy()]
         );
     }
 }

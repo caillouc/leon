@@ -94,6 +94,7 @@ impl Workspace {
         match screen {
             Screen::Tools => self.core.send(Intent::RefreshTools),
             Screen::Doctor => self.core.send(Intent::RunDoctor),
+            Screen::Repositories => self.core.send(Intent::RefreshRepositories),
             Screen::Settings => self.load_settings_form(window, cx),
             Screen::Nothing
             | Screen::Flow(_)

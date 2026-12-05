@@ -245,6 +245,12 @@ impl GitHub for FakeGitHub {
     fn resolve_thread(&self, _repo: &str, _number: u64, _thread: &str) -> Result<(), PortError> {
         Ok(())
     }
+    fn my_repositories(&self) -> Result<Vec<leon_domain::Repository>, PortError> {
+        Ok(vec![])
+    }
+    fn clone_repository(&self, repo: &str, _into: &Path) -> Result<PathBuf, PortError> {
+        Err(PortError::new("cloning", format!("{repo}: not here")))
+    }
     fn latest_release(&self, repo: &str) -> Result<leon_domain::Release, PortError> {
         assert_eq!(repo, "acme/leon");
         Ok(super::update::release())

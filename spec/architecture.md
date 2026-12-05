@@ -326,10 +326,12 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
 ## git (P6)
 
 - Read-only commands with `--no-optional-locks`; the user's diff settings are
-  overridden so the output always parses (`crates/leon-git`). The one write
-  is `git fetch --no-write-fetch-head --no-auto-maintenance origin <base>`,
-  with `GIT_TERMINAL_PROMPT=0`, run by the core at most every five minutes
-  per folder (I22).
+  overridden so the output always parses (`crates/leon-git`). Leon runs
+  two git commands that write, nothing else: `git fetch
+  --no-write-fetch-head --no-auto-maintenance origin <base>`, with
+  `GIT_TERMINAL_PROMPT=0`, run by the core at most every five minutes per
+  folder (I22); and a repository's clone, through its host's CLI, when the
+  user adds it from Repositories (`GitHub::clone_repository`, HOST-3, I48).
 - Uncommitted: `git status --porcelain=v2 -z` for untracked files, one
   `git diff HEAD` for tracked ones; untracked files are read from disk.
 - Branch diff: `git diff <merge-base(base, HEAD)> HEAD`; the base is
@@ -431,6 +433,28 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   note --message=…`, `mr note resolve <id>`, `mr diff --raw`. `glab` runs
   with `GLAB_NO_PROMPT=1`, no colour, no update check, and without
   `GITLAB_HOST`, which would win over the host Leon names.
+- Repositories (HOST-2 to HOST-4, I48): `GitHub::my_repositories` lists
+  those the user is a member of on each host whose CLI is logged in — on
+  GitHub `gh api --paginate user/repos?affiliation=owner,collaborator,
+  organization_member` (GitHub's REST docs, 2026-12-05; ⚠️ not run, no
+  `gh` here), its pages one JSON array after the other; on GitLab `glab
+  repo list --member --output json`, 100 a page, with `GITLAB_HOST` naming
+  each host logged in (run 2026-12-05) — read from both hosts with the
+  lists' rule (`hosts::on_both`) into `Snapshot::repositories`. One is
+  here when one of Leon's projects has it as `origin` (`project_repos`,
+  never by name, so its https and ssh remotes are the same). Adding them
+  (`Intent::AddRepositories`, `crates/leon-core/src/repositories.rs`):
+  one already a project is left; one whose folder in the parent picked
+  (`leon_domain::clone_folder`: its name) already has it as `origin` is
+  added; any other is cloned there with its host's own clone (`gh repo
+  clone <owner/name> <folder>`, `glab repo clone https://<host>/<path>
+  <folder>`, with the protocol and login set in that CLI; ⚠️ neither run
+  for real), each on its own blocking thread, not a slot of the short jobs,
+  shown in `Snapshot::cloning` (running, or why it failed) until its
+  folder is added as a project. `clone_repository(repo, folder)` returns
+  the folder, for the Project workspace's "Clone" too. The parent folder is
+  asked each time: Leon keeps no remembered folder of this kind yet (a
+  question for the maintainer).
 - Words: one concept in code (`PullRequest`), each host's own on screen
   (`leon_domain::Host::request`, `request_sign`; `GhRef::number_text`:
   `#12`, `!12`; `crates/leon-ui/src/host_words.rs` for lists, labels and

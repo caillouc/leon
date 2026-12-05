@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use leon_domain::{Check, FlowId, GhKind, GhRef, Host, Issue, ProjectId, PullRequest};
+use leon_domain::{Check, FlowId, GhKind, GhRef, Issue, ProjectId, PullRequest};
 
 use crate::app::Core;
 use crate::ports::{GitHub, PortError};
@@ -31,6 +31,10 @@ pub(crate) enum Internal {
     BranchChecks(PathBuf, Vec<Check>),
     /// Each project's repository, from its `origin` (HOST-1).
     ProjectRepos(HashMap<ProjectId, String>),
+    /// The repositories the user is a member of (HOST-2).
+    Repositories(Result<Found, String>),
+    /// A repository cloned into its folder, or why not (HOST-3).
+    Cloned(String, Result<PathBuf, String>),
     /// The working tree holding a folder of a flow, `None` outside a
     /// repository, whether it is a repository's own checkout, and how the
     /// conversation came there (CTX-2).
@@ -228,30 +232,40 @@ impl Core {
         let used = crate::hosts::used(self.state.project_repos.values());
         let tx = self.internal_tx.clone();
         crate::jobs::spawn(move || {
-            let (mut issues, mut prs) = (Vec::new(), Vec::new());
-            let (mut read, mut errors) = (false, Vec::new());
-            for host in Host::ALL {
-                let port = hosts.get(host);
-                match port
-                    .my_issues()
+            let lists = crate::hosts::on_both(&hosts, &used, |port| {
+                port.my_issues()
                     .and_then(|i| port.my_pull_requests().map(|p| (i, p)))
-                {
-                    Ok((i, p)) => {
-                        read = true;
-                        issues.extend(i);
-                        prs.extend(p);
-                    }
-                    Err(error) if used.contains(&host) => errors.push(error.to_string()),
-                    Err(error) => tracing::debug!(%error, "my lists on a host not in use"),
-                }
-            }
-            let error = (!errors.is_empty()).then(|| errors.join("\n"));
-            let lists = match error {
-                Some(error) if !read => Err(error),
-                error => Ok((issues, prs, error)),
-            };
+            })
+            .map(|(read, error)| {
+                let (issues, prs): (Vec<_>, Vec<_>) = read.into_iter().unzip();
+                (issues.concat(), prs.concat(), error)
+            });
             let _ = tx.send(Internal::Lists(lists));
         });
+    }
+
+    /// An action on a host's item, or on its repositories (GH-5..8, GL-2,
+    /// HOST-2, HOST-3).
+    pub(crate) fn on_host(&mut self, intent: crate::Intent) {
+        use crate::Intent;
+        match intent {
+            Intent::RequestCopilotReview(item) => self.request_review(item),
+            Intent::Approve(item) => self.approve(item),
+            Intent::Comment(item, body) => self.comment(item, body),
+            Intent::SetDraft(item, draft) => self.set_draft(item, draft),
+            Intent::ReplyToThread {
+                pr,
+                thread,
+                body,
+                resolve,
+            } => self.reply_to_thread(pr, thread, body, resolve),
+            Intent::ResolveThread { pr, thread } => self.resolve_thread(pr, thread),
+            Intent::RefreshRepositories => self.refresh_repositories(),
+            Intent::AddRepositories { repos, parent } => {
+                self.add_repositories(repos, parent.as_deref());
+            }
+            _ => {}
+        }
     }
 
     /// Asks Copilot to review a pull request (GH-5).
@@ -447,6 +461,8 @@ impl Core {
             Internal::Fetched(dir) => self.refresh_folder(dir),
             Internal::Pr(dir, pr) => self.folder_pr_read(dir, pr.map(|pr| *pr)),
             Internal::BranchChecks(dir, checks) => self.branch_checks_read(dir, checks),
+            Internal::Repositories(read) => self.repositories_read(read),
+            Internal::Cloned(repo, cloned) => self.cloned(repo, cloned),
             Internal::ProjectRepos(repos) => {
                 self.state.project_repos = Arc::new(repos);
                 self.refresh_lists();
@@ -554,6 +570,10 @@ impl Core {
 
 /// My issues and requests, with why a host in use could not give its own.
 pub(crate) type Lists = (Vec<Issue>, Vec<PullRequest>, Option<String>);
+
+/// The repositories the user is a member of, with why a host in use could
+/// not give its own.
+pub(crate) type Found = (Vec<leon_domain::Repository>, Option<String>);
 
 /// Git state kept per folder.
 pub(crate) type GitMap = Arc<HashMap<PathBuf, GitView>>;

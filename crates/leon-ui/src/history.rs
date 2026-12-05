@@ -27,7 +27,8 @@ impl Place {
             | Screen::Doctor
             | Screen::Tools
             | Screen::Settings
-            | Screen::Todos => Some(Self::Page(screen)),
+            | Screen::Todos
+            | Screen::Repositories => Some(Self::Page(screen)),
             Screen::Nothing | Screen::NewFlow => None,
         }
     }

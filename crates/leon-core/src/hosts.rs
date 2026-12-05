@@ -60,6 +60,30 @@ pub(crate) fn used<'a>(repos: impl IntoIterator<Item = &'a String>) -> HashSet<H
     repos.into_iter().map(|repo| Host::of(repo)).collect()
 }
 
+/// Reads `read` on both hosts: what each gave, and why a host in use did
+/// not; an error when one in use failed and no host gave anything. A host
+/// no project is on that fails — its CLI missing or logged out — says
+/// nothing: Doctor says why (HOST-1).
+pub(crate) fn on_both<T>(
+    hosts: &Hosts,
+    used: &HashSet<Host>,
+    read: impl Fn(&dyn GitHub) -> Result<T, crate::ports::PortError>,
+) -> Result<(Vec<T>, Option<String>), String> {
+    let (mut found, mut errors) = (Vec::new(), Vec::new());
+    for host in Host::ALL {
+        match read(hosts.get(host)) {
+            Ok(value) => found.push(value),
+            Err(error) if used.contains(&host) => errors.push(error.to_string()),
+            Err(error) => tracing::debug!(%error, "a host not in use"),
+        }
+    }
+    let error = (!errors.is_empty()).then(|| errors.join("\n"));
+    match error {
+        Some(error) if found.is_empty() => Err(error),
+        error => Ok((found, error)),
+    }
+}
+
 impl Core {
     /// Both hosts' ports.
     pub(crate) fn hosts(&self) -> Hosts {
