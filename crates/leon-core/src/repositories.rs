@@ -10,33 +10,28 @@ use std::sync::Arc;
 use leon_domain::clone_folder;
 
 use crate::app::Core;
-use crate::repo::{Found, Internal};
+use crate::hosts::ByHost;
+use crate::repo::Internal;
 use crate::snapshot::Cloning;
 
 impl Core {
     /// Reads the repositories the user is a member of on both hosts.
     pub(crate) fn refresh_repositories(&mut self) {
         let hosts = self.hosts();
-        let used = crate::hosts::used(self.state.project_repos.values());
         let tx = self.internal_tx.clone();
         crate::jobs::spawn(move || {
-            let found = crate::hosts::on_both(&hosts, &used, crate::ports::GitHub::my_repositories)
-                .map(|(found, error)| (found.concat(), error));
+            let found = crate::hosts::on_both(&hosts, crate::ports::GitHub::my_repositories);
             let _ = tx.send(Internal::Repositories(found));
         });
     }
 
-    pub(crate) fn repositories_read(&mut self, read: Result<Found, String>) {
-        match read {
-            Ok((repos, error)) => {
-                self.state.repositories = Some(Arc::new(repos));
-                self.state.repositories_error = error;
-            }
-            Err(error) => {
-                self.state.repositories.get_or_insert_with(Arc::default);
-                self.state.repositories_error = Some(error);
-            }
-        }
+    /// The repositories each host gave; a host that failed keeps its own.
+    pub(crate) fn repositories_read(&mut self, read: ByHost<Vec<leon_domain::Repository>>) {
+        let used = crate::hosts::used(self.state.project_repos.values());
+        let previous = self.state.repositories.clone().unwrap_or_default();
+        let (repos, error) = crate::hosts::merge(&previous, read, &used, |r| &r.repo);
+        self.state.repositories = Some(Arc::new(repos));
+        self.state.repositories_error = error;
     }
 
     /// Adds `repos` as projects: one already a project stays as it is; one

@@ -143,6 +143,8 @@ fn file(path: &str) -> FileDiff {
 #[derive(Default)]
 pub(super) struct FakeGitHub {
     reviews: Mutex<Vec<u64>>,
+    /// My issues are read: `acme/api#12`; else `gh` is not logged in.
+    pub lists: std::sync::atomic::AtomicBool,
 }
 
 impl GitHub for FakeGitHub {
@@ -195,6 +197,9 @@ impl GitHub for FakeGitHub {
         }))
     }
     fn my_issues(&self) -> Result<Vec<Issue>, PortError> {
+        if self.lists.load(std::sync::atomic::Ordering::SeqCst) {
+            return Ok(vec![self.issue("acme/api", 12)?]);
+        }
         Err(PortError::new("listing my issues", "gh is not logged in"))
     }
     fn my_pull_requests(&self) -> Result<Vec<PullRequest>, PortError> {

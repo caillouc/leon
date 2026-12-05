@@ -420,13 +420,22 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   whose `origin` Leon does not place goes to GitHub, as before: `gh` finds
   its repository by itself. `leon_domain::repo_address` gives any remote
   as `host/path`, the same for its https and ssh addresses (HOST-4).
-- My issues and requests are read from both hosts and shown together. A
-  host no project is on (`hosts::used`, from `Snapshot::project_repos`,
-  read in the background at startup before the lists) and that fails —
-  its CLI missing or logged out — shows nothing and says nothing; Doctor
-  says why: its section is a problem only while a project is on its host
-  (`GitHub::doctor(needed)`, `Host::not_installed`, `Host::logged_out`,
-  DOCTOR-1).
+- My issues and requests are read from both hosts at once (`hosts::on_both`,
+  one thread each) and shown together (`hosts::merge`): a host that fails
+  keeps the items it gave before, and its error shows while a project is on
+  it (`hosts::used`, from `Snapshot::project_repos`, read in the background
+  at startup before the lists); a host no project is on that fails — its
+  CLI missing or logged out — says nothing. Doctor says why: its section is
+  a problem only while a project is on its host (`GitHub::doctor(needed)`,
+  `Host::not_installed`, `Host::logged_out`, DOCTOR-1).
+- `glab` is run only for a host it is logged in to (`GlabCli::on_host`;
+  else "glab is not logged in to <host>"). Those hosts come from `glab auth
+  status --all --output json`, kept five minutes (`leon-gitlab`'s
+  `HostCache`), a failed or empty read never kept, read again each time
+  Doctor runs; the core holds them (`Snapshot::gitlab_hosts`,
+  `GitHub::logged_in_hosts`). A link to a GitLab item on another host
+  opens in the browser like any other link (`links::shown_in_leon`), and
+  `link_github` refuses it, telling the agent the command to run.
 - A folder's branch without a request gets its latest pipeline or checks
   (`GitHub::branch_checks`, HOST-5): GitHub's last commit's
   `statusCheckRollup`, GitLab's latest pipeline's jobs, kept in

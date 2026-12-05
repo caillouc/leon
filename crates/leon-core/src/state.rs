@@ -120,6 +120,8 @@ pub(crate) struct State {
     /// (HOST-2), and why a host in use could not give its own.
     pub repositories: Option<Arc<Vec<leon_domain::Repository>>>,
     pub repositories_error: Option<String>,
+    /// The GitLab hosts `glab` is logged in to (HOST-1).
+    pub gitlab_hosts: Arc<Vec<String>>,
     /// The repositories being cloned, or whose clone failed (HOST-3).
     pub cloning: Arc<HashMap<String, crate::snapshot::Cloning>>,
     /// The issue or pull request whose details are shown.
@@ -421,6 +423,7 @@ impl State {
             github_error: self.github_error.clone(),
             repositories: self.repositories.clone(),
             repositories_error: self.repositories_error.clone(),
+            gitlab_hosts: Arc::clone(&self.gitlab_hosts),
             cloning: Arc::clone(&self.cloning),
             detail: self.detail.clone(),
             pr_diff: self.pr_diff.clone(),

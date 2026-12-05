@@ -70,6 +70,9 @@ pub struct Snapshot {
     pub repositories: Option<Arc<Vec<leon_domain::Repository>>>,
     /// Why a host some project is on could not list its repositories.
     pub repositories_error: Option<String>,
+    /// The GitLab hosts `glab` is logged in to: an item on another opens
+    /// in the browser (HOST-1).
+    pub gitlab_hosts: Arc<Vec<String>>,
     /// The repositories being cloned, or whose clone failed, by repository
     /// as Leon writes it (HOST-3); one cloned is gone from here, a project.
     pub cloning: Arc<HashMap<String, Cloning>>,

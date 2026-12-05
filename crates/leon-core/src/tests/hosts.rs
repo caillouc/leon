@@ -129,6 +129,9 @@ fn merge_request() -> PullRequest {
 }
 
 impl GitHub for FakeGitLab {
+    fn logged_in_hosts(&self) -> Vec<String> {
+        vec!["gitlab.com".into()]
+    }
     fn doctor(&self, _needed: bool) -> leon_domain::DoctorSection {
         leon_domain::DoctorSection {
             title: "GitLab CLI".into(),
@@ -343,20 +346,120 @@ async fn a_host_cli_no_project_needs_is_optional() {
     assert!(sections.iter().any(|s| s.title == "GitLab CLI"));
 }
 
-/// With `glab` missing (the usual ports), GitHub works as before and the
-/// GitLab CLI stays optional (DOCTOR-1).
+/// With `glab` missing, GitHub works as before: my lists, a folder's pull
+/// request, an action; the GitLab CLI stays optional (DOCTOR-1).
 #[tokio::test(flavor = "multi_thread")]
 async fn github_works_without_the_gitlab_cli() {
-    let h = harness();
-    until(&h.core, "loaded", |s| s.loaded).await;
-    h.core.send(Intent::RunDoctor);
-    let s = until(&h.core, "doctor", |s| s.doctor.is_some()).await;
+    let github = Arc::new(repo::FakeGitHub::default());
+    github
+        .lists
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let storage = Arc::new(FakeStorage::default());
+    storage
+        .add_project("api", Path::new("/code/api"), 0)
+        .unwrap();
+    let backends = Arc::new(FakeBackends::default());
+    let core = start(
+        &tokio::runtime::Handle::current(),
+        Ports {
+            github: Arc::clone(&github) as Arc<dyn GitHub>,
+            ..ports(
+                Arc::clone(&storage) as Arc<dyn Storage>,
+                Arc::clone(&backends) as Arc<dyn Backends>,
+            )
+        },
+        Settings::default(),
+    );
+    let s = until(&core, "my issues", |s| !s.my_issues.is_empty()).await;
+    assert_eq!(s.my_issues[0].repo, "acme/api");
+    assert_eq!(s.github_error, None);
+    let h = Harness {
+        core: core.clone(),
+        storage,
+        backends,
+        git: Arc::new(repo::FakeGit::default()),
+    };
+    new_flow(&h, BackendKind::Codex).await;
+    let id = core.snapshot().flows[0].flow.id;
+    core.send(Intent::View(Some(id)));
+    let api = Path::new("/code/api");
+    let s = until(&core, "pull request", |s| s.prs.contains_key(api)).await;
+    core.send(Intent::SetDraft(s.prs[api].item(), false));
+    until(&core, "ready", |s| {
+        s.flash
+            .as_ref()
+            .is_some_and(|(_, m)| m == "#7 is ready for review")
+    })
+    .await;
+    core.send(Intent::RunDoctor);
+    let s = until(&core, "doctor", |s| s.doctor.is_some()).await;
     let (_, sections) = s.doctor.clone().unwrap();
     let gitlab = sections.iter().find(|s| s.title == "GitLab CLI").unwrap();
     assert_eq!(gitlab.health(), Health::Info);
-    // GitHub's own failure still shows: a project is on GitHub.
-    let s = until(&h.core, "github error", |s| s.github_error.is_some()).await;
-    assert!(!s.github_error.as_deref().unwrap().contains("GitLab"));
+}
+
+/// One host failing keeps its items and says why; the other's are read
+/// (HOST-1).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_that_fails_keeps_its_items_and_the_other_is_read() {
+    let github = Arc::new(repo::FakeGitHub::default());
+    github
+        .lists
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let storage = Arc::new(FakeStorage::default());
+    for (name, path) in [("api", "/code/api"), ("lab", "/code/lab")] {
+        storage.add_project(name, Path::new(path), 0).unwrap();
+    }
+    let core = start(
+        &tokio::runtime::Handle::current(),
+        Ports {
+            github: Arc::clone(&github) as Arc<dyn GitHub>,
+            gitlab: Arc::new(FakeGitLab::default()),
+            ..ports(
+                Arc::clone(&storage) as Arc<dyn Storage>,
+                Arc::new(FakeBackends::default()),
+            )
+        },
+        Settings::default(),
+    );
+    let both = |s: &Snapshot| s.my_issues.len() == 2;
+    until(&core, "both hosts", both).await;
+    github
+        .lists
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    core.send(Intent::RefreshGitHub);
+    let s = until(&core, "github failed", |s| s.github_error.is_some()).await;
+    let repos: Vec<&str> = s.my_issues.iter().map(|i| i.repo.as_str()).collect();
+    assert_eq!(repos, ["acme/api", LAB]);
+    assert!(
+        s.github_error
+            .as_deref()
+            .unwrap()
+            .contains("gh is not logged in")
+    );
+}
+
+/// A GitLab item on a host `glab` is not logged in to is never linked:
+/// the agent is told why (HOST-1).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_item_on_a_host_glab_is_not_logged_in_to_is_not_linked() {
+    let (h, _gitlab) = lab();
+    let agent = flow_in(&h, 1).await;
+    until(&h.core, "glab's hosts", |s| !s.gitlab_hosts.is_empty()).await;
+    let linked = super::agents::call(
+        &h,
+        agent,
+        crate::ports::AppToolCall::LinkGithub {
+            url: "https://gitlab.example.com/team/api/-/merge_requests/3".into(),
+            after: None,
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        linked.contains("glab auth login --hostname gitlab.example.com"),
+        "{linked}"
+    );
 }
 
 /// A folder's branch on GitLab brings its merge request (GL-1); an agent

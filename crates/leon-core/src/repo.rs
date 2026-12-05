@@ -31,8 +31,10 @@ pub(crate) enum Internal {
     BranchChecks(PathBuf, Vec<Check>),
     /// Each project's repository, from its `origin` (HOST-1).
     ProjectRepos(HashMap<ProjectId, String>),
+    /// The GitLab hosts `glab` is logged in to (HOST-1).
+    LoggedIn(Vec<String>),
     /// The repositories the user is a member of (HOST-2).
-    Repositories(Result<Found, String>),
+    Repositories(crate::hosts::ByHost<Vec<leon_domain::Repository>>),
     /// A repository cloned into its folder, or why not (HOST-3).
     Cloned(String, Result<PathBuf, String>),
     /// The working tree holding a folder of a flow, `None` outside a
@@ -50,7 +52,7 @@ pub(crate) enum Internal {
     },
     /// My issues and requests on each host that gave them, with why a host
     /// in use did not (GH-2, GH-3, GL-3); why, when none gave them.
-    Lists(Result<Lists, String>),
+    Lists(crate::hosts::ByHost<(Vec<Issue>, Vec<PullRequest>)>),
     /// A GitHub action on an item finished: say so, and read the item again
     /// where it shows.
     Done(GhRef, Acting, String),
@@ -233,21 +235,14 @@ impl Core {
         });
     }
 
-    /// Re-reads my issues and requests on both hosts. A host no project is
-    /// on and that cannot be read (its CLI missing or logged out) shows
-    /// nothing and says nothing; Doctor says why (HOST-1).
+    /// Re-reads my issues and requests on both hosts at once (HOST-1).
     pub(crate) fn refresh_lists(&mut self) {
         let hosts = self.hosts();
-        let used = crate::hosts::used(self.state.project_repos.values());
         let tx = self.internal_tx.clone();
         crate::jobs::spawn(move || {
-            let lists = crate::hosts::on_both(&hosts, &used, |port| {
+            let lists = crate::hosts::on_both(&hosts, |port| {
                 port.my_issues()
                     .and_then(|i| port.my_pull_requests().map(|p| (i, p)))
-            })
-            .map(|(read, error)| {
-                let (issues, prs): (Vec<_>, Vec<_>) = read.into_iter().unzip();
-                (issues.concat(), prs.concat(), error)
             });
             let _ = tx.send(Internal::Lists(lists));
         });
@@ -472,6 +467,7 @@ impl Core {
             Internal::Pr(dir, pr) => self.folder_pr_read(dir, pr.map(|pr| *pr)),
             Internal::BranchChecks(dir, checks) => self.branch_checks_read(dir, checks),
             Internal::Repositories(read) => self.repositories_read(read),
+            Internal::LoggedIn(hosts) => self.state.gitlab_hosts = Arc::new(hosts),
             Internal::Cloned(repo, cloned) => self.cloned(repo, cloned),
             Internal::ProjectRepos(repos) => {
                 self.state.project_repos = Arc::new(repos);
@@ -486,8 +482,7 @@ impl Core {
                 main,
                 came,
             } => self.working_tree_found((conversation, seq), flow, dir, (root, main), came),
-            Internal::Lists(Ok((issues, prs, error))) => self.lists_read(issues, prs, error),
-            Internal::Lists(Err(error)) => self.state.github_error = Some(error),
+            Internal::Lists(read) => self.lists_read(read),
             Internal::Done(item, acting, message) => {
                 Arc::make_mut(&mut self.state.acting).remove(&acting);
                 self.flash(message);
@@ -580,13 +575,6 @@ impl Core {
             .collect()
     }
 }
-
-/// My issues and requests, with why a host in use could not give its own.
-pub(crate) type Lists = (Vec<Issue>, Vec<PullRequest>, Option<String>);
-
-/// The repositories the user is a member of, with why a host in use could
-/// not give its own.
-pub(crate) type Found = (Vec<leon_domain::Repository>, Option<String>);
 
 /// Git state kept per folder.
 pub(crate) type GitMap = Arc<HashMap<PathBuf, GitView>>;
