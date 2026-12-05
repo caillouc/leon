@@ -1,9 +1,10 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "xtask"]
-# GPUI's vendored crate (I37) is a dependency, not a Leon crate: never
-# built, linted or formatted as one of ours.
-exclude = ["vendor/gpui-pre"]
+# GPUI's vendored crates (I37, and the macOS prompt focus of 2026-12-05)
+# are dependencies, not Leon crates: never built, linted or formatted as
+# ours.
+exclude = ["vendor/gpui-pre", "vendor/gpui-pre-macos"]
 # `cargo run` starts Leon; CI passes `--workspace` to build and test everything.
 default-members = ["crates/leon"]
 
@@ -79,10 +80,12 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 
 # GPUI's `gpui-pre`, vendored with its last frame made public for the game
-# (decision I37, GAME-1): see vendor/gpui-pre/LEON.md for what changed and
-# how to upgrade it.
+# (decision I37, GAME-1), and `gpui-pre-macos`, vendored so a confirmation
+# dialog's keyboard focus starts on Cancel (maintainer, 2026-12-05): see
+# vendor/*/LEON.md for what changed and how to upgrade them.
 [patch.crates-io]
 gpui-pre = { path = "vendor/gpui-pre" }
+gpui-pre-macos = { path = "vendor/gpui-pre-macos" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
