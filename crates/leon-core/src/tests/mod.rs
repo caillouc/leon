@@ -11,6 +11,7 @@ mod held;
 mod hosts;
 mod login;
 mod mid_turn;
+mod noted_edit;
 mod questions;
 mod remember;
 mod repo;
@@ -61,6 +62,7 @@ struct FakeStorage {
     waiting: Mutex<std::collections::BTreeMap<ConversationId, crate::ports::WaitingFor>>,
     fail_waiting: std::sync::atomic::AtomicBool,
     fail_asked: std::sync::atomic::AtomicBool,
+    fail_update_noted: std::sync::atomic::AtomicBool,
     asked: Mutex<std::collections::BTreeMap<ConversationId, Vec<leon_domain::AskedQuestion>>>,
     bindings: Mutex<Vec<leon_domain::Binding>>,
 }
@@ -228,15 +230,21 @@ impl Storage for FakeStorage {
         }
         Ok(())
     }
-    fn move_noted(
-        &self,
-        id: leon_domain::NotedId,
-        file: &str,
-        text: Option<&str>,
-    ) -> Result<(), PortError> {
-        for n in self.noted.lock().unwrap().iter_mut().filter(|n| n.id == id) {
-            file.clone_into(&mut n.file);
-            n.text = text.map(str::to_owned);
+    fn update_noted(&self, noted: &leon_domain::Noted) -> Result<(), PortError> {
+        if self
+            .fail_update_noted
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return Err(PortError::new("updating what a flow noted", "write failed"));
+        }
+        for n in self
+            .noted
+            .lock()
+            .unwrap()
+            .iter_mut()
+            .filter(|n| n.id == noted.id)
+        {
+            n.clone_from(noted);
         }
         Ok(())
     }

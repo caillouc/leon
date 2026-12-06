@@ -1,6 +1,7 @@
 //! "Learned" (PW-14): what a Project workspace flow's agents noted with
-//! `remember`, newest first, each with "Undo": in the flow's Info under its
-//! to-dos, and on the Project workspace's page (`known_view`).
+//! `remember`, newest first, each opening in full on a click
+//! (`learned_edit`) and with "Undo": in the flow's Info under its to-dos,
+//! and on the Project workspace's page (`known_view`).
 
 use gpui::{AnyElement, Context, IntoElement, SharedString, div, prelude::*};
 use leon_core::{Intent, Snapshot};
@@ -59,12 +60,16 @@ pub(crate) fn workspace_learned(snapshot: &Snapshot, id: ProjectId) -> Vec<Learn
 }
 
 impl Workspace {
-    /// "Undo" on what was noted: its file or line goes.
+    /// "Undo" on what was noted: its file or line goes. Its click is its
+    /// own, not its row's.
     pub(crate) fn undo(id: NotedId, cx: &mut Context<Self>) -> AnyElement {
         text_action(
             SharedString::from(format!("undo-noted-{}", id.0)),
             "Undo",
-            cx.listener(move |this, _, _, _| this.core.send(Intent::UndoNoted(id))),
+            cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.core.send(Intent::UndoNoted(id));
+            }),
         )
         .into_any_element()
     }
@@ -82,9 +87,10 @@ impl Workspace {
                 .flex_col()
                 .child(label("Learned"))
                 .children(rows.into_iter().map(|row| {
-                    div()
+                    let line = div()
                         .px_3()
                         .py(rem(6.))
+                        .rounded_md()
                         .flex()
                         .items_center()
                         .gap_3()
@@ -96,7 +102,7 @@ impl Workspace {
                                 .whitespace_nowrap()
                                 .text_ellipsis()
                                 .text_size(rem(13.))
-                                .child(row.line),
+                                .child(row.line.clone()),
                         )
                         .child(
                             div()
@@ -105,7 +111,8 @@ impl Workspace {
                                 .text_color(theme::fg_muted())
                                 .child(row.kind),
                         )
-                        .child(Self::undo(row.id, cx))
+                        .child(Self::undo(row.id, cx));
+                    Self::opens_learned(line, &row, cx)
                 }))
                 .into_any_element(),
         )

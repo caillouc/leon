@@ -130,6 +130,8 @@ pub struct Workspace {
     pub(crate) flash: crate::flash::Flash,
     /// The Project workspace pages' own state (PW-15).
     pub(crate) members: crate::workspace_page::PageState,
+    /// The "Learned" item opened in full, to be read and edited (PW-14).
+    pub(crate) learned_edit: Option<crate::learned_edit::LearnedEdit>,
     /// Open the next new flow when it shows up: a baseline started (PW-7,
     /// PW-8).
     pub(crate) pending_open: bool,
@@ -301,6 +303,7 @@ impl Workspace {
             settings_form,
             flash: crate::flash::Flash::default(),
             members: crate::workspace_page::PageState::default(),
+            learned_edit: None,
             pending_open: false,
             pending: None,
             reading: None,
@@ -345,6 +348,7 @@ impl Workspace {
         if submitted {
             self.submission_finished(window, cx);
         }
+        self.learned_saved();
         if let Some(id) = new_flow.flatten() {
             self.pending_open = false;
             self.select(id, cx);
@@ -661,6 +665,7 @@ impl Render for Workspace {
                 self.render_detail(cx)
             })
             .children(self.render_member_folders(cx))
+            .children(self.render_learned_edit(cx))
             // Over the details: a pull request's changes open from its view.
             .children(self.render_drawer(window, cx))
             .children(self.render_row_menu(cx))

@@ -429,5 +429,7 @@ fn said(text: &str, line: &str) -> bool {
     })
 }
 
+mod edit;
+
 #[cfg(test)]
 mod tests;

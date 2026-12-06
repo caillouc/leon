@@ -795,7 +795,7 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   item whose header is about it names it anew
   (`leon_domain::rename_about`, only that header line changes, through
   `read_text`/`write_text`), and its flows' `noted` rows follow
-  (`Storage::move_noted`: the profile's new file, Leon's own file's text
+  (`Storage::update_noted`: the profile's new file, Leon's own file's text
   renamed the same way), so Undo still works; no git command. A
   folder added is read in a job (its folder in its working tree as git
   names it, `Git::folder_in_tree`, `git rev-parse --show-prefix`, so links
@@ -895,12 +895,21 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   "Learned" section when that leaves it empty (`remove_learned`), and
   marks it undone; changed since (edited, retired, merged away, the line
   folded into the profile), it removes nothing, stays not undone, and says
-  to edit it by hand. Both stay in the store, which the stats count. The
-  UI's "Learned"
+  to edit it by hand. Both stay in the store, which the stats count.
+  `Intent::EditNoted` saves the user's text in its place
+  (`Core::edit_noted`, `leon_domain::Noted::edited`, in
+  `noted/edit.rs`), only while it is as Leon kept it, as Undo: a file of
+  its own gets its line and detail anew, its header kept; a line added
+  gets its words anew, its date and source kept; the file is written
+  through `read_text`/`write_text`, the row through
+  `Storage::update_noted`, so the lists, Undo and later conversations
+  have the new text; `Snapshot::noted_edit` (a sequence and why it was
+  not saved) answers the dialog. The UI's "Learned"
   (`crates/leon-ui/src/learned_info.rs`: `flow_learned`,
   `workspace_learned`, its view-models) shows what was not undone, newest
   first, in a flow's Info under its to-dos and in the page's "What is
-  known" card, with "Tidy what is known" on its head.
+  known" card, with "Tidy what is known" on its head; a click opens one
+  in full in a dialog (`learned_edit.rs`) to edit and save.
 - "Projects touched" (PW-12, I46) is `crates/leon-core/src/touched.rs`:
   where a flow went is its working trees (CTX-2), its conversations' last
   folders and the folders they were started in (`Visits`); a member's

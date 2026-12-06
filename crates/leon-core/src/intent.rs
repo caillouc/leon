@@ -168,6 +168,8 @@ pub enum Intent {
     RestoreTodo(leon_domain::Todo),
     /// Undo what a flow noted: its file or line is removed (PW-14).
     UndoNoted(leon_domain::NotedId),
+    /// Save the user's text in place of what a flow noted (PW-14).
+    EditNoted(leon_domain::NotedId, String),
     /// Mark a file of a diff reviewed, or take its mark away (GIT-8).
     SetReviewed(leon_domain::Reviewed, bool),
     /// Change a to-do's when and what (TODO-1).

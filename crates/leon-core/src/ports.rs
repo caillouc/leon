@@ -128,14 +128,10 @@ pub trait Storage: Send + Sync + 'static {
     fn add_noted(&self, noted: leon_domain::Noted) -> Result<leon_domain::Noted, PortError>;
     /// Marks what a flow noted undone (PW-14).
     fn set_undone(&self, id: leon_domain::NotedId) -> Result<(), PortError>;
-    /// What a flow noted is now kept in `file`, Leon's own file of it now
-    /// `text` (a member renamed, PW-3).
-    fn move_noted(
-        &self,
-        id: leon_domain::NotedId,
-        file: &str,
-        text: Option<&str>,
-    ) -> Result<(), PortError>;
+    /// Keeps what a flow noted as it is now: its line, its file, the line
+    /// it added and Leon's own file of it (edited by the user, PW-14; its
+    /// member renamed, PW-3).
+    fn update_noted(&self, noted: &leon_domain::Noted) -> Result<(), PortError>;
     /// The game's best streak of flags (GAME-1); 0 before the first.
     fn game_best(&self) -> Result<u32, PortError>;
     /// Keeps `best` as the game's best streak.

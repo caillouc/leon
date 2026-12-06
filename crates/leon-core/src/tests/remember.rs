@@ -10,9 +10,9 @@ use super::*;
 use crate::ports::{AppToolCall, WorkspaceFiles};
 
 const SKILL: &str = ".agents/skills/release/SKILL.md";
-const RELEASE: &str = "---\nname: release\n---\nRelease a member.\n";
+pub(super) const RELEASE: &str = "---\nname: release\n---\nRelease a member.\n";
 
-fn note(kind: NoteKind, line: &str, about: Option<&str>) -> Note {
+pub(super) fn note(kind: NoteKind, line: &str, about: Option<&str>) -> Note {
     Note {
         kind,
         line: line.into(),
@@ -25,7 +25,7 @@ fn note(kind: NoteKind, line: &str, about: Option<&str>) -> Note {
 }
 
 /// A lesson about League's skill `release`.
-fn skill_lesson(line: &str) -> Note {
+pub(super) fn skill_lesson(line: &str) -> Note {
     Note {
         skill: Some("release".into()),
         ..note(NoteKind::Lesson, line, None)
@@ -33,17 +33,17 @@ fn skill_lesson(line: &str) -> Note {
 }
 
 /// The conversation the `index`th CLI started runs.
-fn caller(h: &Harness, index: usize) -> ConversationId {
+pub(super) fn caller(h: &Harness, index: usize) -> ConversationId {
     h.backends.started.lock().unwrap()[index].spec.conversation
 }
 
 /// League's folder as its files hold it.
-fn league_files(files: &FakeFiles) -> ProjectWorkspace {
+pub(super) fn league_files(files: &FakeFiles) -> ProjectWorkspace {
     files.read(Path::new("/docs/league")).unwrap().unwrap()
 }
 
 /// League's skill `release` and its text.
-fn release(files: &FakeFiles) -> Option<String> {
+pub(super) fn release(files: &FakeFiles) -> Option<String> {
     files
         .skills
         .lock()
@@ -52,7 +52,7 @@ fn release(files: &FakeFiles) -> Option<String> {
         .cloned()
 }
 
-fn put_release(files: &FakeFiles) {
+pub(super) fn put_release(files: &FakeFiles) {
     files.skills.lock().unwrap().insert(
         (PathBuf::from("/docs/league"), SKILL.to_owned()),
         RELEASE.to_owned(),

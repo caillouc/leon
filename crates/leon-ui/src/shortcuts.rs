@@ -209,7 +209,11 @@ impl Workspace {
     /// Closes what is open on top, the most recent kind first; `false` when
     /// nothing was. A flow being renamed keeps its title.
     pub(crate) fn close_top(&mut self, cx: &mut Context<Self>) -> bool {
-        let closed = if self.open_picker.take().is_some()
+        let closed = if self.learned_edit.is_some() {
+            // Esc is the dialog's, closing it or not while it is saved.
+            self.close_learned(cx);
+            true
+        } else if self.open_picker.take().is_some()
             || self.row_menu.take().is_some()
             || self.todos.editing.take().is_some()
             || self.members.editing.take().is_some()

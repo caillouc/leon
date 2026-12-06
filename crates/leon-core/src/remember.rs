@@ -177,6 +177,62 @@ impl Core {
         self.read_workspaces_now(std::slice::from_ref(&project));
     }
 
+    /// The user edits what a flow noted (PW-14): its file's line and
+    /// detail, or the words of the line it added, rewritten while still as
+    /// Leon kept it; the store follows, so the lists and Undo have it, and
+    /// so do later conversations. `noted_edit` says whether it was saved.
+    pub(crate) fn edit_noted(&mut self, id: NotedId, body: &str) {
+        let result = self.save_noted(id, body);
+        self.state.noted_edit = (self.state.noted_edit.0 + 1, result.err());
+    }
+
+    /// Writes `body` in place of what `id` kept; why not, naming it.
+    fn save_noted(&mut self, id: NotedId, body: &str) -> Result<(), String> {
+        let noted = self
+            .state
+            .noted
+            .iter()
+            .find(|n| n.id == id && !n.undone)
+            .cloned()
+            .ok_or("Could not save it: it is no longer kept")?;
+        let fail =
+            |why: &dyn std::fmt::Display| format!("Could not save \"{}\": {why}", noted.line);
+        let project = self
+            .workspace_of(noted.flow)
+            .ok_or_else(|| fail(&"its flow is no longer in a Project workspace"))?;
+        let (folder, files) = (
+            project.path.as_path(),
+            Arc::clone(&self.ports.workspace_files),
+        );
+        let now = blocking(|| files.read_text(folder, &noted.file)).map_err(|e| fail(&e))?;
+        let (edited, text) = noted.edited(&now, body).map_err(|e| fail(&e))?;
+        blocking(|| files.write_text(folder, &noted.file, &text)).map_err(|e| fail(&e))?;
+        let storage = Arc::clone(&self.ports.storage);
+        if let Err(error) = blocking(|| storage.update_noted(&edited)) {
+            // The store keeps the old text, so the file does too: else the
+            // list, Undo and a later edit would no longer find it.
+            let restored = blocking(|| files.write_text(folder, &noted.file, &now));
+            return Err(match restored {
+                Ok(()) => fail(&error),
+                Err(again) => {
+                    self.read_workspaces_now(std::slice::from_ref(&project));
+                    fail(&format!(
+                        "{error}; {} could not be put back: {again}",
+                        noted.file
+                    ))
+                }
+            });
+        }
+        if let Some(kept) = Arc::make_mut(&mut self.state.noted)
+            .iter_mut()
+            .find(|n| n.id == id)
+        {
+            *kept = edited;
+        }
+        self.read_workspaces_now(std::slice::from_ref(&project));
+        Ok(())
+    }
+
     /// Removes what `noted` wrote in Project workspace `project`, read
     /// again now: its file while it is as Leon wrote it, or its line while
     /// the file has it. `false`: changed since, nothing removed.

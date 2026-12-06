@@ -783,6 +783,7 @@ already knowing them.
   conversations from then on; one about a skill is added to that skill
   instead, and so read only when the skill is. What a flow noted shows as
   "Learned" in its Info, under its to-dos, and on the page, newest first,
+  each opening in full by a click, where it can be edited and saved, and
   each with "Undo". "Tidy what is known" on the page starts a flow in which
   an agent merges lessons, folds learned facts into the profiles and
   retires what is stale.

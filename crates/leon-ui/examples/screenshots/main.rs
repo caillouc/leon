@@ -16,6 +16,7 @@ use leon_domain::{
 use leon_ui::preview::{Shot, capture};
 
 mod repo;
+mod workspace;
 
 fn models(items: &[(&str, &str)]) -> Vec<leon_core::ports::ModelOption> {
     items
@@ -663,7 +664,7 @@ fn sample() -> Snapshot {
         .filter(|f| f.path == "src/webhooks/mod.rs")
         .map(|f| leon_domain::Reviewed::of(api, leon_domain::DiffTab::Changes, f))
         .collect();
-    Snapshot {
+    let mut snapshot = Snapshot {
         loaded: true,
         reviewed: Arc::new(reviewed),
         commands: Arc::new(commands),
@@ -737,7 +738,17 @@ fn sample() -> Snapshot {
         ]),
         notifications: Arc::new(Vec::new()),
         ..Snapshot::default()
-    }
+    };
+    let title = "Ship release 2.4 across services";
+    let platform = flow(
+        workspace::FLOW.0,
+        workspace::PLATFORM.0,
+        title,
+        false,
+        false,
+    );
+    workspace::add(&mut snapshot, platform);
+    snapshot
 }
 
 fn main() {
@@ -761,6 +772,7 @@ fn main() {
     let shots: Vec<_> = shots()
         .into_iter()
         .chain(answer_shots())
+        .chain(workspace::shots())
         .chain(game_shots())
         .filter(|(name, _)| only.is_empty() || only.contains(name))
         .collect();

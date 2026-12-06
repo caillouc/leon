@@ -98,6 +98,10 @@ pub enum Shot {
     Sheet(FlowId, Option<Vec<leon_domain::AskedQuestion>>, u32),
     /// A flow's first conversation, its CLI asking this question (CONV-9).
     Asking(FlowId, Box<leon_core::Question>),
+    /// A flow's Info with what it learned (PW-14); with an item's id, that
+    /// item open in the Learned dialog, and with words, the dialog saying
+    /// they are why it was not saved.
+    Learned(FlowId, Option<leon_domain::NotedId>, Option<&'static str>),
 }
 
 impl Workspace {
@@ -136,6 +140,7 @@ impl Workspace {
         self.right.tabs.clear();
         self.panes.right_open = true;
         self.right.drawer = None;
+        self.learned_edit = None;
         self.game = None;
         crate::message_input::write_in(&self.composer, String::new(), window, cx);
         // A details drawer from an earlier shot does not stay open.
@@ -320,6 +325,19 @@ impl Workspace {
                     crate::row_menu::MenuFor::Flow(*id),
                     gpui::point(gpui::px(200.), gpui::px(520.)),
                 ));
+            }
+            Shot::Learned(id, open, error) => {
+                self.select(*id, cx);
+                self.right.tabs.insert(*id, RightTab::Info);
+                let row = crate::learned_info::flow_learned(&self.snapshot, *id)
+                    .into_iter()
+                    .find(|r| Some(r.id) == *open);
+                if let Some(row) = row {
+                    self.open_learned(&row, window, cx);
+                }
+                if let (Some(e), Some(error)) = (self.learned_edit.as_mut(), error) {
+                    e.error = Some((*error).to_owned());
+                }
             }
         }
         self.core.send(Intent::View(None));

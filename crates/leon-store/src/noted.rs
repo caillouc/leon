@@ -74,19 +74,21 @@ pub(crate) fn set_undone(conn: &Connection, id: NotedId) -> Result<(), PortError
         .map_err(err("undoing what a flow noted"))
 }
 
-/// What a flow noted is now kept in `file`, Leon's own file of it `text`.
-pub(crate) fn move_noted(
-    conn: &Connection,
-    id: NotedId,
-    file: &str,
-    text: Option<&str>,
-) -> Result<(), PortError> {
+/// What a flow noted, as it is now: its line, its file, the line it added
+/// and Leon's own file of it.
+pub(crate) fn update(conn: &Connection, noted: &Noted) -> Result<(), PortError> {
     conn.execute(
-        "UPDATE noted SET file = ?2, text = ?3 WHERE id = ?1",
-        params![id.0, file, text],
+        "UPDATE noted SET line = ?2, file = ?3, written = ?4, text = ?5 WHERE id = ?1",
+        params![
+            noted.id.0,
+            noted.line,
+            noted.file,
+            noted.written,
+            noted.text
+        ],
     )
     .map(|_| ())
-    .map_err(err("moving what a flow noted"))
+    .map_err(err("updating what a flow noted"))
 }
 
 #[cfg(test)]
@@ -136,14 +138,14 @@ mod tests {
             .add_noted(noted(other.id, NoteKind::Record, "records/b.md", None))
             .unwrap();
         store.set_undone(lesson.id).unwrap();
-        // Its member renamed: the profile's new file.
-        store
-            .move_noted(fact.id, "projects/results.md", None)
-            .unwrap();
+        // Its member renamed: the profile's new file; then edited.
         let fact = Noted {
+            line: "It runs fast.".into(),
             file: "projects/results.md".into(),
+            written: Some("- 2026-12-05 It runs fast. (a.go)".into()),
             ..fact
         };
+        store.update_noted(&fact).unwrap();
         let all = store.noted().unwrap();
         assert_eq!(all.len(), 3);
         assert_eq!(

@@ -88,7 +88,7 @@ impl Workspace {
             );
         }
         rows.extend(learned.into_iter().map(|r| {
-            row()
+            let line = row()
                 .flex()
                 .items_start()
                 .gap_3()
@@ -99,7 +99,7 @@ impl Workspace {
                         .flex()
                         .flex_col()
                         .gap(rem(3.))
-                        .child(div().text_size(rem(13.5)).child(r.line))
+                        .child(div().text_size(rem(13.5)).child(r.line.clone()))
                         .child(
                             div()
                                 .text_size(rem(12.5))
@@ -107,8 +107,8 @@ impl Workspace {
                                 .child(format!("{} · {} · {}", r.kind, r.file, r.flow)),
                         ),
                 )
-                .child(Self::undo(r.id, cx))
-                .into_any_element()
+                .child(Self::undo(r.id, cx));
+            Self::opens_learned(line, &r, cx).into_any_element()
         }));
         rows.extend(known.left_out.map(note_row));
         Some(card("What is known", Some(tidy.into_any_element()), rows))

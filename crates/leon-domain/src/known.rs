@@ -126,16 +126,31 @@ impl Item {
                 item.kind.folder()
             ));
         }
-        let (line, detail) = body.split_once('\n').unwrap_or((body, ""));
-        line.trim().clone_into(&mut item.line);
-        item.detail = detail
-            .trim_start_matches(['\r', '\n'])
-            .trim_end()
-            .replace("\r\n", "\n");
+        item.set_body(body);
         if item.line.is_empty() {
             return Err("it has no line that says it all".to_owned());
         }
         Ok(item)
+    }
+
+    /// Its line and detail from `body`, the text after its header: its
+    /// first line says it all, the rest is the detail.
+    pub fn set_body(&mut self, body: &str) {
+        let (line, detail) = body.split_once('\n').unwrap_or((body, ""));
+        line.trim().clone_into(&mut self.line);
+        self.detail = detail
+            .trim_start_matches(['\r', '\n'])
+            .trim_end()
+            .replace("\r\n", "\n");
+    }
+
+    /// The text after its header as the user reads it: its line, then
+    /// its detail after a blank line.
+    pub fn body(&self) -> String {
+        if self.detail.is_empty() {
+            return self.line.clone();
+        }
+        format!("{}\n\n{}", self.line, self.detail)
     }
 
     /// Its file's text: the header, the line, then the detail.

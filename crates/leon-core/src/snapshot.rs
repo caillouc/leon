@@ -104,6 +104,9 @@ pub struct Snapshot {
     /// Latest form or attachment submission. Its sequence advances on failure
     /// too, so the single pending draft can be retried even across skipped frames.
     pub submission: (u64, Option<ConversationId>),
+    /// The user's latest edit of what a flow noted (PW-14): its sequence,
+    /// advancing on each, and why it was not saved, when it was not.
+    pub noted_edit: (u64, Option<String>),
     /// The last doctor report (sections) and when it was made.
     pub doctor: Option<(i64, Arc<Vec<leon_domain::DoctorSection>>)>,
     /// The doctor's checks are running.

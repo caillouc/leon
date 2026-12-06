@@ -485,6 +485,7 @@ impl Core {
             Intent::RestoreTodo(todo) => self.restore_todo(todo),
             Intent::EditTodo { id, when, what } => self.edit_todo(id, (&when, &what)),
             Intent::UndoNoted(id) => self.undo_noted(id),
+            Intent::EditNoted(id, body) => self.edit_noted(id, &body),
             Intent::SetReviewed(file, reviewed) => self.set_reviewed(file, reviewed),
             Intent::RemoveProject(id) => self.remove_project(id),
             Intent::CopyStats(id) => self.copy_stats(id),

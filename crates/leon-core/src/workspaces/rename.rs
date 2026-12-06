@@ -103,7 +103,7 @@ impl Core {
             .collect();
         let storage = Arc::clone(&self.ports.storage);
         for n in moved {
-            let saved = blocking(|| storage.move_noted(n.id, &n.file, n.text.as_deref()));
+            let saved = blocking(|| storage.update_noted(&n));
             if Self::report(saved).is_some()
                 && let Some(kept) = Arc::make_mut(&mut self.state.noted)
                     .iter_mut()
