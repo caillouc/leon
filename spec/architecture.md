@@ -178,7 +178,9 @@ In code: `Flow` (`FlowId`, SQLite table `flows`) and `Conversation`
    (source on `main`, `codex-mcp/src/mcp/mod.rs`, 2026-12-06; ⚠️ not
    verified on 0.160.0), `leon-t` in Copilot CLI (command reference, "MCP
    server naming", 2026-12-06); `--allow-tool=leon` allows every tool of the
-   server there (same reference, "Tool permission patterns").
+   server there (same reference, "Tool permission patterns"), and
+   `--excluded-tools=ask_user` takes Copilot's own question tool away, so
+   its agents ask through `ask_questions` (item 10).
 2. The planner calls `start_agent(agent?, prompt, working_directory?,
    for_user?, continues?)`; without `agent`, the CLI's own agent, without an
    agent file. `continues` names the conversation whose work the new one
@@ -318,7 +320,9 @@ In code: `Flow` (`FlowId`, SQLite table `flows`) and `Conversation`
    another agent's request (`reply_to`, else `agents::works_for`) is refused
    until the user writes to it (FLOW-1). Its name is none of a CLI's own
    tools: Copilot CLI has a built-in `ask_user` (command reference, "Other
-   tools", 2026-12-06), left offered (⚠️ not verified what it does over ACP);
+   tools", 2026-12-06), excluded with `--excluded-tools=ask_user`, a server
+   option applied to every ACP session (ACP server page, "Options applied
+   to every session", 2026-12-06; ⚠️ not verified on an installed Copilot);
    Claude Code's `AskUserQuestion` (tools reference, 2026-12-06) shows as
    below; Codex's `request_user_input` (namespace `message_user`) is offered
    only with `experimental_request_user_input_enabled`, outside Plan mode
@@ -374,7 +378,7 @@ ships.
 | Usage limits (DOCTOR-2) | `rate_limit_event` on stream-json: `rate_limit_info.unifiedWindows.five_hour` / `.seven_day` / `.seven_day_overage_included` (Fable's, on Fable turns; `utilization` 0–1, `resetsAt` s), else the top-level window (runs 2026-11-20, 27); without a turn, a `get_usage` control request: `rate_limits.limits[]` (`group`, `percent`, `resets_at` RFC 3339, `scope.model`) (`plan.rs`, 2.1.332, run 2026-11-27) | `account/rateLimits/updated`: `rateLimits.primary` / `.secondary` (`usedPercent`, `windowDurationMins`, `resetsAt` s), `.credits` (recorded 0.160.0); without a turn, `account/rateLimits/read` from a short `codex app-server` (`plan.rs`, run 2026-11-24) | none over ACP; its session events (`session.usage_checkpoint`: `totalNanoAiu` AI credits, premium requests; `session.usage_record`: each call's tokens and their price per model, `copilotUsage.tokenDetails`) are per session; `/usage` says a session's AI credits as text; its plan and limit show only in Copilot's own "Usage and plan" (1.0.114, 2026-11-24 and 27) |
 | Title (NAV-9) | one-off `claude -p --model haiku --output-format text` (run 2026-11-17) | one-off `codex exec --skip-git-repo-check --ephemeral -s read-only` (run 2026-11-17) | none: the first line stays |
 | Permission | `--permission-mode acceptEdits\|auto\|bypassPermissions\|manual\|dontAsk\|plan` (local) | `-a`, `-s`, `--dangerously-bypass-approvals-and-sandbox` (local) | `--allow-all-tools`, `--allow-all` (I3) |
-| MCP list | `--mcp-config` + `--allowedTools mcp__leon` (local) | `thread/start.config.mcp_servers`, Leon's with `default_tools_approval_mode = "approve"` (live, 0.160.0) | ACP `mcpServers`; `--allow-tool=leon` ⚠️ |
+| MCP list | `--mcp-config` + `--allowedTools mcp__leon` (local) | `thread/start.config.mcp_servers`, Leon's with `default_tools_approval_mode = "approve"` (live, 0.160.0) | ACP `mcpServers`; `--allow-tool=leon` ⚠️; `--excluded-tools=ask_user` (ACP server page, 2026-12-06) ⚠️ |
 | Resume | `--resume`, `--fork-session` (local) | `thread/resume`, `thread/fork` | ACP `session/resume`, else `session/load`, else a new session with a notice |
 | Usage | `result.total_cost_usd`, `rate_limit_event` | `thread/tokenUsage/updated`, `account/rateLimits/read` | `/usage` |
 

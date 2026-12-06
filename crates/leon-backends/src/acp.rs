@@ -72,6 +72,11 @@ pub(crate) fn copilot(spec: &SessionSpec, skills: Option<&Path>) -> Cli {
         .collect();
     if !trusted.is_empty() {
         args.push(format!("--allow-tool={}", trusted.join(",")));
+        // Its agents ask the user through Leon's `ask_questions` (CONV-23),
+        // not the built-in `ask_user` (server option "applied to every
+        // session", ACP server page, docs.github.com, 2026-12-06; ⚠️ not
+        // verified on an installed Copilot CLI).
+        args.push("--excluded-tools=ask_user".to_owned());
     }
     // What the agent file's `tools` leaves out (EXT-7), as permission rules
     // (`copilot help permissions`, 1.0.113): there is none for starting an

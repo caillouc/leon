@@ -303,6 +303,7 @@ fn copilot_flags() {
             "--effort=low".to_owned(),
             "--allow-all-tools".to_owned(),
             "--allow-tool=leon".to_owned(),
+            "--excluded-tools=ask_user".to_owned(),
             format!("--additional-mcp-config={extra}"),
         ]
     );

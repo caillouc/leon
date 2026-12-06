@@ -661,3 +661,13 @@ once you've logged in". Asked, once built, whether the "Host login" lines
 than `--device` (a code, GitLab 17.9+), whether no "Log out" or account
 switch is fine, and whether a whole Doctor run after a login is acceptable:
 "yes ok for all".
+
+**I52 — Answers after the answer sheet's first build (CONV-23).** Asked on
+2026-12-06 with a recommendation for each, the maintainer answered: "Go with
+your recommendations on the 4 decisions". Copilot CLI's own `ask_user` tool:
+Copilot is started with it excluded, so its agents ask through Leon's
+`ask_questions`. A multi-select question of Claude Code's `AskUserQuestion`:
+one choice per click, several only by typing them. Questions still waiting
+after the user replies in the message box: they stay until answered or
+skipped, as CONV-23 says. Keyboard focus on the sheet's choices and on
+buttons: not part of CONV-23; app-wide, if ever.
