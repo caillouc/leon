@@ -3,11 +3,12 @@
 //! question in it.
 
 use gpui::{
-    AnyElement, Context, Div, Entity, Focusable as _, IntoElement, SharedString, Window, div,
-    prelude::*,
+    AnyElement, Context, Div, Entity, Focusable as _, IntoElement, ScrollHandle, SharedString,
+    Window, div, prelude::*,
 };
 use gpui_component::Sizable as _;
 use gpui_component::input::{IndentInline, OutdentInline, Textarea, TextareaState};
+use gpui_component::scroll::{Scrollbar, ScrollbarMode};
 use leon_core::Question;
 use leon_domain::{AskedQuestion, ConversationId, NOT_SURE, Shortcut};
 
@@ -79,11 +80,12 @@ impl Workspace {
         let (above, below) = shown;
         sheet_card(sheet_header(count, given.len()))
             .children(more(above, "above"))
-            .child(
+            .child(with_scrollbar(
                 div()
                     // Counted from the last frame's layout: once this one's
-                    // (a scroll to a focused answer, a box grown) changes
-                    // them, one more frame shows them right.
+                    // (a scroll to a focused answer, a box grown, the
+                    // scrollbar dragged) changes them, one more frame shows
+                    // them right.
                     .on_children_prepainted(move |_, window, _| {
                         if out_of_sight(&scroll, count) != shown {
                             window.request_animation_frame();
@@ -100,7 +102,8 @@ impl Workspace {
                     .flex_col()
                     .gap_3()
                     .children(blocks),
-            )
+                &self.sheets.scroll,
+            ))
             .children(more(below, "below"))
             .child(self.sheet_footer(conversation, given.len(), cx))
             .into_any_element()
@@ -179,6 +182,29 @@ impl Workspace {
             ))
             .child(div().ml_auto().children(send))
     }
+}
+
+/// `area`, scrolled by `scroll`, with the widget library's vertical
+/// scrollbar in the card's padding at its right: always shown while the
+/// questions overflow it (the library hides it otherwise), never over an
+/// answer box.
+fn with_scrollbar(area: impl IntoElement, scroll: &ScrollHandle) -> Div {
+    div().relative().child(area).child(
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            // The card's 12 of padding, past the area's edge; the bar's
+            // track is 16 wide, its thumb 4 in from its right.
+            .right(theme::rem(-12.))
+            .w(theme::rem(16.))
+            .child(
+                Scrollbar::vertical(scroll)
+                    .id("sheet-scrollbar")
+                    .mode(ScrollbarMode::Always)
+                    .viewport_from_layout(),
+            ),
+    )
 }
 
 /// "QUESTIONS · 6" and, at its right, "2 of 6 answered".

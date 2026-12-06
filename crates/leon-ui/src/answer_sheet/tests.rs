@@ -7,7 +7,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    Entity, Focusable as _, TestAppContext, VisualTestContext, Window, prelude::*, px, size,
+    Entity, Focusable as _, Modifiers, MouseButton, TestAppContext, VisualTestContext, Window,
+    point, prelude::*, px, size,
 };
 use leon_core::{ConversationView, Detached, Intent, Question, detached};
 use leon_domain::{AskedQuestion, ConversationId, FlowId, QuestionAnswer, Shortcut};
@@ -174,6 +175,31 @@ fn questions_out_of_sight_are_counted_above_and_below(cx: &mut TestAppContext) {
     draw(cx);
     draw(cx);
     let (above, below) = fold(cx);
+    assert!(above > 0, "the first questions left sight above");
+    assert_eq!(below, 0);
+}
+
+/// The scrollbar sits in the card's padding at the right of the questions:
+/// dragging its thumb down scrolls them, and the counts follow.
+#[gpui::test]
+fn dragging_the_scrollbar_scrolls_the_questions(cx: &mut TestAppContext) {
+    let (view, _core, cx) = open_with(cx, 8);
+    let area = cx.update(|_, cx| view.read(cx).sheets.scroll.bounds());
+    // The thumb: 4 in from the bar's right, 12 past the area's.
+    let x = area.right() + px(5.);
+    let (from, to) = (area.top() + px(10.), area.bottom() - px(2.));
+    let none = Modifiers::none();
+    cx.simulate_mouse_move(point(x, from), None, none);
+    cx.simulate_mouse_down(point(x, from), MouseButton::Left, none);
+    cx.simulate_mouse_move(point(x, to), MouseButton::Left, none);
+    cx.simulate_mouse_up(point(x, to), MouseButton::Left, none);
+    draw(cx);
+    draw(cx);
+    let (shift, (above, below)) = cx.update(|_, cx| {
+        let scroll = &view.read(cx).sheets.scroll;
+        (scroll.offset().y, out_of_sight(scroll, 8))
+    });
+    assert!(shift < px(0.), "the questions scrolled");
     assert!(above > 0, "the first questions left sight above");
     assert_eq!(below, 0);
 }
