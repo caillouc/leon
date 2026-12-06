@@ -266,7 +266,7 @@ pub(crate) fn fence(line: &str) -> Option<&str> {
 
 /// Whether `line` closes a block opened by `start`: the same character, at
 /// least as many, and nothing after.
-fn closes(start: &str, line: &str) -> bool {
+pub(crate) fn closes(start: &str, line: &str) -> bool {
     fence(line)
         .is_some_and(|f| f.starts_with(start) && line.trim_start()[f.len()..].trim().is_empty())
 }

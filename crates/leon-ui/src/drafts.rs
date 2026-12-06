@@ -176,6 +176,7 @@ impl Workspace {
         };
         let coming = self.drafts.switch(from, leaving, to);
         self.drafts.prune(&self.snapshot);
+        self.prune_sheets();
         self.put = coming.put;
         self.composer
             .update(cx, |state, cx| state.set_value(coming.content, window, cx));

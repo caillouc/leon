@@ -299,7 +299,12 @@ pub(crate) fn entry_view(
         Entry::ForYou { from, text } => from_agent("For you, from", from, text),
         Entry::Agent { text } => div()
             .my_1()
-            .child(markdown(id("agent"), text))
+            .child(crate::answer_items::agent_answer(
+                &id("agent"),
+                conversation,
+                text,
+                view,
+            ))
             .into_any_element(),
         Entry::Tool { .. } => {
             crate::tool_rows::tool_row((conversation, ix), &timed.entry, expanded, view)

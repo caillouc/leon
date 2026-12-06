@@ -100,6 +100,8 @@ pub struct Workspace {
     pub(crate) put: crate::attach::Put,
     /// What was being written in the conversations not shown (CONV-1).
     pub(crate) drafts: crate::drafts::Drafts,
+    /// The answers being written on each conversation's sheet (CONV-23).
+    pub(crate) sheets: crate::answer_sheet::Sheets,
     /// The queued message being edited in each conversation's message box
     /// (CONV-19).
     pub(crate) queued_edit: HashMap<ConversationId, crate::queued::QueuedEdit>,
@@ -282,6 +284,7 @@ impl Workspace {
             put: crate::attach::Put::default(),
             drafts: crate::drafts::Drafts::default(),
             queued_edit: HashMap::new(),
+            sheets: crate::answer_sheet::Sheets::default(),
             slash_open: None,
             slash_closed: None,
             rewind: None,

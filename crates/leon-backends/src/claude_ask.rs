@@ -133,6 +133,7 @@ impl Asks {
                         .collect::<Vec<_>>()
                         .join("\n"),
                     options: asked.options.iter().map(|(l, _)| l.clone()).collect(),
+                    permission: false,
                 }
             }
             Kind::Approval { title, detail } => BackendEvent::Question {
@@ -140,6 +141,7 @@ impl Asks {
                 title: title.clone(),
                 detail: detail.clone(),
                 options: vec![ALLOW.to_owned(), DENY.to_owned()],
+                permission: true,
             },
         })
     }
@@ -155,6 +157,9 @@ impl Asks {
 }
 
 /// `AskUserQuestion`'s questions with their options.
+// shortcut: `multiSelect` is dropped: one click answers with one label and
+// moves on; several only typed, as words. Carry it once a sheet can pick
+// several and the answer's format for them is verified.
 fn questions(input: &Value) -> Vec<Asked> {
     input["questions"].as_array().map_or_default(|list| {
         list.iter()

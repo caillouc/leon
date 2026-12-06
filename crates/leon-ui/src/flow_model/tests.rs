@@ -17,6 +17,31 @@ fn texts(model: &super::FlowModel, from: Node, to: Node, kind: EdgeKind) -> Vec<
         .map_or_default(|e| e.items.iter().map(|i| i.text.clone()).collect())
 }
 
+/// A box waiting for its agent's questions says how many (CONV-23).
+#[test]
+fn a_box_says_how_many_questions_wait() {
+    let ask = |n: u32| {
+        (1..=n)
+            .map(|number| leon_domain::AskedQuestion {
+                number,
+                title: format!("Question {number}?"),
+                context: None,
+                choices: Vec::new(),
+            })
+            .collect()
+    };
+    let cases = [
+        (0, "Done"),
+        (1, "1 question for you"),
+        (6, "6 questions for you"),
+    ];
+    for (n, text) in cases {
+        let mut s = conversation(1, None);
+        s.asked = ask(n);
+        assert_eq!(super::status_text(&s, &[]), text, "{n} asked");
+    }
+}
+
 #[test]
 fn arrows_come_from_what_the_conversations_did() {
     let (planner, coder) = (
@@ -29,6 +54,7 @@ fn arrows_come_from_what_the_conversations_did() {
         title: "Run cargo test?".into(),
         detail: String::new(),
         options: vec![],
+        permission: true,
     });
     let conversations = [conversation(1, None), asking];
     let agent = |t: &str| Entry::Agent { text: t.into() };

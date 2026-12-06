@@ -19,6 +19,7 @@ fn read_question() -> BackendEvent {
         title: "Allow this tool call?".into(),
         detail: "Reading configuration file".into(),
         options: vec!["Allow once".into(), "Reject".into()],
+        permission: true,
     }
 }
 
@@ -230,6 +231,7 @@ fn a_copilot_permission_shows_its_command_and_paths() {
                  /code/api/.claude/worktrees/fix-retry/log"
             ),
             options: vec!["Allow once".into(), "Always allow".into(), "Deny".into()],
+            permission: true,
         })
     );
     let sent: Vec<String> = sent.iter().map(describe).collect();

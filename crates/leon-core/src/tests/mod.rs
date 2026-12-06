@@ -2,6 +2,7 @@
 
 mod agents;
 mod archive;
+mod asked;
 mod baseline;
 mod editor;
 mod folders;
@@ -58,6 +59,9 @@ struct FakeStorage {
     plan_usage: Mutex<Vec<leon_domain::PlanUsage>>,
     reviewed: Mutex<Vec<leon_domain::Reviewed>>,
     waiting: Mutex<std::collections::BTreeMap<ConversationId, crate::ports::WaitingFor>>,
+    fail_waiting: std::sync::atomic::AtomicBool,
+    fail_asked: std::sync::atomic::AtomicBool,
+    asked: Mutex<std::collections::BTreeMap<ConversationId, Vec<leon_domain::AskedQuestion>>>,
     bindings: Mutex<Vec<leon_domain::Binding>>,
 }
 
@@ -124,11 +128,36 @@ impl Storage for FakeStorage {
         id: ConversationId,
         waiting: &crate::ports::WaitingFor,
     ) -> Result<(), PortError> {
+        if self.fail_waiting.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(PortError::new(
+                "saving the waiting messages",
+                "write failed",
+            ));
+        }
         let mut all = self.waiting.lock().unwrap();
         if waiting == &crate::ports::WaitingFor::default() {
             all.remove(&id);
         } else {
             all.insert(id, waiting.clone());
+        }
+        Ok(())
+    }
+    fn asked(&self) -> Result<Vec<(ConversationId, Vec<leon_domain::AskedQuestion>)>, PortError> {
+        Ok(self.asked.lock().unwrap().clone().into_iter().collect())
+    }
+    fn save_asked(
+        &self,
+        id: ConversationId,
+        asked: &[leon_domain::AskedQuestion],
+    ) -> Result<(), PortError> {
+        if self.fail_asked.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(PortError::new("saving the questions asked", "write failed"));
+        }
+        let mut all = self.asked.lock().unwrap();
+        if asked.is_empty() {
+            all.remove(&id);
+        } else {
+            all.insert(id, asked.to_vec());
         }
         Ok(())
     }
@@ -409,10 +438,15 @@ struct FakeBackends {
     discarded: Mutex<Vec<(ConversationId, Option<crate::ports::CliSession>)>>,
     /// What Claude Code lists as its models (I31); `None`: it cannot tell.
     claude_models: Mutex<Option<Vec<crate::ports::ModelOption>>>,
+    /// A CLI that cannot start.
+    fail_start: std::sync::atomic::AtomicBool,
 }
 
 impl Backends for FakeBackends {
     fn start(&self, spec: SessionSpec) -> Result<BackendChannel, PortError> {
+        if self.fail_start.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(PortError::new("starting the CLI", "not installed"));
+        }
         let (commands, command_rx) = unbounded_channel();
         let (event_tx, events) = unbounded_channel();
         self.started.lock().unwrap().push(Started {

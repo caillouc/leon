@@ -10,8 +10,8 @@ use std::sync::Arc;
 use leon_core::ports::{AgentDefinition, BackendOptions, SlashCommand};
 use leon_core::{ConversationView, Detail, FlowView, Question, Snapshot, TranscriptView};
 use leon_domain::{
-    BackendKind, Conversation, ConversationId, ConversationSettings, Entry, Flow, FlowId, PlanStep,
-    Project, ProjectId, Settings, Status, StepStatus, TimedEntry, Usage,
+    AskedQuestion, BackendKind, Conversation, ConversationId, ConversationSettings, Entry, Flow,
+    FlowId, PlanStep, Project, ProjectId, Settings, Status, StepStatus, TimedEntry, Usage,
 };
 use leon_ui::preview::{Shot, capture};
 
@@ -152,6 +152,7 @@ fn conversation(
                      /code/api-fix/sync\n/code/api-fix/log"
                 .into(),
             options: strings(&["Allow once", "Always allow", "Deny"]),
+            permission: true,
         }),
         suggestions: if id == 3 {
             strings(&["Run the tests", "Open a draft PR"])
@@ -188,7 +189,103 @@ fn conversation(
         } else {
             Vec::new()
         },
+        // The release notes' writer asked six questions (CONV-23).
+        asked: if id == 7 { asked() } else { Vec::new() },
     }
+}
+
+/// A question an agent asks (CONV-23).
+fn q(number: u32, title: &str, context: Option<&str>, choices: &[&str]) -> AskedQuestion {
+    AskedQuestion {
+        number,
+        title: title.into(),
+        context: context.map(Into::into),
+        choices: strings(choices),
+    }
+}
+
+/// What the release notes' writer asks before it finishes (CONV-23).
+fn asked() -> Vec<AskedQuestion> {
+    vec![
+        q(
+            1,
+            "List the webhook retry change as a fix or as new behaviour?",
+            Some(
+                "Retries now run for 15 minutes instead of 30 s: integrators may see later deliveries.",
+            ),
+            &["As a fix", "As new behaviour"],
+        ),
+        q(
+            2,
+            "Which version is it?",
+            Some("The last tag is v2.2.4; one config key was renamed."),
+            &["v2.3.0", "v3.0.0"],
+        ),
+        q(
+            3,
+            "Credit outside contributors by name?",
+            Some("Two of the 14 merged pull requests come from outside the team."),
+            &["Yes", "No"],
+        ),
+        q(
+            4,
+            "Include the TOML config migration?",
+            Some("It changes nothing for users until v2.4."),
+            &["Leave it out", "One line under Internal"],
+        ),
+        q(
+            5,
+            "Where do the notes go?",
+            None,
+            &["CHANGELOG.md", "GitHub release", "Both"],
+        ),
+        q(
+            6,
+            "Anything to hold back until the security advisory is public?",
+            None,
+            &[],
+        ),
+    ]
+}
+
+/// Twenty questions, as many as `ask_questions` takes: the first at the
+/// longest title and context, with eight choices of the longest.
+fn twenty() -> Vec<AskedQuestion> {
+    let choices = [
+        "Drop it in v2.3 and say so at the top of the notes, with the migration guide's link",
+        "Keep it in v2.3, mark it deprecated in the notes, and drop it in v2.4 without notice",
+        "Keep it until the three sandbox integrators confirm they moved to `retry-after-ms`",
+        "Keep it for good: 24 bytes per payload are not worth breaking anyone, even in sandbox",
+        "Drop it for new webhooks only; webhooks created before v2.3 keep sending the header",
+        "Ask the integrations team first and leave the line out of the notes until they answer",
+        "Drop it, and add a one-month grace period where it is sent only when a client asks",
+        "Move the decision to the v2.4 notes and leave the header untouched in this release",
+    ];
+    let mut all = vec![q(
+        1,
+        "Keep the deprecated `retry_after` header in the webhook payload for integrators still on \
+         version 1 of the API, or drop it in v2.3 now that every documented client reads \
+         `retry-after-ms` instead, as the migration guide published with v2.0 asked them to?",
+        Some(
+            "Three integrators still sent requests that read `retry_after` last month, all of \
+             them on the sandbox; the production logs show none since August. Dropping it \
+             shrinks each payload by 24 bytes and removes the last v1 field.",
+        ),
+        &choices,
+    )];
+    all.extend(asked().into_iter().map(|a| AskedQuestion {
+        number: a.number + 1,
+        ..a
+    }));
+    all.extend((8..=20).map(|n| {
+        q(
+            n,
+            &format!("Name pull request #{} in the notes?", 400 + n),
+            None,
+            &["Yes", "No"],
+        )
+    }));
+    all
 }
 
 fn flow(id: i64, project: i64, title: &str, unread: bool, pinned: bool) -> Flow {
@@ -324,6 +421,22 @@ fn transcripts() -> HashMap<ConversationId, Arc<TranscriptView>> {
     );
     helpers(&mut transcripts);
     transcripts.insert(
+        ConversationId(7),
+        Arc::new(TranscriptView {
+            entries: Arc::new(vec![
+                timed(Entry::User {
+                    text: "Draft the release notes for v2.3 from what was merged since v2.2.4."
+                        .into(),
+                }),
+                timed(Entry::Agent {
+                    text: "I read the 14 pull requests merged since v2.2.4 and drafted the notes in `docs/release-notes/v2.3.md`. A few choices are yours before I finish.".into(),
+                }),
+                timed(Entry::TurnEnd { usage: None }),
+            ]),
+            partial: None,
+        }),
+    );
+    transcripts.insert(
         ConversationId(3),
         Arc::new(TranscriptView {
             entries: Arc::new(transcript[..4].to_vec()),
@@ -370,7 +483,7 @@ fn review() -> Arc<TranscriptView> {
                 failed: false,
             }),
             timed(Entry::Agent {
-                text: "**Review of the retry change**\n\nThe window and the cap are right, and the 6 webhook tests pass. Two findings:\n\n1. **No test for attempt 0.** The first retry calls `next_delay(0)`, which waits 1 s; nothing checks it.\n2. **`MAX_DELAY` is hard-coded** in `src/webhooks/retry.rs:14`. Fine for now; worth a setting if ops want 5 minutes.\n\nI would block on the first one only.".into(),
+                text: "**Review of the retry change**\n\nThe window and the cap are right, and the 6 webhook tests pass. Two findings:\n\n1. **No test for attempt 0.** The first retry calls `next_delay(0)`, which waits 1 s; nothing checks it.\n2. **`MAX_DELAY` is hard-coded** in `src/webhooks/retry.rs:14`:\n\n   ```rust\n   const MAX_DELAY: Duration = Duration::from_secs(120);\n   ```\n\n   Fine for now; worth a setting if ops want:\n   - 5 minutes for slow receivers\n   - 30 s in the sandbox\n\nI would block on the first one only.".into(),
             }),
             timed(usage(18_400, 620, 0.11)),
             timed(Entry::User {
@@ -484,8 +597,8 @@ fn sample() -> Snapshot {
         },
         FlowView {
             flow: flow(3, 1, "Draft release notes v2.3", true, true),
-            status: Status::Idle,
-            conversations: vec![],
+            status: Status::NeedsInput,
+            conversations: vec![ConversationId(7)],
             folders: vec![],
             issues: vec![],
         },
@@ -504,6 +617,7 @@ fn sample() -> Snapshot {
         conversation(4, 1, "reviewer", BackendKind::ClaudeCode, Status::Idle),
         conversation(5, 1, "coder", BackendKind::Codex, Status::Idle),
         conversation(6, 1, "reviewer", BackendKind::ClaudeCode, Status::Running),
+        conversation(7, 3, "writer", BackendKind::ClaudeCode, Status::Idle),
     ];
     let transcripts = transcripts();
     let options = options();
@@ -646,6 +760,7 @@ fn main() {
         .collect();
     let shots: Vec<_> = shots()
         .into_iter()
+        .chain(answer_shots())
         .chain(game_shots())
         .filter(|(name, _)| only.is_empty() || only.contains(name))
         .collect();
@@ -659,6 +774,56 @@ fn main() {
                 capture(&core, shots, out, cx);
             }
         });
+}
+
+/// The answer sheet's shots (CONV-23, CONV-9) and "Answer" on an agent's
+/// list item (CONV-24).
+fn answer_shots() -> Vec<(String, Shot)> {
+    vec![
+        // CONV-23: six questions, two answered, the third's box focused and
+        // scrolled to.
+        ("answer-sheet".to_owned(), Shot::Sheet(FlowId(3), None, 3)),
+        // One question, no choices: the user's own words.
+        (
+            "answer-sheet-one".to_owned(),
+            Shot::Sheet(
+                FlowId(3),
+                Some(vec![q(1, "What should the release be called?", None, &[])]),
+                1,
+            ),
+        ),
+        // Twenty, the longest title, context and choices first; the
+        // twelfth's box focused, questions out of sight above and below.
+        (
+            "answer-sheet-twenty".to_owned(),
+            Shot::Sheet(FlowId(3), Some(twenty()), 12),
+        ),
+        // Claude Code's own question (one of the two its `AskUserQuestion`
+        // asks, shown one after the other) in the sheet's look (CONV-9).
+        (
+            "question-sheet".to_owned(),
+            Shot::Asking(
+                FlowId(3),
+                Box::new(Question {
+                    id: "ask#0".into(),
+                    title: "Which retry window should the notes give?".into(),
+                    detail: "15 minutes: The window this release ships\n\
+                             Configurable: Say the window becomes a setting in v2.4"
+                        .into(),
+                    options: strings(&["15 minutes", "Configurable"]),
+                    permission: false,
+                }),
+            ),
+        ),
+        // CONV-24: "Answer" on the reviewer's first finding, hovered.
+        (
+            "answer-item".to_owned(),
+            Shot::Hover(
+                Box::new(Shot::Agent(FlowId(1), ConversationId(4))),
+                (600., 452.),
+            ),
+        ),
+    ]
 }
 
 /// The game's shots (GAME-1): played over a conversation, then its ground

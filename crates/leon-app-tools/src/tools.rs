@@ -37,6 +37,9 @@ in its `after` (a pull request only after pull requests, an issue only after iss
 now is not a to-do: say it in your answer. Not for a ticket's routine: merging, deploying, \
 reviewing, checking it worked. Not for your own steps while you work. When the user says \
 they did one, call `mark_todo_done`; when one is no longer needed, `remove_todo`.
+- When you have questions for the user (a choice to make, something only they know), ask \
+them all in one `ask_questions` call, each with the answers you expect, never as a list at \
+the end of your answer; then end your turn: the answers come in a later message from the user.
 - When the user asks you to start an agent for them (they will review and continue it \
 themselves), call `start_agent` with `for_user: true`: its answers go to the user, not \
 back to you.
@@ -146,6 +149,7 @@ pub(crate) fn list(remember: bool) -> Value {
             "inputSchema": { "type": "object", "properties": {}, "required": [] },
         }),
     ];
+    tools.push(crate::ask_tool::tool());
     tools.extend(crate::todo_tools::list());
     if remember {
         tools.push(crate::remember_tool::tool());
@@ -239,6 +243,7 @@ pub(crate) fn parse(
             after: optional_texts(arguments, "after")?,
         },
         LIST_GITHUB => AppToolCall::ListGithub,
+        crate::ask_tool::ASK_QUESTIONS => crate::ask_tool::parse(arguments)?,
         crate::remember_tool::REMEMBER if remember => crate::remember_tool::parse(arguments)?,
         _ => return crate::todo_tools::parse(name, arguments).unwrap_or(Err(ToolError::Unknown)),
     })
@@ -276,7 +281,10 @@ pub(crate) fn optional_text(arguments: &Value, key: &str) -> Result<Option<Strin
 }
 
 /// An optional list of strings: left out or null is `None`.
-fn optional_texts(arguments: &Value, key: &str) -> Result<Option<Vec<String>>, ToolError> {
+pub(crate) fn optional_texts(
+    arguments: &Value,
+    key: &str,
+) -> Result<Option<Vec<String>>, ToolError> {
     let wrong = || ToolError::Arguments(format!("`{key}` must be a list of strings"));
     match arguments.get(key) {
         None | Some(Value::Null) => Ok(None),

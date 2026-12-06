@@ -125,6 +125,16 @@ pub enum Intent {
         /// Chosen option or free text.
         answer: String,
     },
+    /// Send the answers given on the answer sheet as one message; the
+    /// questions answered leave it (CONV-23).
+    AnswerQuestions {
+        /// Conversation whose agent asked.
+        conversation: ConversationId,
+        /// The answers given.
+        answers: Vec<leon_domain::QuestionAnswer>,
+    },
+    /// Close the answer sheet: its questions no longer wait (CONV-23).
+    SkipQuestions(ConversationId),
     /// Change backend, model, effort or permission (CONV-5).
     ChangeSettings {
         /// Conversation to change.

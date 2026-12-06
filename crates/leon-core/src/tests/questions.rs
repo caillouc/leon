@@ -9,6 +9,7 @@ fn question(id: &str) -> BackendEvent {
         title: "Access paths outside trusted directories".into(),
         detail: String::new(),
         options: vec!["Allow once".into(), "Deny".into()],
+        permission: true,
     }
 }
 
@@ -72,6 +73,7 @@ async fn a_stopped_turn_takes_its_question_away() {
             title: "Pick a colour".into(),
             detail: String::new(),
             options: vec!["Red".into(), "Blue".into()],
+            permission: false,
         },
     );
     until(&h.core, "card", |s| s.conversations[&id].question.is_some()).await;

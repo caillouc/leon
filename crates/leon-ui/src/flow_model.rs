@@ -298,6 +298,9 @@ pub(crate) fn status_text(s: &ConversationView, waiting_for: &[String]) -> Strin
             )
         }
         Status::Running => "Working".to_owned(),
+        Status::NeedsInput if !s.asked.is_empty() => {
+            crate::answer_sheet::questions_for_you(s.asked.len())
+        }
         Status::NeedsInput => "Waiting for your answer".to_owned(),
         Status::Error => "Stopped with an error".to_owned(),
         Status::Idle if waiting_for.is_empty() => "Done".to_owned(),

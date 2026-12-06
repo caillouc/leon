@@ -1,6 +1,6 @@
 //! The app's local MCP server (P10, P15): the tools every conversation gets
-//! to start and message other agents, rename its flow and say it
-//! moved to another folder.
+//! to start and message other agents, rename its flow, say it moved to
+//! another folder and ask the user questions.
 //!
 //! How it is wired: each conversation's CLI starts `leon mcp` (the app's own
 //! binary) as a stdio MCP server. That process runs [`bridge`], which pipes
@@ -21,6 +21,7 @@
 //! Must not: write anything but MCP messages to the bridge's stdout; act on a
 //! call itself (the core decides); or depend on another adapter.
 
+mod ask_tool;
 mod bridge;
 mod protocol;
 mod remember_tool;

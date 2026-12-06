@@ -173,7 +173,12 @@ In code: `Flow` (`FlowId`, SQLite table `flows`) and `Conversation`
    `--mcp-config` and `--allowedTools mcp__leon`, Codex through `thread/start`
    `config.mcp_servers.leon` with `default_tools_approval_mode = "approve"`
    (checked live with Codex 0.160.0 and Claude Code 2.1.288 on 2026-11-17:
-   both call Leon's tools without a prompt).
+   both call Leon's tools without a prompt). The model sees a tool `t` as
+   `mcp__leon__t` in Claude Code (permissions docs, 2026-12-06) and Codex
+   (source on `main`, `codex-mcp/src/mcp/mod.rs`, 2026-12-06; ⚠️ not
+   verified on 0.160.0), `leon-t` in Copilot CLI (command reference, "MCP
+   server naming", 2026-12-06); `--allow-tool=leon` allows every tool of the
+   server there (same reference, "Tool permission patterns").
 2. The planner calls `start_agent(agent?, prompt, working_directory?,
    for_user?, continues?)`; without `agent`, the CLI's own agent, without an
    agent file. `continues` names the conversation whose work the new one
@@ -303,6 +308,44 @@ In code: `Flow` (`FlowId`, SQLite table `flows`) and `Conversation`
    (`Line::strength`); a box in no chain changes nothing.
    When boxes come or go, `Sim::update` runs one step so
    the forces keep moving them until still.
+10. `ask_questions(questions)` (CONV-23, `crates/leon-app-tools/src/ask_tool.rs`)
+   numbers the questions in their order (`leon_domain::AskedQuestion`:
+   title, context, choices, "Not sure" and a choice given twice left out)
+   and replaces those still waiting for the
+   calling conversation (`crates/leon-core/src/asked.rs`), at most 20, titles
+   and context of 300 characters, 8 choices of 100, an error naming the
+   question and the limit; a conversation working on
+   another agent's request (`reply_to`, else `agents::works_for`) is refused
+   until the user writes to it (FLOW-1). Its name is none of a CLI's own
+   tools: Copilot CLI has a built-in `ask_user` (command reference, "Other
+   tools", 2026-12-06), left offered (⚠️ not verified what it does over ACP);
+   Claude Code's `AskUserQuestion` (tools reference, 2026-12-06) shows as
+   below; Codex's `request_user_input` (namespace `message_user`) is offered
+   only with `experimental_request_user_input_enabled`, outside Plan mode
+   only with a feature flag, Leon setting neither (Codex source on `main`,
+   `core/src/tools/spec_plan.rs`, `tools/src/tool_config.rs`, 2026-12-06;
+   ⚠️ not verified on 0.160.0). They are saved
+   in SQLite `asked_questions` (store migration 32, its rows going with
+   their conversation) before the tool answers, at once, and loaded at
+   startup. While some wait, the conversation's shown status is
+   `NeedsInput` once its turn ends (`snapshot::shown_status`, its flow's
+   too), and the turn's end notifies "<agent> needs your answers"
+   (`Why::Question(n)`, `Core::tell_turn_end`), even while an agent it
+   started still works for it. The UI's answer sheet
+   (`crates/leon-ui/src/answer_sheet.rs`) keeps each answer being written
+   per conversation while Leon runs; `Intent::AnswerQuestions` makes one
+   message of those answered, matched by number and title so a question
+   asked again in its place never takes an old answer
+   (`QuestionAnswer::answers`, `leon_domain::answers_message`), sent or
+   queued as a typed one (`Core::submit`, at the queue's end), and only
+   once it went drops them: a CLI that cannot start or a queue not saved
+   leaves them all on the sheet;
+   `Intent::SkipQuestions` drops the rest. A CLI's own question card says
+   whether it is a permission request (`BackendEvent::Question::permission`):
+   Claude Code's `AskUserQuestion` is not, and shows with the sheet's look.
+   "Answer" on an agent's list item (CONV-24, `crates/leon-ui/src/answer_items.rs`)
+   cuts the answer at its top-level items, each its own markdown, and
+   quotes the item at the end of the message box.
 
 ## Events (sketch, shaped like ACP session updates — P2)
 

@@ -229,6 +229,23 @@ subscription: Claude Code, Codex and Copilot CLI (D7).
   after the answer has ended, until the CLI says it finished.
 - **CONV-22** The worktree / branch name of the flow is visible (the
   folder picked in the right pane, CTX-2); one click copies it. *(proposal: in the main-pane header)*
+- **CONV-23** Questions an agent has for the user come as an answer sheet,
+  not as a list at the end of its answer. Leon gives every agent, in every
+  CLI, a tool to ask them (and tells it to use it, CTX-3): each question a
+  title, optionally a line of context and the answers it expects. The tool
+  does not wait: the questions are kept with the conversation, also across
+  a restart, and the agent ends its turn. The flow shows "Needs you" with
+  how many questions wait, and its notification says the agent needs the
+  user's answers. The sheet sits above the message box, as a question card
+  (CONV-9): per question its title, its context, its expected answers as
+  choices plus "Not sure", and a box for the user's own words, with or
+  without a choice. Tab and Shift+Tab go from one answer to the next. "Send
+  N answers" (Ctrl+Enter, ⌘Enter on macOS) sends the ones answered as one
+  message, each question with its answer; the others stay in the sheet.
+  "Skip the rest" closes it. Claude Code's own questions show the same way.
+- **CONV-24** "Answer" on a list item of an agent's answer, shown on hover:
+  it quotes that item in the message box, the caret after it, for
+  questions an agent wrote as text.
 
 ### Agents working together
 

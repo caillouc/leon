@@ -14,12 +14,13 @@ fn recorded(file: &str) -> Value {
     serde_json::from_str(text.trim()).unwrap()
 }
 
-fn card(id: &str, title: &str, detail: &str, options: &[&str]) -> BackendEvent {
+fn card(id: &str, title: &str, detail: &str, options: &[&str], permission: bool) -> BackendEvent {
     BackendEvent::Question {
         id: id.into(),
         title: title.into(),
         detail: detail.into(),
         options: options.iter().map(|o| (*o).to_owned()).collect(),
+        permission,
     }
 }
 
@@ -42,7 +43,8 @@ fn a_question_shows_its_options_and_sends_the_pick_back() {
             id,
             "Pick a colour",
             "Red: The colour red\nBlue: The colour blue",
-            &["Red", "Blue"]
+            &["Red", "Blue"],
+            false,
         )]
     );
     assert!(asks.pending.is_some());
@@ -76,14 +78,20 @@ fn several_questions_come_one_after_another() {
     });
     assert_eq!(
         asks.request(&request),
-        [card("r#0", "Base branch?", "", &["dev", "main"])]
+        [card("r#0", "Base branch?", "", &["dev", "main"], false)]
     );
     // A click on a card no longer shown does nothing.
     assert_eq!(asks.answer("r#1", "Always"), (vec![], None));
     assert_eq!(
         asks.answer("r#0", "dev"),
         (
-            vec![card("r#1", "Commit when?", "", &["When asked", "Always"])],
+            vec![card(
+                "r#1",
+                "Commit when?",
+                "",
+                &["When asked", "Always"],
+                false
+            )],
             None
         )
     );
@@ -104,6 +112,7 @@ fn an_approval_is_allowed_or_denied() {
         "Run this command?",
         "touch probe.txt",
         &["Allow once", "Deny"],
+        true,
     );
     let cases = [
         (

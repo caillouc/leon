@@ -3,9 +3,9 @@
 use std::path::{Path, PathBuf};
 
 use leon_domain::{
-    BackendKind, Conversation, ConversationId, ConversationSettings, DoctorCheck, DoctorSection,
-    FileDiff, Flow, FlowId, Issue, McpServer, Project, ProjectId, PullRequest, TimedEntry, Todo,
-    TodoId, Usage,
+    AskedQuestion, BackendKind, Conversation, ConversationId, ConversationSettings, DoctorCheck,
+    DoctorSection, FileDiff, Flow, FlowId, Issue, McpServer, Project, ProjectId, PullRequest,
+    TimedEntry, Todo, TodoId, Usage,
 };
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
@@ -93,6 +93,12 @@ pub trait Storage: Send + Sync + 'static {
     /// Keeps what waits for conversation `id`, in place of what did before;
     /// nothing left, its rows go.
     fn save_waiting(&self, id: ConversationId, waiting: &WaitingFor) -> Result<(), PortError>;
+    /// The questions each conversation's agent asked the user, still
+    /// waiting (CONV-23).
+    fn asked(&self) -> Result<Vec<(ConversationId, Vec<AskedQuestion>)>, PortError>;
+    /// Keeps the questions waiting for conversation `id`, in place of those
+    /// before; none left, its rows go.
+    fn save_asked(&self, id: ConversationId, asked: &[AskedQuestion]) -> Result<(), PortError>;
     /// The files marked reviewed in a diff (GIT-8).
     fn reviewed_files(&self) -> Result<Vec<leon_domain::Reviewed>, PortError>;
     /// Marks `file` reviewed, in place of an older mark of it, or takes its
@@ -436,6 +442,8 @@ pub enum BackendEvent {
         detail: String,
         /// Possible answers, first one recommended.
         options: Vec<String>,
+        /// A permission request (allow or deny), else a question.
+        permission: bool,
     },
     /// The turn ended.
     TurnEnded {
@@ -979,6 +987,8 @@ pub enum AppToolCall {
     },
     /// Note what was learned in the flow's Project workspace (PW-13).
     Remember(leon_domain::Note),
+    /// Ask the user questions, answered later in a message (CONV-23).
+    AskQuestions(Vec<AskedQuestion>),
 }
 
 /// An [`AppToolCall`] from a conversation, with where to send the result text

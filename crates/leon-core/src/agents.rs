@@ -91,6 +91,7 @@ impl Core {
             AppToolCall::MarkTodoDone { todo } => self.agent_todo(flow, todo, false),
             AppToolCall::RemoveTodo { todo } => self.agent_todo(flow, todo, true),
             AppToolCall::Remember(note) => self.remember(flow, &note),
+            AppToolCall::AskQuestions(questions) => self.ask_questions(caller, questions),
         }
     }
 

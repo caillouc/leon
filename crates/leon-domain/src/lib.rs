@@ -5,6 +5,7 @@
 
 mod account;
 mod agent_file;
+mod asked;
 mod backend;
 mod connectors;
 mod date;
@@ -38,6 +39,7 @@ mod workspace;
 
 pub use account::{Account, LoginSaid, Logins, TokenSource, hide_secrets, server_name};
 pub use agent_file::{Capability, capabilities, cli_for_model, full_cli_order};
+pub use asked::{AskedQuestion, NOT_SURE, QuestionAnswer, answers_message};
 pub use backend::BackendKind;
 pub use connectors::{
     CliConnectors, Connector, ConnectorKind, ConnectorRow, ConnectorState, connector_key,

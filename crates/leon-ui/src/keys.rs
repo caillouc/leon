@@ -1,10 +1,11 @@
 //! The user's shortcuts (QUAL-6, I35): bound from Settings, bound again
 //! when they change, read back as a button shows them ("Send ↵").
 //!
-//! Most go through GPUI's keymap. Three act in a text box or on what runs,
-//! so they are caught first, in `intercept_keys`: Stop, and Send and Add
-//! comment when set to a key other than Enter (with Enter, the text box
-//! sends on Enter itself and Shift+Enter starts a line). While the game
+//! Most go through GPUI's keymap. Four act in a text box or on what runs,
+//! so they are caught first, in `intercept_keys`: Stop, Send answers (from
+//! an answer sheet), and Send and Add comment when set to a key other than
+//! Enter (with Enter, the text box sends on Enter itself and Shift+Enter
+//! starts a line). While the game
 //! is open (GAME-1), its keys, its quit key and its own shortcut are
 //! caught there first too, so they reach the game only (`game_keys`).
 
@@ -68,6 +69,7 @@ fn action(shortcut: Shortcut) -> Option<(Box<dyn Action>, Option<&'static str>)>
         // A key typed in a text box types there (Tab indents…).
         Shortcut::FocusMessage => return Some((Box::new(FocusMessage), Some(OUTSIDE_TEXT))),
         Shortcut::Send
+        | Shortcut::SendAnswers
         | Shortcut::LeaveTextBox
         | Shortcut::ClickUnderLeon
         | Shortcut::Stop
@@ -254,6 +256,14 @@ impl Workspace {
                 .is_some_and(|c| c.status == Status::Running)
         {
             self.core.send(Intent::Stop(conversation));
+            return true;
+        }
+        // Send answers, from the answer sheet (CONV-23).
+        if is(Shortcut::SendAnswers)
+            && let Some(conversation) = self.current_conversation()
+            && self.sheet_has_keys(conversation, window, cx)
+        {
+            self.send_answers(conversation, window, cx);
             return true;
         }
         let focused = |input: &gpui::Entity<gpui_component::input::TextareaState>| {

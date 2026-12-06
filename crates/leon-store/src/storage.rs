@@ -215,6 +215,18 @@ impl Storage for Store {
         crate::waiting::save(&mut self.lock(), id, waiting)
     }
 
+    fn asked(&self) -> Result<Vec<(ConversationId, Vec<leon_domain::AskedQuestion>)>, PortError> {
+        crate::asked::asked(&self.lock())
+    }
+
+    fn save_asked(
+        &self,
+        id: ConversationId,
+        asked: &[leon_domain::AskedQuestion],
+    ) -> Result<(), PortError> {
+        crate::asked::save(&mut self.lock(), id, asked)
+    }
+
     fn reviewed_files(&self) -> Result<Vec<leon_domain::Reviewed>, PortError> {
         crate::reviewed::all(&self.lock())
     }

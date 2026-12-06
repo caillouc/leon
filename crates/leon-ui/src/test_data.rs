@@ -44,6 +44,7 @@ pub(crate) fn conversation(id: i64, started_by: Option<i64>) -> ConversationView
         name: format!("conversation {id}"),
         folder: None,
         queued: Vec::new(),
+        asked: Vec::new(),
     }
 }
 

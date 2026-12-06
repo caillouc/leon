@@ -298,6 +298,7 @@ impl Session {
             title: title.to_owned(),
             detail,
             options: vec!["Allow once".to_owned(), "Deny".to_owned()],
+            permission: true,
         }]
     }
 

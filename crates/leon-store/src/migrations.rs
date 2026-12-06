@@ -235,6 +235,17 @@ const MIGRATIONS: &[&str] = &[
     // 31: whether the user stopped a conversation's turn, so what waits for
     // it stays held after a restart until the user writes to it (CONV-6).
     "ALTER TABLE conversations ADD COLUMN stopped INTEGER NOT NULL DEFAULT 0;",
+    // 32: the questions a conversation's agent asked the user, waiting for
+    // answers (CONV-23), by their number in its call; a conversation's go
+    // with it.
+    "CREATE TABLE asked_questions (
+        conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+        number INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        context TEXT,
+        choices TEXT NOT NULL DEFAULT '[]',
+        PRIMARY KEY (conversation_id, number)
+    ) STRICT;",
 ];
 
 /// Latest schema version this build knows.
@@ -551,6 +562,40 @@ mod tests {
                 (2, "codex".into(), false, false)
             ]
         );
+    }
+
+    /// A database saved before keeps its conversations, which then hold
+    /// questions that go with them (CONV-23).
+    #[test]
+    fn conversations_saved_before_hold_questions() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        for sql in &MIGRATIONS[..31] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 31).unwrap();
+        conn.execute_batch(
+            "INSERT INTO projects (id, name, path, added_at) VALUES (1, 'api', '/code/api', 0);
+            INSERT INTO flows (id, project_id, title, updated_at) VALUES (1, 1, 'Fix', 0);
+            INSERT INTO conversations (id, flow_id, backend, permission, working_dir)
+              VALUES (1, 1, 'claude', 'auto', '/code/api');",
+        )
+        .unwrap();
+        run(&mut conn).unwrap();
+        assert_eq!(version(&conn).unwrap(), 32);
+        conn.execute_batch(
+            "INSERT INTO asked_questions (conversation_id, number, title)
+              VALUES (1, 1, 'Which database?');",
+        )
+        .unwrap();
+        let count = |conn: &Connection| -> i64 {
+            conn.query_row("SELECT COUNT(*) FROM asked_questions", [], |row| row.get(0))
+                .unwrap()
+        };
+        assert_eq!(count(&conn), 1);
+        conn.execute("DELETE FROM conversations WHERE id = 1", [])
+            .unwrap();
+        assert_eq!(count(&conn), 0);
     }
 
     /// A mark goes with either of its links, and so with their flow

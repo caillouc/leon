@@ -191,8 +191,8 @@ pub fn detached(snapshot: Snapshot) -> (CoreHandle, Detached) {
 pub(crate) enum Why {
     Answer,
     Error,
-    /// A question or a permission waits for the user's answer.
-    Question,
+    /// Questions or a permission wait for the user's answers: how many.
+    Question(usize),
 }
 
 type LiveCli = (UnboundedSender<BackendCommand>, Arc<()>);
@@ -348,6 +348,7 @@ impl Core {
                 .insert(conversation.id, ConversationState::new(conversation));
         }
         self.load_waiting();
+        self.load_asked();
         let options = BackendKind::ALL
             .into_iter()
             .map(|b| (b, self.ports.backends.options(b)))
@@ -465,6 +466,11 @@ impl Core {
                 question,
                 answer,
             } => self.answer(conversation, question, &answer),
+            Intent::AnswerQuestions {
+                conversation,
+                answers,
+            } => self.answer_questions(conversation, &answers),
+            Intent::SkipQuestions(conversation) => self.skip_questions(conversation),
             Intent::ChangeSettings {
                 conversation,
                 settings,
@@ -866,41 +872,67 @@ impl Core {
         }
     }
 
-    fn send_at(&mut self, id: ConversationId, text: &str, images: &[Image], at: Option<usize>) {
+    pub(crate) fn send_at(
+        &mut self,
+        id: ConversationId,
+        text: &str,
+        images: &[Image],
+        at: Option<usize>,
+    ) {
         self.with_images(id, images, |core, files| {
-            // The user writes to it again: what waits for it goes on (CONV-6).
-            core.set_stopped(id, false);
-            let Some(s) = core.state.conversations.get_mut(&id) else {
-                return Ok(());
-            };
-            let shown = s.questions.first().filter(|_| at.is_none()).cloned();
-            let ready = crate::agents::ready(s.status);
-            let backend = s.conversation.settings.backend;
-            if let Some(question) = shown {
-                core.mark_read(id);
-                // A message typed while a card waits answers it (CONV-9). A
-                // CLI that takes only its options declines; the message is
-                // then the next one sent, so it is never lost.
-                // shortcut: with images, a CLI that takes text (Claude Code)
-                // gets the text twice: as the answer, then again with the
-                // images, which an answer cannot carry.
-                let carried = question.options.iter().any(|o| o == text)
-                    || (files.is_empty() && core.ports.backends.typed_answers(backend));
-                core.answer(id, question.id, text);
-                if !carried {
-                    core.queue(id, Some(0), text, files)?;
-                }
-            } else if ready {
-                core.send_saved(id, text, files);
-            } else {
-                core.mark_read(id);
-                core.queue(id, at, text, files)?;
-            }
-            Ok(())
+            core.submit(id, text, files, at).map(drop)
         });
     }
 
-    pub(crate) fn send_saved(&mut self, id: ConversationId, text: &str, images: Vec<PathBuf>) {
+    /// A message the user wrote, its images saved: an answer to the card
+    /// shown, else sent, else queued at `at`. `Ok(false)` when it went
+    /// nowhere: the conversation is gone or its CLI could not start.
+    pub(crate) fn submit(
+        &mut self,
+        id: ConversationId,
+        text: &str,
+        files: Vec<PathBuf>,
+        at: Option<usize>,
+    ) -> Result<bool, PortError> {
+        // The user writes to it again: what waits for it goes on (CONV-6).
+        self.set_stopped(id, false);
+        let Some(s) = self.state.conversations.get_mut(&id) else {
+            return Ok(false);
+        };
+        let shown = s.questions.first().filter(|_| at.is_none()).cloned();
+        let ready = crate::agents::ready(s.status);
+        let backend = s.conversation.settings.backend;
+        if let Some(question) = shown {
+            self.mark_read(id);
+            // A message typed while a card waits answers it (CONV-9). A
+            // CLI that takes only its options declines; the message is
+            // then the next one sent, so it is never lost.
+            // shortcut: with images, a CLI that takes text (Claude Code)
+            // gets the text twice: as the answer, then again with the
+            // images, which an answer cannot carry.
+            let carried = question.options.iter().any(|o| o == text)
+                || (files.is_empty() && self.ports.backends.typed_answers(backend));
+            self.answer(id, question.id, text);
+            if !carried {
+                self.queue(id, Some(0), text, files)?;
+            }
+            Ok(true)
+        } else if ready {
+            Ok(self.send_saved(id, text, files))
+        } else {
+            self.mark_read(id);
+            self.queue(id, at, text, files).map(|()| true)
+        }
+    }
+
+    /// Sends the message now; `false` when it could not go
+    /// ([`Self::deliver`]).
+    pub(crate) fn send_saved(
+        &mut self,
+        id: ConversationId,
+        text: &str,
+        images: Vec<PathBuf>,
+    ) -> bool {
         // Replying means its answer was read, and brings its flow back from
         // the archive (NAV-8).
         self.mark_read(id);
@@ -918,7 +950,7 @@ impl Core {
         let entry = Entry::User {
             text: text.to_owned(),
         };
-        self.deliver_with(id, entry, text, images);
+        self.deliver_with(id, entry, text, images)
     }
 
     /// Leon's window became active or not. Back in Leon on a
@@ -1165,7 +1197,9 @@ impl Core {
                 };
                 self.deliver_with(id, entry, &format!("{REPLACES}\n\n{text}"), images);
             }
-            Rewind::NewSession => self.send_saved(id, text, images),
+            Rewind::NewSession => {
+                self.send_saved(id, text, images);
+            }
         }
         Ok(())
     }
@@ -1439,14 +1473,29 @@ impl Core {
         self.idle_since.insert(id, now);
         self.refresh_git(flow);
         self.restart_if_changed(id);
-        // Not an answer for the user: one for another agent, or a turn its
-        // agent's work goes on after (NAV-4).
-        if self.after_turn(id, failed) || (!failed && self.goes_on(id)) {
+        let replied = self.after_turn(id, failed);
+        self.tell_turn_end(id, flow, failed, replied);
+    }
+
+    /// Tells the user a turn ended, unless its answer went to another agent
+    /// (`replied`) or its agent's work goes on (NAV-4) with none of its
+    /// questions waiting for the user (CONV-23).
+    fn tell_turn_end(&mut self, id: ConversationId, flow: FlowId, failed: bool, replied: bool) {
+        let (asked, running) = self
+            .state
+            .conversations
+            .get(&id)
+            .map_or((0, false), |s| (s.asked.len(), s.status == Status::Running));
+        if replied || (!failed && self.goes_on(id) && (asked == 0 || running)) {
             self.touch(flow, false);
-        } else {
-            let why = if failed { Why::Error } else { Why::Answer };
-            self.answered(id, flow, why);
+            return;
         }
+        let why = match (failed, asked) {
+            (true, _) => Why::Error,
+            (false, 0) => Why::Answer,
+            (false, n) => Why::Question(n),
+        };
+        self.answered(id, flow, why);
     }
 
     /// Settings changed in the turn that just ended: its CLI stops, so the
@@ -1494,7 +1543,8 @@ impl Core {
         let headline = match why {
             Why::Answer => format!("{agent} answered"),
             Why::Error => format!("{agent} stopped with an error"),
-            Why::Question => format!("{agent} needs your answer"),
+            Why::Question(1) => format!("{agent} needs your answer"),
+            Why::Question(_) => format!("{agent} needs your answers"),
         };
         self.state.notify(flow, headline, title);
     }

@@ -9,6 +9,7 @@
 
 mod agents;
 mod app;
+mod asked;
 mod baseline;
 mod doctor;
 mod editor;

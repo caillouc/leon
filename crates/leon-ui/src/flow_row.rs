@@ -177,14 +177,22 @@ impl Workspace {
             };
             format!("Archived {} · {left}", crate::left::since(at))
         });
+        // How many of its agents' questions wait (CONV-23).
+        let asked: usize = c
+            .conversations
+            .iter()
+            .filter_map(|id| self.snapshot.conversations.get(id))
+            .map(|s| s.asked.len())
+            .sum();
         let what = match attention {
-            Attention::Working => Some("Working…"),
-            Attention::NeedsYou => Some("Waiting for your answer"),
-            Attention::Failed => Some("Stopped with an error"),
-            Attention::Review => Some("Done"),
+            Attention::Working => Some("Working…".to_owned()),
+            Attention::NeedsYou if asked > 0 => Some(crate::answer_sheet::questions_for_you(asked)),
+            Attention::NeedsYou => Some("Waiting for your answer".to_owned()),
+            Attention::Failed => Some("Stopped with an error".to_owned()),
+            Attention::Review => Some("Done".to_owned()),
             Attention::Nothing => None,
         };
-        let line = [project, what.map(str::to_owned), archived]
+        let line = [project, what, archived]
             .into_iter()
             .flatten()
             .collect::<Vec<_>>()

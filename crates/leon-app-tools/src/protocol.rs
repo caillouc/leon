@@ -216,6 +216,7 @@ mod tests {
             "set_working_directory",
             "link_github",
             "list_github",
+            "ask_questions",
             "add_todo",
             "list_todos",
             "mark_todo_done",

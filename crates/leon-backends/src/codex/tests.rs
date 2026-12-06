@@ -336,6 +336,7 @@ fn approvals_become_questions_and_answers_go_back() {
         title,
         detail,
         options,
+        permission,
     } = &events[0]
     else {
         panic!("{events:?}")
@@ -343,6 +344,7 @@ fn approvals_become_questions_and_answers_go_back() {
     assert_eq!(title, "Apply these file changes?");
     assert_eq!(detail, "update lockfile");
     assert_eq!(options, &["Allow once", "Deny"]);
+    assert!(permission);
     let replies = session.command(BackendCommand::Answer {
         id: id.clone(),
         answer: "Deny".into(),

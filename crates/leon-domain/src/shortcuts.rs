@@ -42,6 +42,8 @@ pub enum Shortcut {
     GoForward,
     /// Send the message written, from the message box.
     Send,
+    /// Send the answers written on an answer sheet (CONV-23).
+    SendAnswers,
     /// Stop the conversation shown while it runs.
     Stop,
     /// Add the comment written on a diff to the pending review.
@@ -77,8 +79,9 @@ pub enum Shortcut {
 
 impl Shortcut {
     /// Every action, in the order Settings lists them.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::Send,
+        Self::SendAnswers,
         Self::Stop,
         Self::AddComment,
         Self::SendReview,
@@ -131,6 +134,7 @@ impl Shortcut {
             | Self::GoBack
             | Self::GoForward
             | Self::Send
+            | Self::SendAnswers
             | Self::Stop
             | Self::AddComment
             | Self::SendReview => None,
@@ -149,6 +153,7 @@ impl Shortcut {
             Self::GoBack => "go_back",
             Self::GoForward => "go_forward",
             Self::Send => "send",
+            Self::SendAnswers => "send_answers",
             Self::Stop => "stop",
             Self::AddComment => "add_comment",
             Self::SendReview => "send_review",
@@ -183,6 +188,7 @@ impl Shortcut {
             Self::GoBack => "Back",
             Self::GoForward => "Forward",
             Self::Send => "Send message",
+            Self::SendAnswers => "Send answers",
             Self::Stop => "Stop agent",
             Self::AddComment => "Add review comment",
             Self::SendReview => "Send review",
@@ -215,6 +221,7 @@ impl Shortcut {
             Self::GoBack => primary("cmd-[", "ctrl-["),
             Self::GoForward => primary("cmd-]", "ctrl-]"),
             Self::Send | Self::AddComment | Self::SendReview | Self::ClickUnderLeon => "enter",
+            Self::SendAnswers => primary("cmd-enter", "ctrl-enter"),
             Self::Stop | Self::GameQuit | Self::LeaveTextBox => "escape",
             Self::ToggleGame => primary("cmd-shift-g", "ctrl-shift-g"),
             Self::ToggleCompanion => primary("cmd-shift-l", "ctrl-shift-l"),
