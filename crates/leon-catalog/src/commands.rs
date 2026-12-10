@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use leon_core::ports::{SkillFile, SlashCommand};
 
-use crate::frontmatter::split;
+use crate::split;
 
 /// CLI-specific skill folders, read for the `/` list only.
 const CLI_SKILL_FOLDERS: [&str; 2] = [".claude/skills", ".github/skills"];
@@ -240,5 +240,31 @@ mod tests {
             Some("[environment] [version]")
         );
         assert_eq!(list[1].argument_hint, None);
+    }
+
+    #[test]
+    fn project_commands_override_source_commands_and_source_overrides_home() {
+        let home = tempfile::tempdir().unwrap();
+        let source = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let write = |root: &std::path::Path, path: &str, description: &str| {
+            let file = root.join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, format!("---\ndescription: {description}\n---\n")).unwrap();
+        };
+
+        write(home.path(), ".claude/commands/review.md", "home");
+        write(source.path(), "commands/review.md", "source");
+        let sources = [source.path().to_path_buf()];
+        let from_source = commands(home.path(), &sources, project.path());
+        assert_eq!(from_source.len(), 1);
+        assert_eq!(from_source[0].description, "source");
+
+        write(project.path(), ".claude/commands/review.md", "project");
+        let list = commands(home.path(), &sources, project.path());
+
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].name, "review");
+        assert_eq!(list[0].description, "project");
     }
 }

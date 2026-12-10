@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest]
+        os: [macos-latest, ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -41,5 +41,9 @@ jobs:
         with:
           tool: cargo-deny
 
+      # Bash everywhere: on Windows, Git Bash, whose tools (`cat`) the
+      # holder tests run as a CLI (⚠️ not verified on a runner: that its
+      # `cat` is on PATH there).
       - name: cargo xtask ci
+        shell: bash
         run: cargo xtask ci

@@ -1,0 +1,73 @@
+{
+  "url": "https://api.github.com/repos/github/copilot-cli/releases/469476466",
+  "assets_url": "https://api.github.com/repos/github/copilot-cli/releases/469476466/assets",
+  "upload_url": "https://uploads.github.com/repos/github/copilot-cli/releases/469476466/assets{?name,label}",
+  "html_url": "https://github.com/github/copilot-cli/releases/tag/v1.0.121",
+  "id": 469476466,
+  "author": {
+    "login": "octocat",
+    "id": 1,
+    "node_id": "MDQ6VXNlcjE=",
+    "type": "User",
+    "site_admin": false
+  },
+  "node_id": "RE_kwDOIuuGOM4b-6Ry",
+  "tag_name": "v1.0.121",
+  "target_commitish": "main",
+  "name": "1.0.121",
+  "draft": false,
+  "immutable": false,
+  "prerelease": false,
+  "created_at": "2026-12-03T17:55:26Z",
+  "updated_at": "2026-12-04T17:16:46Z",
+  "published_at": "2026-12-04T17:16:46Z",
+  "assets": [
+    {
+      "url": "https://api.github.com/repos/github/copilot-cli/releases/assets/833167277",
+      "id": 833167277,
+      "node_id": "RA_kwDOIuuGOM4xqR-t",
+      "name": "copilot-arm64.msi",
+      "label": "",
+      "uploader": {
+        "login": "octocat",
+        "id": 1,
+        "node_id": "MDQ6VXNlcjE=",
+        "type": "User",
+        "site_admin": false
+      },
+      "content_type": "application/x-msi",
+      "state": "uploaded",
+      "size": 146333696,
+      "digest": "sha256:4f53306def19b49ed644c73cc3de726ad1569fcd7139dec1bc9753fc0ccb052b",
+      "download_count": 1414,
+      "created_at": "2026-12-04T17:16:24Z",
+      "updated_at": "2026-12-04T17:16:30Z",
+      "browser_download_url": "https://github.com/github/copilot-cli/releases/download/v1.0.121/copilot-arm64.msi"
+    },
+    {
+      "url": "https://api.github.com/repos/github/copilot-cli/releases/assets/833166670",
+      "id": 833166670,
+      "node_id": "RA_kwDOIuuGOM4xqR1O",
+      "name": "copilot-darwin-arm64.tar.gz",
+      "label": "",
+      "uploader": {
+        "login": "octocat",
+        "id": 1,
+        "node_id": "MDQ6VXNlcjE=",
+        "type": "User",
+        "site_admin": false
+      },
+      "content_type": "application/x-gtar",
+      "state": "uploaded",
+      "size": 160931645,
+      "digest": "sha256:3f11e22c5a5e6d47e094d2ae472f3883885a2932736d85932bba26728af2d381",
+      "download_count": 33825,
+      "created_at": "2026-12-04T17:16:16Z",
+      "updated_at": "2026-12-04T17:16:23Z",
+      "browser_download_url": "https://github.com/github/copilot-cli/releases/download/v1.0.121/copilot-darwin-arm64.tar.gz"
+    }
+  ],
+  "tarball_url": "https://api.github.com/repos/github/copilot-cli/tarball/v1.0.121",
+  "zipball_url": "https://api.github.com/repos/github/copilot-cli/zipball/v1.0.121",
+  "body": "2026-12-04\n\n- Use the new `transparentBackground` setting in `/settings` to keep your terminal's background and transparency while using the GitHub theme.\n- Install marketplace plugins from HTTPS ZIP archives, with optional SHA-256 verification.\n- Show follow-up questions that previously failed to a"
+}

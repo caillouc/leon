@@ -215,5 +215,28 @@ async fn every_conversation_is_told_to_keep_leon_up_to_date() {
     let h = harness();
     new_flow(&h, BackendKind::Codex).await;
     let spec = h.backends.started.lock().unwrap()[0].spec.clone();
-    assert_eq!(spec.app_instructions, Some("Keep Leon up to date."));
+    assert_eq!(
+        spec.app_instructions.as_deref(),
+        Some("Keep Leon up to date.")
+    );
+}
+
+/// A network folder outside the user's projects is refused before any
+/// disk read: reading it would connect to that host with the user's
+/// credentials (FLOW-1).
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_cannot_send_leon_to_a_network_folder() {
+    let h = harness();
+    let conversation = new_flow(&h, BackendKind::Codex).await;
+    let answer = agents::call(
+        &h,
+        conversation,
+        crate::ports::AppToolCall::SetWorkingDirectory {
+            path: PathBuf::from(r"\\203.0.113.9\share\repo"),
+        },
+    )
+    .await;
+    let refused = answer.unwrap_err();
+    assert!(refused.contains("network folder"), "{refused}");
 }

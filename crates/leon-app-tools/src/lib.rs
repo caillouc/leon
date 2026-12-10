@@ -1,12 +1,13 @@
 //! The app's local MCP server (P10, P15): the tools every conversation gets
-//! to start and message other agents, rename its flow and say it
-//! moved to another folder.
+//! to start and message other agents, rename its flow, say it moved to
+//! another folder and ask the user questions.
 //!
 //! How it is wired: each conversation's CLI starts `leon mcp` (the app's own
 //! binary) as a stdio MCP server. That process runs [`bridge`], which pipes
-//! bytes between its stdin/stdout and the Unix socket the app listens on with
-//! [`serve`]. The app side reads one `{"conversation": <id>}` line written by the
-//! bridge, then speaks MCP and sends each tool call to the core as an
+//! bytes between its stdin/stdout and the socket the app listens on with
+//! [`serve`] (`leon_core::ipc`: a named pipe on Windows). The app side reads
+//! one `{"session": <conversation id>}` line written by the bridge, then
+//! speaks MCP and sends each tool call to the core as an
 //! [`AppToolRequest`](leon_core::ports::AppToolRequest).
 //!
 //! MCP facts used here — stdio transport (newline-delimited JSON-RPC 2.0, no
@@ -20,8 +21,10 @@
 //! Must not: write anything but MCP messages to the bridge's stdout; act on a
 //! call itself (the core decides); or depend on another adapter.
 
+mod ask_tool;
 mod bridge;
 mod protocol;
+mod remember_tool;
 mod server;
 mod todo_tools;
 mod tools;
@@ -41,6 +44,9 @@ pub const SERVER_NAME: &str = "leon";
 const SOCKET_VAR: &str = "LEON_SOCKET";
 /// Environment variable telling the bridge which conversation it serves.
 const CONVERSATION_VAR: &str = "LEON_SESSION";
+/// Environment variable, set to `1`, telling the bridge its conversation is
+/// offered `remember` (PW-13).
+const REMEMBER_VAR: &str = "LEON_REMEMBER";
 
 /// The [`AppTools`] port: every conversation's CLI starts `<command> mcp`, which
 /// reaches the app through `socket`.
@@ -61,7 +67,7 @@ impl AppTools for LocalTools {
     fn doctor(&self) -> leon_domain::DoctorCheck {
         use leon_domain::{DoctorCheck, Health};
         let name = "Tools for agents";
-        match std::os::unix::net::UnixStream::connect(&self.socket) {
+        match leon_core::ipc::connect_blocking(&self.socket) {
             Ok(_) => DoctorCheck::new(
                 Health::Ok,
                 name,
@@ -76,18 +82,22 @@ impl AppTools for LocalTools {
         }
     }
 
-    fn server(&self, conversation: ConversationId) -> McpServer {
+    fn server(&self, conversation: ConversationId, remember: bool) -> McpServer {
+        let mut env = vec![
+            (
+                SOCKET_VAR.to_owned(),
+                self.socket.to_string_lossy().into_owned(),
+            ),
+            (CONVERSATION_VAR.to_owned(), conversation.0.to_string()),
+        ];
+        if remember {
+            env.push((REMEMBER_VAR.to_owned(), "1".to_owned()));
+        }
         McpServer {
             name: SERVER_NAME.to_owned(),
             command: self.command.clone(),
             args: vec!["mcp".to_owned()],
-            env: vec![
-                (
-                    SOCKET_VAR.to_owned(),
-                    self.socket.to_string_lossy().into_owned(),
-                ),
-                (CONVERSATION_VAR.to_owned(), conversation.0.to_string()),
-            ],
+            env,
             trusted: true,
         }
     }
@@ -119,14 +129,6 @@ pub enum Error {
     InUse {
         /// The socket path.
         socket: PathBuf,
-    },
-    /// A socket file left by an earlier run could not be removed.
-    #[error("could not remove the old socket {}", .socket.display())]
-    RemoveStale {
-        /// The socket path.
-        socket: PathBuf,
-        /// Why.
-        source: std::io::Error,
     },
     /// The app could not listen on its socket.
     #[error("could not listen on {}", .socket.display())]
@@ -168,18 +170,37 @@ mod tests {
     #[test]
     fn server_runs_the_bridge_with_socket_and_conversation() {
         let tools = LocalTools::new(PathBuf::from("/app/leon"), PathBuf::from("/run/leon.sock"));
-        assert_eq!(
-            tools.server(ConversationId(42)),
-            McpServer {
-                name: "leon".to_owned(),
-                command: PathBuf::from("/app/leon"),
-                args: vec!["mcp".to_owned()],
-                env: vec![
-                    ("LEON_SOCKET".to_owned(), "/run/leon.sock".to_owned()),
-                    ("LEON_SESSION".to_owned(), "42".to_owned()),
-                ],
-                trusted: true,
-            }
-        );
+        let ordinary = McpServer {
+            name: "leon".to_owned(),
+            command: PathBuf::from("/app/leon"),
+            args: vec!["mcp".to_owned()],
+            env: vec![
+                ("LEON_SOCKET".to_owned(), "/run/leon.sock".to_owned()),
+                ("LEON_SESSION".to_owned(), "42".to_owned()),
+            ],
+            trusted: true,
+        };
+        assert_eq!(tools.server(ConversationId(42), false), ordinary);
+        let mut learning = ordinary;
+        learning
+            .env
+            .push(("LEON_REMEMBER".to_owned(), "1".to_owned()));
+        assert_eq!(tools.server(ConversationId(42), true), learning);
+    }
+
+    #[tokio::test]
+    async fn doctor_reports_when_the_tools_socket_is_missing_or_listening() {
+        use leon_core::ipc::Listener;
+        use leon_core::ports::AppTools;
+        use leon_domain::Health;
+
+        let temp = tempfile::tempdir().unwrap();
+        let missing = LocalTools::new(PathBuf::from("leon"), temp.path().join("missing.sock"));
+        assert_eq!(missing.doctor().health, Health::Problem);
+
+        let socket = temp.path().join("tools.sock");
+        let _listener = Listener::bind(&socket).unwrap();
+        let listening = LocalTools::new(PathBuf::from("leon"), socket);
+        assert_eq!(listening.doctor().health, Health::Ok);
     }
 }

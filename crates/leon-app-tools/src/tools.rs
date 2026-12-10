@@ -1,4 +1,4 @@
-//! The nine tools: what `tools/list` shows agents, and how `tools/call`
+//! The tools: what `tools/list` shows a conversation, and how `tools/call`
 //! arguments become an [`AppToolCall`].
 
 use std::path::PathBuf;
@@ -25,8 +25,9 @@ another repository), call `set_working_directory` with its absolute path, before
 there.
 - Once the subject of the flow is clear, and when it changes, call `rename_flow` \
 with a short title.
-- Each time you create a GitHub issue or pull request, or start working on one, call \
-`link_github` with its link; when a pull request must wait for others to be merged first \
+- Each time you create a GitHub or GitLab issue, pull request or merge request, or start \
+working on one, call `link_github` with its link (or, on GitLab, `group/repo#12` for an issue, \
+`group/repo!12` for a merge request); when a pull request must wait for others to be merged first \
 (stacked pull requests, an order to merge in), or an issue for others to be closed, name them \
 in its `after` (a pull request only after pull requests, an issue only after issues); \
 `list_github` shows what is linked and the orders Leon shows, to read before changing them.
@@ -36,11 +37,14 @@ in its `after` (a pull request only after pull requests, an issue only after iss
 now is not a to-do: say it in your answer. Not for a ticket's routine: merging, deploying, \
 reviewing, checking it worked. Not for your own steps while you work. When the user says \
 they did one, call `mark_todo_done`; when one is no longer needed, `remove_todo`.
+- When you have questions for the user (a choice to make, something only they know), ask \
+them all in one `ask_questions` call, each with the answers you expect, never as a list at \
+the end of your answer; then end your turn: the answers come in a later message from the user.
 - When the user asks you to start an agent for them (they will review and continue it \
 themselves), call `start_agent` with `for_user: true`: its answers go to the user, not \
 back to you.
 - Leon names this flow's conversations for the user as `[From …]` messages show them \
-(`planner`, `coder 1`, `coder 2`…): when the user names one, pass that name to \
+(`planner`, `coder`, `coder 2`, `Pickle`…): when the user names one, pass that name to \
 `message_agent`.";
 
 /// Why a `tools/call` could not become an [`AppToolCall`].
@@ -52,8 +56,9 @@ pub(crate) enum ToolError {
     Arguments(String),
 }
 
-/// The `tools/list` result.
-pub(crate) fn list() -> Value {
+/// The `tools/list` result; `remember` adds that tool, for a conversation
+/// of a Project workspace flow (PW-13).
+pub(crate) fn list(remember: bool) -> Value {
     let mut tools = vec![
         start_agent_tool(),
         json!({
@@ -68,10 +73,10 @@ pub(crate) fn list() -> Value {
                     "conversation": {
                         "type": "string",
                         "description": "The conversation: its name as Leon shows it to the \
-                            user (`coder 2`; a name gains a number when another conversation \
-                            of the same agent starts), or its id (`14`), as start_agent \
-                            returned them or a `[From <name> · conversation <id>]` message \
-                            shows them.",
+                            user (`coder 2`; a later conversation with the name of an \
+                            earlier one in this flow gets a number), or its id (`14`), as \
+                            start_agent returned them or a `[From <name> · conversation <id>]` \
+                            message shows them.",
                     },
                     "text": { "type": "string", "description": "The message." },
                 },
@@ -106,8 +111,8 @@ pub(crate) fn list() -> Value {
         }),
         json!({
             "name": LINK_GITHUB,
-            "description": "Link a GitHub issue or pull request to this flow: Leon then shows \
-                it in the flow's Info, with its state, labels and checks. Call it each time \
+            "description": "Link a GitHub issue or pull request, or a GitLab issue or merge \
+                request, to this flow: Leon then shows it in the flow's Info, with its state, labels and checks. Call it each time \
                 you create an issue or a pull request, or start working on one. When a pull \
                 request must wait for others to be merged first (stacked pull requests, an \
                 order to merge in), or an issue for others to be closed, give them in \
@@ -118,12 +123,13 @@ pub(crate) fn list() -> Value {
                     "url": {
                         "type": "string",
                         "description": "Its link: https://github.com/<owner>/<repo>/issues/<n> \
-                            or …/pull/<n>.",
+                            or …/pull/<n>; on GitLab its link, or <group>/<repo>#<n> for \
+                            an issue and <group>/<repo>!<n> for a merge request.",
                     },
                     "after": {
                         "type": "array",
                         "items": { "type": "string" },
-                        "description": "For a pull request, the links of the pull requests \
+                        "description": "For a pull request, the links (or GitLab references) of the pull requests \
                             to merge before it, e.g. the one a stacked pull request builds on; \
                             for an issue, the links of the issues to close before it. Never \
                             the other kind. Replaces the list given before for this one; [] \
@@ -143,7 +149,11 @@ pub(crate) fn list() -> Value {
             "inputSchema": { "type": "object", "properties": {}, "required": [] },
         }),
     ];
+    tools.push(crate::ask_tool::tool());
     tools.extend(crate::todo_tools::list());
+    if remember {
+        tools.push(crate::remember_tool::tool());
+    }
     json!({ "tools": tools })
 }
 
@@ -197,8 +207,13 @@ fn start_agent_tool() -> Value {
     })
 }
 
-/// Turns a `tools/call`'s `name` and `arguments` into a call to the core.
-pub(crate) fn parse(name: &str, arguments: &Value) -> Result<AppToolCall, ToolError> {
+/// Turns a `tools/call`'s `name` and `arguments` into a call to the core;
+/// `remember` only when offered.
+pub(crate) fn parse(
+    name: &str,
+    arguments: &Value,
+    remember: bool,
+) -> Result<AppToolCall, ToolError> {
     Ok(match name {
         START_AGENT => AppToolCall::StartAgent {
             agent: optional_text(arguments, "agent")?,
@@ -228,6 +243,8 @@ pub(crate) fn parse(name: &str, arguments: &Value) -> Result<AppToolCall, ToolEr
             after: optional_texts(arguments, "after")?,
         },
         LIST_GITHUB => AppToolCall::ListGithub,
+        crate::ask_tool::ASK_QUESTIONS => crate::ask_tool::parse(arguments)?,
+        crate::remember_tool::REMEMBER if remember => crate::remember_tool::parse(arguments)?,
         _ => return crate::todo_tools::parse(name, arguments).unwrap_or(Err(ToolError::Unknown)),
     })
 }
@@ -254,7 +271,7 @@ fn optional_conversation(arguments: &Value, key: &str) -> Result<Option<String>,
 }
 
 /// An optional string argument: left out, null or blank is `None`.
-fn optional_text(arguments: &Value, key: &str) -> Result<Option<String>, ToolError> {
+pub(crate) fn optional_text(arguments: &Value, key: &str) -> Result<Option<String>, ToolError> {
     match arguments.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(value)) if value.trim().is_empty() => Ok(None),
@@ -264,7 +281,10 @@ fn optional_text(arguments: &Value, key: &str) -> Result<Option<String>, ToolErr
 }
 
 /// An optional list of strings: left out or null is `None`.
-fn optional_texts(arguments: &Value, key: &str) -> Result<Option<Vec<String>>, ToolError> {
+pub(crate) fn optional_texts(
+    arguments: &Value,
+    key: &str,
+) -> Result<Option<Vec<String>>, ToolError> {
     let wrong = || ToolError::Arguments(format!("`{key}` must be a list of strings"));
     match arguments.get(key) {
         None | Some(Value::Null) => Ok(None),

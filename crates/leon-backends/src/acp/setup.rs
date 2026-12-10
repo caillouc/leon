@@ -78,7 +78,7 @@ impl Start {
 /// instructions. `~/.agents/AGENTS.md` goes through Copilot's own setting.
 pub(super) fn told(spec: &SessionSpec) -> Option<String> {
     crate::told::told([
-        spec.app_instructions,
+        spec.app_instructions.as_deref(),
         spec.agent.as_ref().map(|a| a.instructions.as_str()),
     ])
 }

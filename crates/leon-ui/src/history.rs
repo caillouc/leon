@@ -27,18 +27,25 @@ impl Place {
             | Screen::Doctor
             | Screen::Tools
             | Screen::Settings
-            | Screen::Todos => Some(Self::Page(screen)),
+            | Screen::Todos
+            | Screen::Repositories
+            | Screen::ProjectWorkspace(_)
+            | Screen::Known(_) => Some(Self::Page(screen)),
             Screen::Nothing | Screen::NewFlow => None,
         }
     }
 
     /// Whether the place is still there: a flow not deleted, a tab whose
-    /// conversation is still in it; a page always is.
+    /// conversation is still in it, a Project workspace's pages while it is
+    /// one; any other page always is.
     pub(crate) fn exists(self, snapshot: &Snapshot) -> bool {
         match self {
             Self::Flow(flow, tab) => snapshot
                 .flow(flow)
                 .is_some_and(|f| tab.is_none_or(|c| f.conversations.contains(&c))),
+            Self::Page(Screen::ProjectWorkspace(id) | Screen::Known(id)) => {
+                snapshot.workspaces.contains_key(&id)
+            }
             Self::Page(_) => true,
         }
     }

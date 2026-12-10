@@ -1,6 +1,7 @@
 //! A large panel over the middle of the window (diffs, an issue, a pull
 //! request), on a dimmed backdrop: nothing behind it scrolls or reacts, a
-//! click on the backdrop or on Close closes it.
+//! click on the backdrop or on Close closes it. A dialog is the same
+//! panel, narrower and as high as what it holds.
 
 use std::rc::Rc;
 
@@ -22,7 +23,52 @@ pub(crate) fn drawer(
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let on_close: OnClose = Rc::new(on_close);
-    let close = Rc::clone(&on_close);
+    let panel = div()
+        .w(relative(0.84))
+        .max_w(crate::theme::rem(1400.))
+        .h(relative(0.9));
+    overlay(
+        id,
+        panel,
+        (header, body, footer),
+        Rc::clone(&on_close),
+        on_close,
+    )
+}
+
+/// A dialog: the drawer `width` wide at most (84 % of a narrower window),
+/// as high as what it holds up to 90 %. Close calls `on_close`; a click
+/// on the backdrop `on_outside`.
+pub(crate) fn dialog(
+    id: &'static str,
+    width: f32,
+    header: Div,
+    body: impl IntoElement,
+    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_outside: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let panel = div()
+        .w(relative(0.84))
+        .max_w(crate::theme::rem(width))
+        .max_h(relative(0.9));
+    overlay(
+        id,
+        panel,
+        (header, body, None),
+        Rc::new(on_close),
+        Rc::new(on_outside),
+    )
+}
+
+/// `panel`, sized, holding `header` (Close added), `body` and `footer`, on
+/// the backdrop.
+fn overlay(
+    id: &'static str,
+    panel: Div,
+    (header, body, footer): (Div, impl IntoElement, Option<AnyElement>),
+    close: OnClose,
+    on_outside: OnClose,
+) -> AnyElement {
     let header = div()
         .flex_none()
         .flex()
@@ -44,11 +90,8 @@ pub(crate) fn drawer(
                 .child(icon(Icon::Close, theme::fg_muted(), 16.))
                 .on_click(move |e, w, cx| close(e, w, cx)),
         );
-    let panel = div()
+    let panel = panel
         .id("drawer")
-        .w(relative(0.84))
-        .max_w(crate::theme::rem(1400.))
-        .h(relative(0.9))
         .flex()
         .flex_col()
         .rounded_xl()
@@ -71,7 +114,7 @@ pub(crate) fn drawer(
         .items_center()
         .justify_center()
         .bg(theme::scrim())
-        .on_click(move |e, w, cx| on_close(e, w, cx))
+        .on_click(move |e, w, cx| on_outside(e, w, cx))
         .child(panel)
         .into_any_element()
 }

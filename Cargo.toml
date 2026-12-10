@@ -1,9 +1,10 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "xtask"]
-# GPUI's vendored crate (I37) is a dependency, not a Leon crate: never
-# built, linted or formatted as one of ours.
-exclude = ["vendor/gpui-pre"]
+# GPUI's vendored crates (I37, and I58 for the macOS prompt focus)
+# are dependencies, not Leon crates: never built, linted or formatted as
+# ours.
+exclude = ["vendor/gpui-pre", "vendor/gpui-pre-macos"]
 # `cargo run` starts Leon; CI passes `--workspace` to build and test everything.
 default-members = ["crates/leon"]
 
@@ -26,6 +27,7 @@ leon-backends = { path = "crates/leon-backends" }
 leon-catalog = { path = "crates/leon-catalog" }
 leon-git = { path = "crates/leon-git" }
 leon-github = { path = "crates/leon-github" }
+leon-gitlab = { path = "crates/leon-gitlab" }
 leon-app-tools = { path = "crates/leon-app-tools" }
 
 # UI (P1): pinned to one exact snapshot; only `leon-ui` may use them.
@@ -63,6 +65,12 @@ anyhow = "1.0.105"
 # already in the tree through other crates.
 base64 = "0.23.1"
 dirs = "7.0.0"
+# Leon's icon in `leon.exe` on Windows, at build time only
+# (`crates/leon/build.rs`).
+embed-resource = "3.0.12"
+# Windows pipe names (`leon_core::ipc`): 128 random bits each. Already in
+# the tree, through GPUI.
+getrandom = { version = "0.3.4", features = ["std"] }
 regex = "1.13.2"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }
@@ -76,10 +84,12 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 
 # GPUI's `gpui-pre`, vendored with its last frame made public for the game
-# (decision I37, GAME-1): see vendor/gpui-pre/LEON.md for what changed and
-# how to upgrade it.
+# (decision I37, GAME-1), and `gpui-pre-macos`, vendored so a confirmation
+# dialog's keyboard focus starts on Cancel (decision I58, NAV-8): see
+# vendor/*/LEON.md for what changed and how to upgrade them.
 [patch.crates-io]
 gpui-pre = { path = "vendor/gpui-pre" }
+gpui-pre-macos = { path = "vendor/gpui-pre-macos" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

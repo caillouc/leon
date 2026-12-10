@@ -1,0 +1,73 @@
+{
+  "url": "https://api.github.com/repos/openai/codex/releases/468588976",
+  "assets_url": "https://api.github.com/repos/openai/codex/releases/468588976/assets",
+  "upload_url": "https://uploads.github.com/repos/openai/codex/releases/468588976/assets{?name,label}",
+  "html_url": "https://github.com/openai/codex/releases/tag/rust-v0.174.0",
+  "id": 468588976,
+  "author": {
+    "login": "octocat",
+    "id": 1,
+    "node_id": "MDQ6VXNlcjE=",
+    "type": "User",
+    "site_admin": false
+  },
+  "node_id": "RE_kwDOOYsS4c4b7hmw",
+  "tag_name": "rust-v0.174.0",
+  "target_commitish": "main",
+  "name": "0.174.0",
+  "draft": false,
+  "immutable": false,
+  "prerelease": false,
+  "created_at": "2026-12-04T00:20:14Z",
+  "updated_at": "2026-12-04T02:06:59Z",
+  "published_at": "2026-12-04T02:05:06Z",
+  "assets": [
+    {
+      "url": "https://api.github.com/repos/openai/codex/releases/assets/830032963",
+      "id": 830032963,
+      "node_id": "RA_kwDOOYsS4c4xeUxD",
+      "name": "argument-comment-lint",
+      "label": "",
+      "uploader": {
+        "login": "octocat",
+        "id": 1,
+        "node_id": "MDQ6VXNlcjE=",
+        "type": "User",
+        "site_admin": false
+      },
+      "content_type": "application/octet-stream",
+      "state": "uploaded",
+      "size": 2693,
+      "digest": "sha256:b9d3b0ad01499601aa3348f3cd5172f162a6502879b1f9cb3832927341097513",
+      "download_count": 298,
+      "created_at": "2026-12-04T02:06:53Z",
+      "updated_at": "2026-12-04T02:06:53Z",
+      "browser_download_url": "https://github.com/openai/codex/releases/download/rust-v0.174.0/argument-comment-lint"
+    },
+    {
+      "url": "https://api.github.com/repos/openai/codex/releases/assets/830022538",
+      "id": 830022538,
+      "node_id": "RA_kwDOOYsS4c4xeSOK",
+      "name": "argument-comment-lint-aarch64-apple-darwin.tar.gz",
+      "label": "",
+      "uploader": {
+        "login": "octocat",
+        "id": 1,
+        "node_id": "MDQ6VXNlcjE=",
+        "type": "User",
+        "site_admin": false
+      },
+      "content_type": "application/x-gtar",
+      "state": "uploaded",
+      "size": 3350874,
+      "digest": "sha256:4112961ce1417d8d5853048aa1590d1ab48a3e2f39229ac865014aed01443db4",
+      "download_count": 292,
+      "created_at": "2026-12-04T02:03:11Z",
+      "updated_at": "2026-12-04T02:03:11Z",
+      "browser_download_url": "https://github.com/openai/codex/releases/download/rust-v0.174.0/argument-comment-lint-aarch64-apple-darwin.tar.gz"
+    }
+  ],
+  "tarball_url": "https://api.github.com/repos/openai/codex/tarball/rust-v0.174.0",
+  "zipball_url": "https://api.github.com/repos/openai/codex/zipball/rust-v0.174.0",
+  "body": "## New Features\n\n- Start a Cloud chat with `codex --cloud`, or reopen one with `codex resume --cloud`. Use `--env <ENV_ID>` to choose an environment for a new chat. The terminal also remembers the environment you select for each project. (#65063, #65033)\n- Browse local and connected Cloud tasks toge"
+}

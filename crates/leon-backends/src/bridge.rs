@@ -18,8 +18,8 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
+use leon_core::files::write_atomic;
 use leon_core::ports::SkillFile;
 use leon_domain::BackendKind;
 
@@ -37,7 +37,7 @@ fn needed(backend: BackendKind, skill: &SkillFile) -> bool {
 pub(crate) fn prepare(root: &Path, backend: BackendKind, skills: &[SkillFile]) -> Option<PathBuf> {
     let skills: Vec<&SkillFile> = skills
         .iter()
-        .filter(|s| needed(backend, s) && safe_name(&s.name))
+        .filter(|s| needed(backend, s) && leon_domain::is_one_path_part(&s.name))
         .collect();
     if skills.is_empty() {
         return None;
@@ -75,11 +75,6 @@ pub(crate) fn prepare(root: &Path, backend: BackendKind, skills: &[SkillFile]) -
     Some(dir)
 }
 
-/// A name that stays one folder inside the bridge.
-fn safe_name(name: &str) -> bool {
-    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\'])
-}
-
 /// Copies `from` into `to`, file by file, following links.
 fn copy_folder(from: &Path, to: &Path) -> io::Result<()> {
     for entry in std::fs::read_dir(from)? {
@@ -96,22 +91,6 @@ fn copy_folder(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Writes through a temporary file, so a CLI starting at the same time never
-/// reads half a file.
-fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let temporary = path.with_extension(format!(
-        "tmp-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::write(&temporary, bytes)?;
-    std::fs::rename(&temporary, path)
-}
-
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -122,6 +101,7 @@ mod tests {
 
     use super::prepare;
 
+    /// Every file under `dir`, `/`-separated on every system.
     fn files(dir: &Path) -> Vec<String> {
         let mut found = Vec::new();
         for entry in walk(dir) {
@@ -130,7 +110,7 @@ mod tests {
                     .strip_prefix(dir)
                     .unwrap()
                     .to_string_lossy()
-                    .into_owned(),
+                    .replace('\\', "/"),
             );
         }
         found.sort();
@@ -192,6 +172,12 @@ mod tests {
                 folder: None,
                 from_source: false,
             },
+            SkillFile {
+                name: "C:".into(),
+                file: home.path().join("nope.md"),
+                folder: None,
+                from_source: false,
+            },
         ];
         let root = tempfile::tempdir().unwrap();
 
@@ -223,5 +209,7 @@ mod tests {
         assert_eq!(prepare(root.path(), Codex, &skills), Some(codex));
         // Only folders Codex reads itself: nothing to hand.
         assert_eq!(prepare(root.path(), Codex, &skills[1..2]), None);
+        // Only names that would lead out of the folder: nothing to hand.
+        assert_eq!(prepare(root.path(), Codex, &skills[3..]), None);
     }
 }

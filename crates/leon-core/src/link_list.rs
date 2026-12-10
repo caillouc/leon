@@ -96,11 +96,11 @@ impl Core {
     /// "acme/api#412 (pull request, open): Fix the retry — <url>", with what
     /// Leon has read of it.
     fn described(&self, item: &GhRef) -> String {
-        let (kind, path) = match item.kind {
-            GhKind::PullRequest => ("pull request", "pull"),
-            GhKind::Issue => ("issue", "issues"),
+        let kind = match item.kind {
+            GhKind::PullRequest => item.host().request(),
+            GhKind::Issue => "issue",
         };
-        let url = format!("https://github.com/{}/{path}/{}", item.repo, item.number);
+        let url = item.url();
         let read = match item.kind {
             GhKind::PullRequest => self.state.linked_prs.get(item).map(|pr| {
                 let state = match pr.state {

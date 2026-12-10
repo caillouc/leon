@@ -1,6 +1,8 @@
 //! Git and GitHub state of a flow.
 
-use std::sync::Mutex;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use leon_domain::{FileDiff, FileStatus, GhRef, Issue, PrState, PullRequest};
 
@@ -13,6 +15,42 @@ use crate::ports::{Git, GitHub};
 pub(super) struct FakeGit {
     /// `(folder, branch)` of each fetch, in order.
     pub fetches: Mutex<Vec<(PathBuf, String)>>,
+    /// Folders' `origin` set by a test, `None` for none.
+    pub origins: Mutex<HashMap<PathBuf, Option<String>>>,
+    /// How many times each folder's `origin` was read.
+    pub origin_reads: Mutex<HashMap<PathBuf, usize>>,
+    /// How many profiles' ages were read.
+    pub age_reads: Mutex<usize>,
+}
+
+impl FakeGit {
+    /// `/code/api` and its worktrees cloned from gitlab.com over ssh,
+    /// `/code/web` over https, no other folder with an `origin`: the Project
+    /// workspace's tests.
+    pub(super) fn on_gitlab() -> Self {
+        let origins = [
+            ("/code/api", Some("git@gitlab.com:acme/api.git")),
+            (
+                "/code/api/.worktrees/fix",
+                Some("git@gitlab.com:acme/api.git"),
+            ),
+            (
+                "/elsewhere/.worktrees/api-fix",
+                Some("git@gitlab.com:acme/api.git"),
+            ),
+            ("/code/web", Some("https://gitlab.com/acme/web")),
+            ("/docs/league", None),
+        ];
+        Self {
+            origins: Mutex::new(
+                origins
+                    .into_iter()
+                    .map(|(dir, origin)| (PathBuf::from(dir), origin.map(str::to_owned)))
+                    .collect(),
+            ),
+            ..Self::default()
+        }
+    }
 }
 
 impl Git for FakeGit {
@@ -23,8 +61,25 @@ impl Git for FakeGit {
             .push((dir.to_owned(), branch.to_owned()));
         Ok(())
     }
-    fn github_repo(&self, _dir: &Path) -> Option<String> {
-        Some("acme/api".into())
+    /// The folder's own `origin` when a test gave one; else `/code/lab` and
+    /// `/code/lab-main` are on gitlab.com, every other folder on GitHub.
+    fn origin(&self, dir: &Path) -> Option<String> {
+        *self
+            .origin_reads
+            .lock()
+            .unwrap()
+            .entry(dir.to_owned())
+            .or_default() += 1;
+        if let Some(origin) = self.origins.lock().unwrap().get(dir) {
+            return origin.clone();
+        }
+        Some(
+            if dir.starts_with("/code/lab") || dir.starts_with("/code/lab-main") {
+                "git@gitlab.com:acme/lab.git".into()
+            } else {
+                "git@github.com:acme/api.git".into()
+            },
+        )
     }
     fn doctor(&self) -> leon_domain::DoctorSection {
         leon_domain::DoctorSection {
@@ -37,6 +92,10 @@ impl Git for FakeGit {
         Some(
             if dir.starts_with("/code/web") {
                 "web-fix"
+            } else if dir.starts_with("/code/lab-main") {
+                "main"
+            } else if dir.starts_with("/code/lab") {
+                "lab-fix"
             } else if dir.starts_with("/code/docs") {
                 "main"
             } else {
@@ -50,7 +109,8 @@ impl Git for FakeGit {
         !dir.components().any(|c| c.as_os_str() == ".worktrees")
     }
     /// `/code/api`, `/code/web`, `/code/docs` and [`real_repo`] are
-    /// repositories, `/code/api/.worktrees/fix` a worktree of the first.
+    /// repositories, `/code/api/.worktrees/fix` and
+    /// `/elsewhere/.worktrees/api-fix` worktrees of the first.
     fn working_tree(&self, path: &Path) -> Option<PathBuf> {
         let real = real_repo();
         if path.starts_with(&real) {
@@ -58,6 +118,7 @@ impl Git for FakeGit {
         }
         [
             "/code/api/.worktrees/fix",
+            "/elsewhere/.worktrees/api-fix",
             "/code/api",
             "/code/web",
             "/code/docs",
@@ -68,6 +129,29 @@ impl Git for FakeGit {
     }
     fn default_base(&self, _dir: &Path) -> Option<String> {
         Some("origin/main".into())
+    }
+    /// `/code/api` got 3 commits since any day; elsewhere is no repository.
+    fn commits_since(&self, dir: &Path, _day: leon_domain::Day) -> Option<u32> {
+        *self.age_reads.lock().unwrap() += 1;
+        (dir == Path::new("/code/api")).then_some(3)
+    }
+    /// From the fake working tree's root.
+    fn folder_in_tree(&self, dir: &Path) -> Option<String> {
+        let inside = dir.strip_prefix(self.working_tree(dir)?).ok()?;
+        let parts: Vec<_> = inside
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect();
+        (!parts.is_empty()).then(|| parts.join("/"))
+    }
+    /// Only worktrees have changes while any flow ran: a file not
+    /// committed and 2 commits, one after the flow's last activity, so
+    /// counted only while it runs (no end).
+    fn changed_during(&self, dir: &Path, during: (i64, Option<i64>)) -> Option<(u32, bool)> {
+        self.working_tree(dir)?;
+        let worktree = !self.is_main_checkout(dir);
+        let commits = if during.1.is_some() { 1 } else { 2 };
+        Some((if worktree { commits } else { 0 }, worktree))
     }
     fn changes(&self, _dir: &Path) -> Result<Vec<FileDiff>, PortError> {
         Ok(vec![file("src/retry.rs")])
@@ -98,18 +182,80 @@ fn file(path: &str) -> FileDiff {
 }
 
 #[derive(Default)]
+struct Gate {
+    calls: AtomicUsize,
+    released: AtomicBool,
+}
+
+impl Gate {
+    fn wait(&self) {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !self.released.load(Ordering::SeqCst) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "refresh gate never released"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+}
+
+#[derive(Default)]
 pub(super) struct FakeGitHub {
     reviews: Mutex<Vec<u64>>,
+    /// My issues are read: `acme/api#12`; else `gh` is not logged in.
+    pub lists: std::sync::atomic::AtomicBool,
+    /// How many times its logins were read.
+    pub account_reads: std::sync::atomic::AtomicUsize,
+    /// How each login ends, in order, once the test gives it; a login
+    /// waits for its own meanwhile.
+    pub login_ends: Mutex<std::collections::VecDeque<Result<(), String>>>,
+    /// A login was cancelled.
+    pub login_cancelled: std::sync::atomic::AtomicBool,
+    /// `gh` logged out: no account.
+    pub logged_out: std::sync::atomic::AtomicBool,
+    /// Its logins are not answered while set.
+    pub hold_accounts: std::sync::atomic::AtomicBool,
+    /// A cancelled login ends well all the same: the CLI was done as the
+    /// Cancel came.
+    pub ends_well_when_cancelled: std::sync::atomic::AtomicBool,
+    list_gate: Option<Arc<Gate>>,
+    link_gate: Option<Arc<Gate>>,
+}
+
+/// `@dev-a`, logged in to github.com from the keyring.
+pub(super) fn github_account() -> leon_domain::Account {
+    leon_domain::Account {
+        server: "github.com".into(),
+        user: "dev-a".into(),
+        source: Some(leon_domain::TokenSource::Keyring),
+        refused: None,
+        active: true,
+    }
 }
 
 impl GitHub for FakeGitHub {
-    fn doctor(&self) -> leon_domain::DoctorSection {
+    fn doctor(&self, _needed: bool) -> leon_domain::DoctorSection {
         leon_domain::DoctorSection {
             title: "GitHub CLI".into(),
             checks: vec![],
         }
     }
-    fn pull_request(&self, _dir: &Path, branch: &str) -> Result<Option<PullRequest>, PortError> {
+    fn branch_checks(
+        &self,
+        _dir: &Path,
+        _repo: Option<&str>,
+        _branch: &str,
+    ) -> Result<Vec<leon_domain::Check>, PortError> {
+        Ok(vec![])
+    }
+    fn pull_request(
+        &self,
+        _dir: &Path,
+        _repo: Option<&str>,
+        branch: &str,
+    ) -> Result<Option<PullRequest>, PortError> {
         // The web pull request goes straight to `master`.
         let (repo, number, closes, base) = match branch {
             "fix-retry" => ("acme/api", 7, GhRef::issue("acme/api", 12), "main"),
@@ -128,6 +274,7 @@ impl GitHub for FakeGitHub {
             checks: vec![],
             rollup: None,
             reviewers: vec![],
+            approved_by: vec![],
             comments: vec![],
             body: String::new(),
             threads: vec![],
@@ -138,6 +285,12 @@ impl GitHub for FakeGitHub {
         }))
     }
     fn my_issues(&self) -> Result<Vec<Issue>, PortError> {
+        if let Some(gate) = &self.list_gate {
+            gate.wait();
+        }
+        if self.lists.load(std::sync::atomic::Ordering::SeqCst) {
+            return Ok(vec![self.issue("acme/api", 12)?]);
+        }
         Err(PortError::new("listing my issues", "gh is not logged in"))
     }
     fn my_pull_requests(&self) -> Result<Vec<PullRequest>, PortError> {
@@ -146,7 +299,10 @@ impl GitHub for FakeGitHub {
     /// Read by its number, the pull request is newer than by its branch:
     /// its checks have run since.
     fn pull_request_by_number(&self, repo: &str, number: u64) -> Result<PullRequest, PortError> {
-        let pr = self.pull_request(Path::new("/code/api"), "fix-retry")?;
+        if let Some(gate) = &self.link_gate {
+            gate.wait();
+        }
+        let pr = self.pull_request(Path::new("/code/api"), None, "fix-retry")?;
         pr.filter(|pr| pr.repo == repo && pr.number == number)
             .map(|pr| PullRequest {
                 checks: vec![leon_domain::Check {
@@ -168,6 +324,9 @@ impl GitHub for FakeGitHub {
         Ok(vec![file("src/retry.rs")])
     }
     fn issue(&self, repo: &str, number: u64) -> Result<Issue, PortError> {
+        if let Some(gate) = &self.link_gate {
+            gate.wait();
+        }
         Ok(Issue {
             repo: repo.into(),
             number,
@@ -177,6 +336,7 @@ impl GitHub for FakeGitHub {
             labels: vec![],
             updated_at: 0,
             status: None,
+            milestone: None,
             priority: None,
             iterations: vec![],
             assignees: vec!["octocat".into()],
@@ -188,7 +348,7 @@ impl GitHub for FakeGitHub {
         self.reviews.lock().unwrap().push(number);
         Ok(())
     }
-    fn comment(&self, _repo: &str, _number: u64, _body: &str) -> Result<(), PortError> {
+    fn comment(&self, _item: &GhRef, _body: &str) -> Result<(), PortError> {
         Ok(())
     }
     /// `#99` answers slowly, as GitHub may.
@@ -200,7 +360,13 @@ impl GitHub for FakeGitHub {
         Ok(())
     }
     /// `PRRT_2` is gone; the other threads take answers.
-    fn reply_to_thread(&self, thread: &str, _body: &str) -> Result<(), PortError> {
+    fn reply_to_thread(
+        &self,
+        _repo: &str,
+        _number: u64,
+        thread: &str,
+        _body: &str,
+    ) -> Result<(), PortError> {
         if thread == "PRRT_2" {
             return Err(PortError::new(
                 "answering a review thread",
@@ -209,12 +375,65 @@ impl GitHub for FakeGitHub {
         }
         Ok(())
     }
-    fn resolve_thread(&self, _thread: &str) -> Result<(), PortError> {
+    fn resolve_thread(&self, _repo: &str, _number: u64, _thread: &str) -> Result<(), PortError> {
         Ok(())
     }
+    fn my_repositories(&self) -> Result<Vec<leon_domain::Repository>, PortError> {
+        Ok(vec![])
+    }
+    fn clone_repository(&self, repo: &str, _into: &Path) -> Result<PathBuf, PortError> {
+        Err(PortError::new("cloning", format!("{repo}: not here")))
+    }
+    fn accounts(&self) -> leon_domain::Logins {
+        use std::sync::atomic::Ordering::SeqCst;
+        while self.hold_accounts.load(SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        self.account_reads.fetch_add(1, SeqCst);
+        if self.logged_out.load(SeqCst) {
+            return leon_domain::Logins::Read(Vec::new());
+        }
+        leon_domain::Logins::Read(vec![github_account()])
+    }
+    /// Says a code and the page as `gh` does, then waits for the test to
+    /// end it, or for a cancel.
+    fn log_in(
+        &self,
+        server: &str,
+        cancel: &std::sync::atomic::AtomicBool,
+        said: &mut dyn FnMut(leon_domain::LoginSaid),
+    ) -> Result<(), PortError> {
+        use std::sync::atomic::Ordering::SeqCst;
+        assert_eq!(server, "github.com");
+        said(leon_domain::LoginSaid::Code("ABCD-1234".into()));
+        said(leon_domain::LoginSaid::Page(
+            "https://github.com/login/device".into(),
+        ));
+        loop {
+            if let Some(end) = self.login_ends.lock().unwrap().pop_front() {
+                return end.map_err(|why| PortError::new("logging in", why));
+            }
+            if cancel.load(SeqCst) {
+                self.login_cancelled.store(true, SeqCst);
+                if self.ends_well_when_cancelled.load(SeqCst) {
+                    return Ok(());
+                }
+                return Err(PortError::new("logging in", "cancelled"));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
     fn latest_release(&self, repo: &str) -> Result<leon_domain::Release, PortError> {
-        assert_eq!(repo, "acme/leon");
-        Ok(super::update::release())
+        match repo {
+            "acme/leon" => Ok(super::update::release()),
+            "openai/codex" => Ok(leon_domain::Release {
+                version: "0.174.0".into(),
+                page: "https://github.com/openai/codex/releases/tag/rust-v0.174.0".into(),
+                dmg: None,
+                sha256: None,
+            }),
+            _ => panic!("no release of {repo} in this test"),
+        }
     }
     fn download_release(
         &self,
@@ -226,6 +445,148 @@ impl GitHub for FakeGitHub {
         assert_eq!((repo, version), ("acme/leon", "0.5.0"));
         Ok(dir.join(name))
     }
+}
+
+/// A Refresh while my lists are read adds no reading, neither then nor once
+/// it ends: one reading at a time (GH-2).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_refresh_while_one_runs_adds_none() {
+    let storage = Arc::new(FakeStorage::default());
+    storage
+        .add_project("api", Path::new("/code/api"), 0)
+        .unwrap();
+    let backends = Arc::new(FakeBackends::default());
+    let gate = Arc::new(Gate::default());
+    let github = Arc::new(FakeGitHub {
+        list_gate: Some(Arc::clone(&gate)),
+        ..FakeGitHub::default()
+    });
+    let mut configured = ports(
+        Arc::clone(&storage) as Arc<dyn Storage>,
+        Arc::clone(&backends) as Arc<dyn Backends>,
+    );
+    configured.github = Arc::clone(&github) as Arc<dyn GitHub>;
+    let core = start(
+        &tokio::runtime::Handle::current(),
+        configured,
+        Settings::default(),
+    );
+
+    for _ in 0..200 {
+        if gate.calls.load(Ordering::SeqCst) == 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert_eq!(gate.calls.load(Ordering::SeqCst), 1);
+    core.send(Intent::RefreshGitHub);
+    tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    assert_eq!(gate.calls.load(Ordering::SeqCst), 1);
+
+    gate.released.store(true, Ordering::SeqCst);
+    until(&core, "read", |s| !s.github_loading).await;
+    tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    assert_eq!(gate.calls.load(Ordering::SeqCst), 1);
+}
+
+/// A login that ends while my lists are read, logged out, reads them once
+/// more when that reading lands: its answer is the old one (HOST-1).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_login_ended_while_my_lists_are_read_reads_them_again() {
+    let gate = Arc::new(Gate::default());
+    let github = Arc::new(FakeGitHub {
+        list_gate: Some(Arc::clone(&gate)),
+        ..FakeGitHub::default()
+    });
+    let mut configured = ports(
+        Arc::new(FakeStorage::default()) as Arc<dyn Storage>,
+        Arc::new(FakeBackends::default()) as Arc<dyn Backends>,
+    );
+    configured.github = Arc::clone(&github) as Arc<dyn GitHub>;
+    let core = start(
+        &tokio::runtime::Handle::current(),
+        configured,
+        Settings::default(),
+    );
+    let calls = || gate.calls.load(Ordering::SeqCst);
+    for _ in 0..200 {
+        if calls() == 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert_eq!(calls(), 1);
+    core.send(Intent::LogIn {
+        host: leon_domain::Host::GitHub,
+        server: "github.com".into(),
+    });
+    github.login_ends.lock().unwrap().push_back(Ok(()));
+    until(&core, "logged in", |s| {
+        s.login.is_none() && s.doctor.is_some()
+    })
+    .await;
+    // The origins read again meanwhile asked for a reading: none added.
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert_eq!(calls(), 1);
+
+    gate.released.store(true, Ordering::SeqCst);
+    for _ in 0..200 {
+        if calls() >= 2 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert!(calls() >= 2, "read again once the old reading landed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn overlapping_link_refreshes_coalesce_and_run_again_after_viewing_the_flow() {
+    let storage = Arc::new(FakeStorage::default());
+    storage
+        .add_project("api", Path::new("/code/api"), 0)
+        .unwrap();
+    let mut flow = storage
+        .create_flow(ProjectId(1), "Fix the retry bug", 0)
+        .unwrap();
+    let item = GhRef::issue("acme/api", 12);
+    flow.links.push(item);
+    storage.update_flow(&flow).unwrap();
+    let backends = Arc::new(FakeBackends::default());
+    let gate = Arc::new(Gate::default());
+    let github = Arc::new(FakeGitHub {
+        link_gate: Some(Arc::clone(&gate)),
+        ..FakeGitHub::default()
+    });
+    let mut configured = ports(
+        Arc::clone(&storage) as Arc<dyn Storage>,
+        Arc::clone(&backends) as Arc<dyn Backends>,
+    );
+    configured.github = Arc::clone(&github) as Arc<dyn GitHub>;
+    let core = start(
+        &tokio::runtime::Handle::current(),
+        configured,
+        Settings::default(),
+    );
+
+    for _ in 0..200 {
+        if gate.calls.load(Ordering::SeqCst) == 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert_eq!(gate.calls.load(Ordering::SeqCst), 1);
+    core.send(Intent::View(Some(flow.id)));
+    tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    assert_eq!(gate.calls.load(Ordering::SeqCst), 1);
+
+    gate.released.store(true, Ordering::SeqCst);
+    for _ in 0..200 {
+        if gate.calls.load(Ordering::SeqCst) == 2 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert_eq!(gate.calls.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -432,7 +793,7 @@ async fn the_doctor_runs_when_asked_with_every_section() {
     let s = until(&h.core, "doctor", |s| s.doctor.is_some()).await;
     let (_, sections) = s.doctor.clone().unwrap();
     let titles: Vec<&str> = sections.iter().map(|x| x.title.as_str()).collect();
-    assert_eq!(titles, ["Leon", "Codex", "git", "GitHub CLI"]);
+    assert_eq!(titles, ["Leon", "Codex", "git", "GitHub CLI", "GitLab CLI"]);
     let leon: Vec<&str> = sections[0].checks.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(leon, ["Version", "Tools for agents"]);
     assert_eq!(sections[1].health(), leon_domain::Health::Problem);

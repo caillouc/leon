@@ -72,6 +72,14 @@ fn outside_a_repository_every_call_fails_or_is_empty() {
 }
 
 #[test]
+fn doctor_finds_git_on_the_inherited_path() {
+    let section = GitCli::default().doctor();
+    assert_eq!(section.title, "git");
+    assert_eq!(section.health(), leon_domain::Health::Ok);
+    assert_eq!(section.checks[0].name, "Installed");
+}
+
+#[test]
 fn repository_without_commits_shows_staged_and_untracked_files() {
     let repo = repo();
     let dir = repo.path();
@@ -215,6 +223,46 @@ fn detached_head_has_no_branch() {
 }
 
 #[test]
+fn origin_is_read_from_the_repository() {
+    let repo = repo();
+    let dir = repo.path();
+    let git_cli = GitCli::default();
+    assert_eq!(git_cli.origin(dir), None);
+
+    let cases = [
+        ("git@github.com:acme/api.git", Some("acme/api")),
+        ("https://github.com/acme/api", Some("acme/api")),
+        (
+            "https://gitlab.com/acme/api.git",
+            Some("gitlab.com/acme/api"),
+        ),
+        ("https://example.org/acme/api.git", None),
+    ];
+    git(dir, &["remote", "add", "origin", cases[0].0]);
+    for (url, expected) in cases {
+        git(dir, &["remote", "set-url", "origin", url]);
+        let origin = git_cli.origin(dir);
+        assert_eq!(origin.as_deref(), Some(url));
+        let repo = origin.and_then(|o| leon_domain::repo_of_remote(&o, leon_domain::named_gitlab));
+        assert_eq!(repo.as_deref(), expected, "{url}");
+    }
+}
+
+#[test]
+fn default_base_falls_back_to_a_local_master_branch() {
+    let repo = repo();
+    let dir = repo.path();
+    write(dir, "a.txt", "a\n");
+    commit_all(dir, "init");
+    git(dir, &["branch", "-M", "master"]);
+
+    assert_eq!(
+        GitCli::default().default_base(dir),
+        Some("master".to_owned())
+    );
+}
+
+#[test]
 fn default_base_prefers_the_remote_default_branch() {
     let repo = repo();
     let dir = repo.path();
@@ -250,19 +298,25 @@ fn a_file_belongs_to_the_working_tree_holding_it() {
         dir.path(),
         &["worktree", "add", "-q", "wt/fix", "-b", "fix"],
     );
-    let root = dir.path().canonicalize().unwrap();
+    // Compared canonical, both sides: macOS's temp folder is behind a link,
+    // Windows' may be an 8.3 short path (`C:\Users\RUNNER~1\…`) that git
+    // prints in full. Joined before canonicalizing: a `\\?\` path does not
+    // split on `/`.
+    let canonical = |path: &Path| path.canonicalize().unwrap();
+    let root = dir.path();
     let git = GitCli::default();
     let cases = [
         // file, working tree
-        ("src/a.rs", root.clone()),
-        ("src/gone/b.rs", root.clone()),
-        ("wt/fix/src/a.rs", root.join("wt/fix")),
-        ("wt/fix", root.join("wt/fix")),
+        ("src/a.rs", root.to_owned()),
+        ("src/gone/b.rs", root.to_owned()),
+        ("wt/fix/src/a.rs", root.join("wt").join("fix")),
+        ("wt/fix", root.join("wt").join("fix")),
     ];
     for (file, expected) in cases {
         assert_eq!(
-            git.working_tree(&dir.path().join(file)),
-            Some(expected),
+            git.working_tree(&root.join(file))
+                .map(|tree| canonical(&tree)),
+            Some(canonical(&expected)),
             "{file}"
         );
     }
@@ -311,4 +365,105 @@ fn a_fetch_moves_only_the_remote_tracking_branch() {
     assert!(!clone.path().join(".git/FETCH_HEAD").exists());
     let error = GitCli::default().fetch(clone.path(), "gone").unwrap_err();
     assert_eq!(error.context, "fetching the base branch");
+}
+
+/// A folder shaped like a bare repository inside a checkout, which a cloned
+/// repository can ship and an agent or a Project workspace can name, is not
+/// read as a repository, so its `config` runs no command. Without
+/// `safe.bareRepository=explicit`, `git status` there ran `core.fsmonitor`
+/// (git 2.55.0.windows.2, 2026-12-08).
+#[test]
+fn a_bare_repository_inside_a_checkout_runs_nothing() {
+    let dir = repo();
+    let marker = dir.path().join("marker");
+    // Forward slashes: the command runs in a POSIX shell, also on Windows.
+    let target = marker.to_str().unwrap().replace('\\', "/");
+    write(dir.path(), "sub/e/HEAD", "ref: refs/heads/main\n");
+    write(dir.path(), "sub/e/objects/x", "");
+    write(dir.path(), "sub/e/refs/x", "");
+    let config = format!(
+        "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n\
+         \tfsmonitor = \"echo > '{target}'\"\n"
+    );
+    write(dir.path(), "sub/e/config", config);
+
+    let read = GitCli::default().changes(&dir.path().join("sub/e"));
+    assert!(!marker.exists(), "the repository's command ran");
+    assert!(read.is_err(), "{read:?}");
+}
+
+/// A repository, a linked worktree (D3) and a checkout whose `.git` is a
+/// file are read from their root and from a subfolder.
+#[test]
+fn every_kind_of_checkout_is_read_from_its_root_and_a_subfolder() {
+    let main = repo();
+    write(main.path(), "src/a.rs", "a\n");
+    commit_all(main.path(), "first");
+    let worktrees = tempfile::tempdir().unwrap();
+    let worktree = worktrees.path().join("fix");
+    git(
+        main.path(),
+        &[
+            "worktree",
+            "add",
+            "-q",
+            worktree.to_str().unwrap(),
+            "-b",
+            "fix",
+        ],
+    );
+    let git_dirs = tempfile::tempdir().unwrap();
+    let apart = tempfile::tempdir().unwrap();
+    let git_dir = git_dirs.path().join("apart");
+    git(
+        apart.path(),
+        &[
+            "init",
+            "-q",
+            "--separate-git-dir",
+            git_dir.to_str().unwrap(),
+        ],
+    );
+    write(apart.path(), "src/a.rs", "a\n");
+    commit_all(apart.path(), "first");
+
+    let cli = GitCli::default();
+    let checkouts = [
+        // root, branch, main checkout
+        (main.path(), "main", true),
+        (worktree.as_path(), "fix", false),
+        (apart.path(), "main", true),
+    ];
+    for (root, branch, is_main) in checkouts {
+        write(root, "src/a.rs", "b\n");
+        for dir in [root.to_path_buf(), root.join("src")] {
+            let files = cli.changes(&dir).unwrap();
+            let shown = dir.display();
+            assert_eq!(
+                summary(&files),
+                [("src/a.rs", FileStatus::Modified, 1, 1, false)],
+                "{shown}"
+            );
+            assert_eq!(cli.branch(&dir).as_deref(), Some(branch), "{shown}");
+            assert_eq!(cli.is_main_checkout(&dir), is_main, "{shown}");
+        }
+    }
+}
+
+/// Changes over the output Leon reads (8 MiB) say so, not a generic failure.
+#[test]
+fn changes_too_large_to_read_say_so() {
+    let repo = repo();
+    let dir = repo.path();
+    write(dir, "big.txt", "");
+    commit_all(dir, "first");
+    write(
+        dir,
+        "big.txt",
+        format!("{}\n", "x".repeat(63)).repeat(150_000),
+    );
+
+    let error = GitCli::default().changes(dir).unwrap_err();
+    assert_eq!(error.context, "reading git changes");
+    assert!(error.message.contains("too large to show"), "{error}");
 }

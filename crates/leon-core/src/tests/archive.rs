@@ -141,3 +141,79 @@ async fn a_message_sent_in_an_archived_flow_takes_it_out() {
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_delete_keeps_the_flow_in_memory() {
+    let h = harness();
+    let id = new_flow(&h, BackendKind::Codex).await;
+    *h.storage.fail_delete.lock().unwrap() = true;
+    let flow = h.storage.flows.lock().unwrap()[0].id;
+    h.core.send(Intent::Delete(flow));
+    h.core
+        .send(Intent::FoldGroup("after failed delete".into(), true));
+    let snapshot = until(&h.core, "after failed delete", |s| {
+        s.folded_groups.contains("after failed delete")
+    })
+    .await;
+    assert!(
+        snapshot
+            .flash
+            .as_ref()
+            .is_some_and(|(_, text)| text.contains("Could not delete the flow"))
+    );
+    assert!(snapshot.flow(flow).is_some());
+    assert!(snapshot.conversations.contains_key(&id));
+    assert_eq!(h.storage.list_flows().unwrap().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_edit_keeps_the_previous_flow_state() {
+    let h = harness();
+    new_flow(&h, BackendKind::Codex).await;
+    *h.storage.fail_update_flow.lock().unwrap() = true;
+    let flow = h.storage.flows.lock().unwrap()[0].id;
+    h.core.send(Intent::Rename(flow, "new title".into()));
+    h.core
+        .send(Intent::FoldGroup("after failed edit".into(), true));
+    let snapshot = until(&h.core, "after failed edit", |s| {
+        s.folded_groups.contains("after failed edit")
+    })
+    .await;
+    assert!(
+        snapshot
+            .flash
+            .as_ref()
+            .is_some_and(|(_, text)| text.contains("Could not save the flow"))
+    );
+    assert_eq!(snapshot.flow(flow).unwrap().flow.title, "Fix the retry bug");
+    assert_eq!(
+        h.storage.list_flows().unwrap()[0].title,
+        "Fix the retry bug"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_a_project_cleans_leon_files_without_provider_session() {
+    let h = harness();
+    let id = new_flow(&h, BackendKind::ClaudeCode).await;
+    emit(
+        &h,
+        0,
+        BackendEvent::Ready {
+            cli_session: "session-1".into(),
+        },
+    );
+    until(&h.core, "its session", |s| {
+        s.conversations[&id].conversation.cli_session.is_some()
+    })
+    .await;
+    h.core.send(Intent::RemoveProject(ProjectId(1)));
+    until(&h.core, "project removed", |s| s.projects.is_empty()).await;
+    for _ in 0..200 {
+        if !h.backends.discarded.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(*h.backends.discarded.lock().unwrap(), [(id, None)]);
+}

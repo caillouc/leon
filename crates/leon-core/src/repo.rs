@@ -1,13 +1,14 @@
-//! Git and GitHub state of flows (GIT-*, GH-*, NAV-6, CONV-14).
+//! Git and host state of flows (GIT-*, GH-*, GL-*, NAV-6, CONV-24).
 //!
-//! Every git or gh call runs on the blocking pool; its result comes back to
-//! the core actor as an [`Internal`] message, so the actor never waits.
+//! Every git, gh or glab call runs on the blocking pool; its result comes
+//! back to the core actor as an [`Internal`] message, so the actor never
+//! waits.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use leon_domain::{FlowId, GhKind, GhRef, Issue, PullRequest};
+use leon_domain::{Check, FlowId, GhKind, GhRef, Issue, PullRequest};
 
 use crate::app::Core;
 use crate::ports::{GitHub, PortError};
@@ -25,6 +26,21 @@ pub(crate) enum Internal {
     Fetched(PathBuf),
     /// The pull request of a folder's branch, or none.
     Pr(PathBuf, Option<Box<PullRequest>>),
+    /// The latest pipeline or checks of a folder's branch that has no
+    /// request (HOST-5).
+    BranchChecks(PathBuf, Vec<Check>),
+    /// Some projects' `origin`, read (HOST-1, HOST-4).
+    Origins(Vec<crate::hosts::Origin>),
+    /// Each host CLI's logins (HOST-1).
+    Accounts(crate::login::Accounts),
+    /// What the CLI of a login (its number) said the user needs (I51).
+    LoginSaid(u64, leon_domain::LoginSaid),
+    /// A login (its number) ended: logged in, or why not (I51).
+    LoginEnded(u64, Result<(), String>),
+    /// The repositories the user is a member of (HOST-2).
+    Repositories(crate::hosts::ByHost<Vec<leon_domain::Repository>>),
+    /// A repository cloned into its folder, or why not (HOST-3).
+    Cloned(String, Result<PathBuf, String>),
     /// The working tree holding a folder of a flow, `None` outside a
     /// repository, whether it is a repository's own checkout, and how the
     /// conversation came there (CTX-2).
@@ -38,11 +54,16 @@ pub(crate) enum Internal {
         main: bool,
         came: crate::folders::Came,
     },
-    /// My issues and pull requests (GH-2, GH-3), or why they failed.
-    Lists(Result<(Vec<Issue>, Vec<PullRequest>), String>),
+    /// The folder an agent's tool call names was checked: the call runs, or
+    /// gets why not (FLOW-1).
+    FolderChecked(crate::ports::AppToolRequest, Result<(), String>),
+    /// My issues and requests on each host that gave them, with why a host
+    /// in use did not (GH-2, GH-3, GL-3); why, when none gave them.
+    Lists(crate::hosts::ByHost<(Vec<Issue>, Vec<PullRequest>)>),
     /// A GitHub action on an item finished: say so, and read the item again
     /// where it shows.
-    Done(GhRef, Acting, String),
+    /// `Ok` with what was done, or what failed.
+    Done(GhRef, Acting, Result<String, String>),
     /// An item's details, read for the drawer.
     Detail(Detail),
     /// A pull request's changes, read from GitHub (GH-3).
@@ -51,6 +72,8 @@ pub(crate) enum Internal {
     LinkedIssue(GhRef, Box<Issue>),
     /// A linked pull request, read (CTX-2).
     LinkedPr(GhRef, Box<PullRequest>),
+    /// A linked item read failed; release its in-flight refresh marker.
+    LinkReadDone(GhRef),
     /// Time to refresh pull request badges.
     Tick,
     /// Between two ticks: time to refresh the flow looked at, if its checks
@@ -67,8 +90,40 @@ pub(crate) enum Internal {
     Release(Result<leon_domain::Release, String>),
     /// The newer Leon is in place, or why not (DOCTOR-3).
     Installed(Result<(), String>),
+    /// A CLI's version and its latest release, read for a check round
+    /// (DOCTOR-4).
+    CliRead(leon_domain::BackendKind, u64, crate::cli_update::CliRead),
+    /// A CLI's installer or update is done (DOCTOR-4).
+    CliDone(leon_domain::BackendKind, crate::cli_update::CliDone),
     /// A short message for the user, from a background job.
     Flash(String),
+    /// A project's flow stats for the clipboard, or why they could not be
+    /// read (USE-2).
+    Stats(Result<String, String>),
+    /// Projects' shared files, read in a job: the readings asked, and each
+    /// project's (PW-2).
+    Workspaces(
+        HashMap<leon_domain::ProjectId, u64>,
+        Vec<crate::workspaces::read::WorkspaceRead>,
+    ),
+    /// A folder the user added as a member of a Project workspace, with
+    /// what git says of it (PW-4).
+    Member(Box<crate::workspaces::Found>),
+    /// The checkout holding a member's bound folder, read by git (HOST-2).
+    Checkout(PathBuf, Option<crate::Checkout>),
+    /// The profiles' ages, read in a job: the reading asked, and the
+    /// commits each member got since its profile (PW-15).
+    Ages(u64, HashMap<(leon_domain::ProjectId, String), u32>),
+    /// A flow's "Projects touched", read in a job: the reading asked, and
+    /// each member with how far the flow went in it (PW-12).
+    Touched(FlowId, u64, Vec<(String, crate::Touch)>),
+    /// A project's figures for its Project workspace's page, read in a job:
+    /// the readings of "Projects touched" asked, and each flow (PW-15).
+    Numbers(
+        leon_domain::ProjectId,
+        HashMap<FlowId, u64>,
+        Result<Vec<crate::stats::FlowRead>, String>,
+    ),
     /// What a CLI said of its plan without a turn (DOCTOR-2).
     PlanUsage(leon_domain::BackendKind, crate::ports::PlanSaid),
     /// The models a CLI offers, as it listed them (I31).
@@ -89,7 +144,7 @@ impl Core {
             self.git_dirty.insert(dir);
             return;
         }
-        let git = Arc::clone(&self.ports.git);
+        let (git, hosts) = (Arc::clone(&self.ports.git), self.hosts());
         let tx = self.internal_tx.clone();
         let pr_base = self.pr_base(&dir);
         crate::jobs::spawn(move || {
@@ -112,7 +167,7 @@ impl Core {
             let changes = git.changes(&dir);
             let error = changes.as_ref().err().map(ToString::to_string);
             let view = GitView {
-                repo: git.github_repo(&dir),
+                repo: hosts.repo_of(git.as_ref(), &dir),
                 branch,
                 main,
                 base,
@@ -181,35 +236,58 @@ impl Core {
         }
     }
 
-    /// Re-reads the pull request of a folder's branch.
+    /// Re-reads the pull request of a folder's branch, on its host; without
+    /// one, the branch's latest checks (HOST-5).
     fn refresh_folder_pr(&self, dir: PathBuf) {
-        let Some(branch) = self.state.git.get(&dir).and_then(|g| g.branch.clone()) else {
+        let Some(git) = self.state.git.get(&dir) else {
             return;
         };
-        let github = Arc::clone(&self.ports.github);
+        let (Some(branch), repo) = (git.branch.clone(), git.repo.clone()) else {
+            return;
+        };
+        let hosts = self.hosts();
         let tx = self.internal_tx.clone();
-        crate::jobs::spawn(move || match github.pull_request(&dir, &branch) {
-            Ok(pr) => {
-                let _ = tx.send(Internal::Pr(dir, pr.map(Box::new)));
+        crate::jobs::spawn(move || {
+            let host = hosts.of_folder(repo.as_deref());
+            match host.pull_request(&dir, repo.as_deref(), &branch) {
+                Ok(None) => {
+                    let checks = host.branch_checks(&dir, repo.as_deref(), &branch);
+                    let _ = tx.send(Internal::Pr(dir.clone(), None));
+                    match checks {
+                        Ok(checks) => {
+                            let _ = tx.send(Internal::BranchChecks(dir, checks));
+                        }
+                        Err(error) => {
+                            // Not the checks of a branch left since.
+                            tracing::debug!(%error, "branch checks refresh");
+                            let _ = tx.send(Internal::BranchChecks(dir, Vec::new()));
+                        }
+                    }
+                }
+                Ok(pr) => {
+                    let _ = tx.send(Internal::Pr(dir, pr.map(Box::new)));
+                }
+                Err(error) => tracing::debug!(%error, "pull request refresh"),
             }
-            Err(error) => tracing::debug!(%error, "pull request refresh"),
         });
     }
 
-    /// Re-reads my issues and pull requests.
+    /// Re-reads my issues and requests on both hosts at once (HOST-1).
     pub(crate) fn refresh_lists(&mut self) {
         // One reading at a time: a second click while one runs adds none.
         if self.state.github_loading {
             return;
         }
         self.state.github_loading = true;
-        let github = Arc::clone(&self.ports.github);
+        // Started now, it sees any login made before.
+        self.lists_owed = false;
+        let hosts = self.hosts();
         let tx = self.internal_tx.clone();
         crate::jobs::spawn(move || {
-            let lists = github
-                .my_issues()
-                .and_then(|issues| github.my_pull_requests().map(|prs| (issues, prs)))
-                .map_err(|e| e.to_string());
+            let lists = crate::hosts::on_both(&hosts, |port| {
+                port.my_issues()
+                    .and_then(|i| port.my_pull_requests().map(|p| (i, p)))
+            });
             let _ = tx.send(Internal::Lists(lists));
         });
     }
@@ -223,7 +301,20 @@ impl Core {
             |github, item| {
                 github
                     .request_copilot_review(&item.repo, item.number)
-                    .map(|()| format!("Copilot review requested on #{}", item.number))
+                    .map(|()| format!("Copilot review requested on {}", item.number_text()))
+            },
+        );
+    }
+
+    /// Approves a merge request (GL-2).
+    pub(crate) fn approve(&mut self, item: GhRef) {
+        self.act(
+            Acting::Approve(item.clone()),
+            item,
+            "Could not approve",
+            |host, item| {
+                host.approve(&item.repo, item.number)
+                    .map(|()| format!("{} approved", item.number_text()))
             },
         );
     }
@@ -237,8 +328,8 @@ impl Core {
             "Could not post the comment",
             move |github, item| {
                 github
-                    .comment(&item.repo, item.number, &body)
-                    .map(|()| format!("Comment posted on #{}", item.number))
+                    .comment(item, &body)
+                    .map(|()| format!("Comment posted on {}", item.number_text()))
             },
         );
     }
@@ -256,7 +347,7 @@ impl Core {
                     } else {
                         "ready for review"
                     };
-                    format!("#{} is {now}", item.number)
+                    format!("{} is {now}", item.number_text())
                 })
             },
         );
@@ -276,13 +367,13 @@ impl Core {
             acting,
             pr,
             "Could not answer the thread",
-            move |github, _| {
-                github.reply_to_thread(&thread, &body)?;
+            move |github, pr| {
+                github.reply_to_thread(&pr.repo, pr.number, &thread, &body)?;
                 if !resolve {
                     return Ok("Answer posted".to_owned());
                 }
                 github
-                    .resolve_thread(&thread)
+                    .resolve_thread(&pr.repo, pr.number, &thread)
                     .map(|()| "Answered and resolved".to_owned())
             },
         );
@@ -296,19 +387,19 @@ impl Core {
             acting,
             pr,
             "Could not resolve the thread",
-            move |github, _| {
-                github.reply_to_thread(&thread, "Fixed")?;
+            move |github, pr| {
+                github.reply_to_thread(&pr.repo, pr.number, &thread, "Fixed")?;
                 github
-                    .resolve_thread(&thread)
+                    .resolve_thread(&pr.repo, pr.number, &thread)
                     .map(|()| "Resolved as fixed".to_owned())
             },
         );
     }
 
-    /// Runs a GitHub action on `item` in the background — its button shows
-    /// it under way (`acting`) at once — then says how it went (`run`'s
-    /// message, or `failed` and why) and reads the item again where it
-    /// shows.
+    /// Runs an action on `item` on its host in the background — its button
+    /// shows it under way (`acting`) at once — then says how it went
+    /// (`run`'s message, or `failed` and why) and reads the item again
+    /// where it shows.
     fn act(
         &mut self,
         acting: Acting,
@@ -317,12 +408,12 @@ impl Core {
         run: impl FnOnce(&dyn GitHub, &GhRef) -> Result<String, PortError> + Send + 'static,
     ) {
         Arc::make_mut(&mut self.state.acting).insert(acting.clone());
-        let github = Arc::clone(&self.ports.github);
+        let hosts = self.hosts();
         let tx = self.internal_tx.clone();
         crate::jobs::spawn(move || {
-            let message =
-                run(github.as_ref(), &item).unwrap_or_else(|error| format!("{failed}: {error}"));
-            let _ = tx.send(Internal::Done(item, acting, message));
+            let done =
+                run(hosts.of(&item.repo), &item).map_err(|error| format!("{failed}: {error}"));
+            let _ = tx.send(Internal::Done(item, acting, done));
         });
     }
 
@@ -336,7 +427,7 @@ impl Core {
         self.load_detail(item);
     }
 
-    /// Reads a pull request's changes from GitHub, as its "Files changed"
+    /// Reads a request's changes from its host, as its "Files changed"
     /// shows them (GH-3); `None` closes them.
     pub(crate) fn show_pr_diff(&mut self, item: Option<GhRef>) {
         let Some(item) = item else {
@@ -347,10 +438,11 @@ impl Core {
             pr: item.clone(),
             files: None,
         });
-        let github = Arc::clone(&self.ports.github);
+        let hosts = self.hosts();
         let tx = self.internal_tx.clone();
         crate::jobs::spawn(move || {
-            let files = github
+            let files = hosts
+                .of(&item.repo)
                 .pull_request_diff(&item.repo, item.number)
                 .map(Arc::new)
                 .map_err(|e| e.to_string());
@@ -359,14 +451,15 @@ impl Core {
     }
 
     fn load_detail(&self, item: GhRef) {
-        let github = Arc::clone(&self.ports.github);
+        let hosts = self.hosts();
         let tx = self.internal_tx.clone();
         crate::jobs::spawn(move || {
+            let host = hosts.of(&item.repo);
             let detail = match item.kind {
-                GhKind::Issue => github
+                GhKind::Issue => host
                     .issue(&item.repo, item.number)
                     .map(|i| Detail::Issue(Box::new(i))),
-                GhKind::PullRequest => github
+                GhKind::PullRequest => host
                     .pull_request_by_number(&item.repo, item.number)
                     .map(|pr| Detail::PullRequest(Box::new(pr))),
             };
@@ -375,22 +468,45 @@ impl Core {
         });
     }
 
+    /// An action on `item` finished: say how, and read it again where it
+    /// shows.
+    fn action_done(&mut self, item: GhRef, acting: &Acting, done: Result<String, String>) {
+        Arc::make_mut(&mut self.state.acting).remove(acting);
+        // Approved: shown at once, before GitLab is read again (GL-2).
+        if done.is_ok() && *acting == Acting::Approve(item.clone()) {
+            Arc::make_mut(&mut self.state.approved).insert(item.clone());
+        }
+        self.flash(done.unwrap_or_else(|failed| failed));
+        let shown: Vec<PathBuf> = self
+            .state
+            .prs
+            .iter()
+            .filter(|(_, pr)| pr.repo == item.repo && pr.number == item.number)
+            .map(|(dir, _)| dir.clone())
+            .collect();
+        for dir in shown {
+            self.refresh_folder_pr(dir);
+        }
+        if self.is_linked(&item) {
+            self.read_link(item.clone());
+        }
+        if self.state.detail.as_ref().map(Detail::item) == Some(item.clone()) {
+            self.load_detail(item);
+        }
+    }
+
     pub(crate) fn on_internal(&mut self, message: Internal) {
         match message {
-            Internal::Git(dir, view) => {
-                self.git_in_flight.remove(&dir);
-                let branch_changed =
-                    self.state.git.get(&dir).map(|g| &g.branch) != Some(&view.branch);
-                Arc::make_mut(&mut self.state.git).insert(dir.clone(), view);
-                if self.git_dirty.remove(&dir) {
-                    self.refresh_folder(dir.clone());
-                }
-                if branch_changed {
-                    self.refresh_folder_pr(dir);
-                }
-            }
+            Internal::Git(dir, view) => self.git_read(dir, view),
             Internal::Fetched(dir) => self.refresh_folder(dir),
             Internal::Pr(dir, pr) => self.folder_pr_read(dir, pr.map(|pr| *pr)),
+            Internal::BranchChecks(dir, checks) => self.branch_checks_read(dir, checks),
+            Internal::Repositories(read) => self.repositories_read(read),
+            Internal::Accounts(accounts) => self.accounts_read(accounts),
+            Internal::LoginSaid(id, said) => self.login_said(id, said),
+            Internal::LoginEnded(id, ended) => self.login_ended(id, ended),
+            Internal::Cloned(repo, cloned) => self.cloned(repo, cloned),
+            Internal::Origins(origins) => self.origins_read(origins),
             Internal::WorkingTree {
                 conversation,
                 seq,
@@ -400,34 +516,17 @@ impl Core {
                 main,
                 came,
             } => self.working_tree_found((conversation, seq), flow, dir, (root, main), came),
-            Internal::Lists(Ok((issues, prs))) => {
+            Internal::FolderChecked(request, checked) => self.run_tool(request, checked),
+            Internal::Lists(read) => {
                 self.state.github_loading = false;
-                self.lists_read(issues, prs);
-            }
-            Internal::Lists(Err(error)) => {
-                self.state.github_loading = false;
-                self.state.github_error = Some(error);
-            }
-            Internal::Done(item, acting, message) => {
-                Arc::make_mut(&mut self.state.acting).remove(&acting);
-                self.flash(message);
-                let shown: Vec<PathBuf> = self
-                    .state
-                    .prs
-                    .iter()
-                    .filter(|(_, pr)| pr.repo == item.repo && pr.number == item.number)
-                    .map(|(dir, _)| dir.clone())
-                    .collect();
-                for dir in shown {
-                    self.refresh_folder_pr(dir);
-                }
-                if self.is_linked(&item) {
-                    self.read_link(item.clone());
-                }
-                if self.state.detail.as_ref().map(Detail::item) == Some(item.clone()) {
-                    self.load_detail(item);
+                self.lists_read(read);
+                // A login ended while it ran: read again (`logged_in`).
+                if self.lists_owed {
+                    self.refresh_lists();
                 }
             }
+            Internal::LinkReadDone(item) => self.link_read_done(item),
+            Internal::Done(item, acting, done) => self.action_done(item, &acting, done),
             Internal::Detail(detail) => {
                 // Only the item still shown, not one closed or replaced since.
                 if self.state.detail.as_ref().map(Detail::item) == Some(detail.item()) {
@@ -449,9 +548,24 @@ impl Core {
             Internal::Tools(cli) => self.tools_done(cli),
             Internal::Release(release) => self.release_read(release),
             Internal::Installed(result) => self.update_installed(result),
+            Internal::CliRead(backend, round, read) => self.cli_read(backend, round, read),
+            Internal::CliDone(backend, done) => self.cli_done(backend, done),
             Internal::PlanUsage(backend, said) => self.plan_said(backend, said),
             Internal::Models(backend, models) => self.models_listed(backend, models),
             Internal::Flash(message) => self.flash(message),
+            Internal::Stats(stats) => self.stats_read(stats),
+            Internal::Member(found) => self.member_found(*found),
+            Internal::Checkout(folder, checkout) => self.checkout_read(folder, checkout),
+            Internal::Ages(asked, ages) => self.ages_read(asked, ages),
+            Internal::Workspaces(asked, read) => {
+                self.workspaces_read(&asked, read);
+                // The first reading since start: what waited goes, with the map.
+                if std::mem::take(&mut self.waiting_held) {
+                    self.send_waiting();
+                }
+            }
+            Internal::Touched(id, asked, touched) => self.touched_read(id, asked, touched),
+            Internal::Numbers(project, asked, read) => self.numbers_read(project, &asked, read),
             Internal::PrDiff(item, files) => {
                 // Only the pull request still shown, not one closed since.
                 if let Some(diff) = self.state.pr_diff.as_mut().filter(|d| d.pr == item) {
@@ -459,9 +573,11 @@ impl Core {
                 }
             }
             Internal::LinkedIssue(item, issue) => {
+                self.link_read_done(item.clone());
                 Arc::make_mut(&mut self.state.linked_issues).insert(item, *issue);
             }
             Internal::LinkedPr(item, pr) => {
+                self.link_read_done(item.clone());
                 self.fresh_pr(&pr);
                 Arc::make_mut(&mut self.state.linked_prs).insert(item, *pr);
             }
@@ -475,6 +591,20 @@ impl Core {
                 }
                 self.refresh_links();
             }
+        }
+    }
+
+    /// Fresh git state of folder `dir`: read again if it changed meanwhile,
+    /// and its pull request with a new branch.
+    fn git_read(&mut self, dir: PathBuf, view: GitView) {
+        self.git_in_flight.remove(&dir);
+        let branch_changed = self.state.git.get(&dir).map(|g| &g.branch) != Some(&view.branch);
+        Arc::make_mut(&mut self.state.git).insert(dir.clone(), view);
+        if self.git_dirty.remove(&dir) {
+            self.refresh_folder(dir.clone());
+        }
+        if branch_changed {
+            self.refresh_folder_pr(dir);
         }
     }
 

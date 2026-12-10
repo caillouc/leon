@@ -87,14 +87,15 @@ pub(crate) fn apply(core: &mut Core, id: ConversationId, event: BackendEvent) {
         ),
         BackendEvent::TurnEnded { stopped, usage } => {
             if stopped {
-                core.record_entry(
-                    id,
-                    Entry::Notice {
-                        text: "Stopped by you".to_owned(),
-                    },
-                );
+                // Stopped by the user: what waits for it is held until the
+                // user writes to it again (CONV-6).
+                core.set_stopped(id, true);
+                let entry = core.stopped_entry(id);
+                core.record_entry(id, entry);
             }
             core.finish_turn(id, usage, None);
+            // Its agents may have written what a Project workspace knows.
+            core.reread_workspace_of(id);
         }
         BackendEvent::Failed(text) => {
             if let Some(s) = core.state_mut().conversations.get_mut(&id) {
@@ -142,7 +143,7 @@ fn asked(core: &mut Core, id: ConversationId, question: Question) {
         None => s.questions.push(question),
     }
     let flow = s.conversation.flow;
-    core.answered(id, flow, false);
+    core.answered(id, flow, crate::app::Why::Question(1));
 }
 
 fn tool_done(core: &mut Core, id: ConversationId, tool: &str, output: String, failed: bool) {

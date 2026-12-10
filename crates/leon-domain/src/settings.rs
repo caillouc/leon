@@ -13,6 +13,9 @@ pub struct Settings {
     /// `agents.cli_order`: the CLIs tried, in order, for an agent file's
     /// model (EXT-6), as written; [`crate::full_cli_order`] completes it.
     pub cli_order: Vec<BackendKind>,
+    /// `clis.managed`: the coding CLIs Leon installs and updates
+    /// (DOCTOR-4, I54).
+    pub managed_clis: Vec<BackendKind>,
     /// `ui.zoom`: the app's zoom (SETTINGS-2).
     pub zoom: Zoom,
     /// `ui.open_flows_on`: what a flow opens on from the left pane
@@ -207,6 +210,19 @@ pub struct ConversationDefaults {
     pub permission: String,
 }
 
+impl ConversationDefaults {
+    /// A new conversation's settings, with no agent: the CLI's own.
+    pub fn settings(&self) -> crate::ConversationSettings {
+        crate::ConversationSettings {
+            backend: self.backend,
+            agent: None,
+            model: self.model.clone(),
+            effort: self.effort.clone(),
+            permission: self.permission.clone(),
+        }
+    }
+}
+
 impl Default for ConversationDefaults {
     fn default() -> Self {
         Self {
@@ -216,5 +232,48 @@ impl Default for ConversationDefaults {
             effort: None,
             permission: "auto".to_owned(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CompanionPower, Editor, OpenOn, Zoom};
+
+    #[test]
+    fn settings_choices_have_stable_ids_and_labels() {
+        let powers = [
+            (CompanionPower::HigherJump, "higher_jump", "Higher jump"),
+            (CompanionPower::DoubleJump, "double_jump", "Double jump"),
+            (CompanionPower::Glide, "glide", "Glide"),
+            (CompanionPower::Dash, "dash", "Dash"),
+            (CompanionPower::WallJump, "wall_jump", "Wall jump"),
+        ];
+        for (power, id, label) in powers {
+            assert_eq!(power.id(), id);
+            assert_eq!(power.label(), label);
+            assert_eq!(CompanionPower::from_id(id), Some(power));
+        }
+        assert_eq!(CompanionPower::from_id("unknown"), None);
+
+        for (editor, id, label) in [
+            (Editor::VsCode, "vscode", "VS Code"),
+            (Editor::Zed, "zed", "Zed"),
+        ] {
+            assert_eq!(editor.id(), id);
+            assert_eq!(editor.display_name(), label);
+            assert_eq!(Editor::from_id(id), Some(editor));
+        }
+        assert_eq!(Editor::from_id("vim"), None);
+        assert_eq!(
+            Editor::pick(Some(Editor::Zed), &[Editor::VsCode]),
+            Some(Editor::VsCode)
+        );
+        assert_eq!(Editor::pick(Some(Editor::Zed), &[]), None);
+
+        assert_eq!(Zoom(125).factor(), 1.25);
+        assert_eq!(Zoom::default(), Zoom(100));
+        assert_eq!(OpenOn::Flow.id(), "flow");
+        assert_eq!(OpenOn::Conversation.id(), "conversation");
+        assert_eq!(OpenOn::from_id("unknown"), None);
     }
 }

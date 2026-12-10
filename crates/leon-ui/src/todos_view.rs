@@ -231,7 +231,7 @@ impl Workspace {
     /// One to-do, under a line: its box, which marks it done or open again,
     /// its text, on the To do page how long it has been open ("3d"), and on
     /// hover a red bin that removes it.
-    fn todo_row(&self, todo: &Todo, place: &str, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn todo_row(&self, todo: &Todo, place: &str, cx: &mut Context<Self>) -> AnyElement {
         let (id, done) = (todo.id, todo.done);
         let group = SharedString::from(format!("todo-{place}-{}", id.0));
         let page = place == PAGE;
@@ -643,15 +643,7 @@ impl Workspace {
                 cx,
             ))
             // A card per flow, as Doctor's.
-            .child(
-                div()
-                    .rounded_xl()
-                    .border_1()
-                    .border_color(theme::border())
-                    .bg(theme::panel())
-                    .overflow_hidden()
-                    .child(group),
-            )
+            .child(crate::doctor::card().child(group))
             .child(crate::widgets::probe(self.todos.column.clone()))
             .into_any_element()
     }
@@ -792,5 +784,79 @@ mod tests {
         for (age, color) in cases {
             assert_eq!(age_color(age), color, "{age}");
         }
+    }
+}
+
+#[cfg(all(test, feature = "preview"))]
+mod preview_tests {
+    use std::sync::Arc;
+
+    use crate::test_data::todo;
+    use gpui::TestAppContext;
+    use leon_core::Intent;
+    use leon_domain::{FlowId, TodoId};
+
+    use super::Part;
+    use crate::message_input::write_in;
+    use crate::workspace::{Screen, value_of};
+    use crate::workspace_tests::{one_flow, workspace};
+
+    #[gpui::test]
+    fn adding_a_todo_requires_what_and_clears_both_inputs(cx: &mut TestAppContext) {
+        let (view, mut core, cx) = workspace(cx, one_flow());
+        cx.update(|window, cx| {
+            view.update(cx, |w, cx| {
+                w.screen = Screen::Flow(FlowId(1));
+                w.todos.when.update(cx, |state, cx| {
+                    state.set_value("the deploy finishes", window, cx);
+                });
+                w.todos.what.update(cx, |state, cx| {
+                    state.set_value("run the smoke test", window, cx);
+                });
+                w.add_todo(window, cx);
+                assert_eq!(
+                    core.intents.try_recv().unwrap().1,
+                    Intent::AddTodo {
+                        flow: FlowId(1),
+                        when: "the deploy finishes".into(),
+                        what: "run the smoke test".into(),
+                    }
+                );
+                assert_eq!(value_of(&w.todos.when, cx), "");
+                assert_eq!(value_of(&w.todos.what, cx), "");
+
+                w.todos.when.update(cx, |state, cx| {
+                    state.set_value("later", window, cx);
+                });
+                w.add_todo(window, cx);
+                assert!(core.intents.try_recv().is_err());
+                assert_eq!(value_of(&w.todos.when, cx), "later");
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn editing_a_todo_part_preserves_the_other_part(cx: &mut TestAppContext) {
+        let mut snapshot = one_flow();
+        Arc::make_mut(&mut snapshot.todos).push(todo(7));
+        let (view, mut core, cx) = workspace(cx, snapshot);
+        let todo = todo(7);
+        cx.update(|window, cx| {
+            view.update(cx, |w, cx| {
+                w.edit_todo_part(&todo, "info", Part::What, window, cx);
+                let input = &w.todos.editing.as_ref().unwrap().input;
+                write_in(input, "publish the changelog".into(), window, cx);
+                w.save_todo_edit(cx);
+                assert_eq!(
+                    core.intents.try_recv().unwrap().1,
+                    Intent::EditTodo {
+                        id: TodoId(7),
+                        when: "the build is green".into(),
+                        what: "publish the changelog".into(),
+                    }
+                );
+                assert!(w.todos.editing.is_none());
+            });
+        });
     }
 }

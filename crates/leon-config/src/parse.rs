@@ -86,15 +86,10 @@ pub fn parse(text: &str) -> Loaded {
                 });
             }
             "agents" => {
-                out.settings.cli_order =
-                    read_list(value, "agents", "cli_order", &mut out.warnings, |id| {
-                        BackendKind::from_id(id)
-                            .map(drop)
-                            .ok_or_else(|| format!("unknown CLI \"{id}\", ignored"))
-                    })
-                    .iter()
-                    .filter_map(|id| BackendKind::from_id(id))
-                    .collect();
+                out.settings.cli_order = read_clis(value, "agents", "cli_order", &mut out.warnings);
+            }
+            "clis" => {
+                out.settings.managed_clis = read_clis(value, "clis", "managed", &mut out.warnings);
             }
             "ui" => read_ui(value, &mut out.settings, &mut out.warnings),
             "debug" => match value.get("enabled").map(Value::as_bool) {
@@ -243,6 +238,23 @@ fn read_shortcuts(value: &Value, settings: &mut Settings, warnings: &mut Vec<War
     }
 }
 
+/// A list of coding CLIs by id; an unknown one warns and is left out.
+fn read_clis(
+    value: &Value,
+    section: &str,
+    key: &str,
+    warnings: &mut Vec<Warning>,
+) -> Vec<BackendKind> {
+    read_list(value, section, key, warnings, |id| {
+        BackendKind::from_id(id)
+            .map(drop)
+            .ok_or_else(|| format!("unknown CLI \"{id}\", ignored"))
+    })
+    .iter()
+    .filter_map(|id| BackendKind::from_id(id))
+    .collect()
+}
+
 /// `[section] key = ["…", …]`: the strings `accept` takes; everything else
 /// is a warning.
 fn read_list(
@@ -310,6 +322,10 @@ mod tests {
             [BackendKind::Codex, BackendKind::ClaudeCode]
         );
         assert_eq!(
+            loaded.settings.managed_clis,
+            [BackendKind::Codex, BackendKind::CopilotCli]
+        );
+        assert_eq!(
             loaded.settings.diff_fold,
             ["glob:**/*.lock", "re:^generated/"]
         );
@@ -332,6 +348,9 @@ mod tests {
             ("[sources]\nfolders = [\"\"]", "sources.folders"),
             ("[sources]\npaths = []", "sources.paths"),
             ("[agents]\ncli_order = [\"gemini\"]", "agents.cli_order"),
+            ("[clis]\nmanaged = [\"gemini\"]", "clis.managed"),
+            ("[clis]\nmanaged = \"codex\"", "clis.managed"),
+            ("[clis]\nauto = true", "clis.auto"),
             ("[ui]\nzoom = 400", "ui.zoom"),
             ("[ui]\nzoom = \"big\"", "ui.zoom"),
             ("[ui]\nopen_flows_on = \"graph\"", "ui.open_flows_on"),
@@ -348,6 +367,68 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    #[test]
+    fn an_invalid_value_does_not_discard_other_values_in_its_section() {
+        let loaded = parse("[defaults]\nbackend = \"codex\"\nmodel = 42\n");
+
+        assert_eq!(loaded.settings.defaults.backend, BackendKind::Codex);
+        assert_eq!(loaded.settings.defaults.model, None);
+        assert_eq!(loaded.warnings.len(), 1);
+        assert_eq!(loaded.warnings[0].key, "defaults.model");
+    }
+
+    #[test]
+    fn warning_display_includes_a_key_only_when_one_exists() {
+        let with_key = super::Warning {
+            key: "ui.zoom".into(),
+            message: "bad value".into(),
+        };
+        let without_key = super::Warning {
+            key: String::new(),
+            message: "bad file".into(),
+        };
+
+        assert_eq!(with_key.to_string(), "ui.zoom: bad value");
+        assert_eq!(without_key.to_string(), "bad file");
+    }
+
+    #[test]
+    fn valid_ui_values_and_non_table_sections_are_handled() {
+        let loaded = parse(
+            "version = 1\n[ui]\nzoom = 150\nopen_flows_on = \"flow\"\neditor = \"zed\"\n[shortcuts]\nsend = \" cmd-enter \"\n",
+        );
+
+        assert_eq!(loaded.settings.zoom, leon_domain::Zoom(150));
+        assert_eq!(loaded.settings.open_on, leon_domain::OpenOn::Flow);
+        assert_eq!(loaded.settings.editor, Some(leon_domain::Editor::Zed));
+        assert_eq!(
+            loaded.settings.shortcuts.get(&leon_domain::Shortcut::Send),
+            Some(&"cmd-enter".to_owned())
+        );
+        let invalid_ui = parse("ui = 3\n");
+        assert!(invalid_ui.warnings.iter().any(|w| w.key == "ui"));
+        let invalid_diff = parse("diff = 3\n");
+        assert!(invalid_diff.warnings.iter().any(|w| w.key == "diff"));
+    }
+
+    #[test]
+    fn lists_warn_for_non_strings() {
+        let loaded = parse("[sources]\nfolders = [1]\n");
+
+        assert_eq!(loaded.settings.sources, Vec::<String>::new());
+        assert_eq!(loaded.warnings[0].key, "sources.folders");
+        assert_eq!(loaded.warnings[0].message, "entries must be strings");
+    }
+
+    #[test]
+    fn load_reads_an_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "version = 1\n").unwrap();
+
+        assert_eq!(load(&path), parse("version = 1\n"));
     }
 
     #[test]

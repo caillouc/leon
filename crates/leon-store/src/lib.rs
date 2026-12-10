@@ -6,7 +6,10 @@
 //! Must not: depend on another adapter or on the UI; parse a CLI's own
 //! transcript files.
 
+mod asked;
+mod bindings;
 mod migrations;
+mod noted;
 mod reviewed;
 mod storage;
 mod todos;

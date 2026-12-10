@@ -188,7 +188,9 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// "Projects" and its own button to add one (NAV-1).
+    /// "Projects" and its own button to add one (NAV-1): a menu at the
+    /// click, adding a folder, creating a Project workspace (PW-4) or
+    /// adding one of the user's repositories (HOST-2).
     fn projects_header(cx: &mut Context<Self>) -> AnyElement {
         div()
             .flex()
@@ -199,7 +201,10 @@ impl Workspace {
             .child(crate::widgets::text_action(
                 "add-project",
                 "+ Add project",
-                cx.listener(|this, _, _, cx| this.add_project(cx)),
+                cx.listener(|this, e: &gpui::ClickEvent, _, cx| {
+                    this.row_menu = Some((crate::row_menu::MenuFor::AddProject, e.position()));
+                    cx.notify();
+                }),
             ))
             .into_any_element()
     }

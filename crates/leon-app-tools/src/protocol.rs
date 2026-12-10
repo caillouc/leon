@@ -30,9 +30,10 @@ pub(crate) enum Reply {
     },
 }
 
-/// Handles one line from the client. Never fails: bad input gets a
-/// JSON-RPC error or is ignored.
-pub(crate) fn handle(line: &[u8]) -> Reply {
+/// Handles one line from the client, whose conversation is offered
+/// `remember` or not (PW-13). Never fails: bad input gets a JSON-RPC error
+/// or is ignored.
+pub(crate) fn handle(line: &[u8], remember: bool) -> Reply {
     if line.trim_ascii().is_empty() {
         return Reply::Nothing;
     }
@@ -59,8 +60,8 @@ pub(crate) fn handle(line: &[u8]) -> Reply {
     match method {
         "initialize" => Reply::Send(result(id, initialize(params))),
         "ping" => Reply::Send(result(id, json!({}))),
-        "tools/list" => Reply::Send(result(id, tools::list())),
-        "tools/call" => call(id, params),
+        "tools/list" => Reply::Send(result(id, tools::list(remember))),
+        "tools/call" => call(id, params, remember),
         _ => Reply::Send(error(
             id,
             METHOD_NOT_FOUND,
@@ -93,13 +94,13 @@ fn initialize(params: &Value) -> Value {
     })
 }
 
-fn call(id: Value, params: &Value) -> Reply {
+fn call(id: Value, params: &Value, remember: bool) -> Reply {
     let name = params
         .get("name")
         .and_then(Value::as_str)
         .unwrap_or_default();
     let arguments = params.get("arguments").unwrap_or(&Value::Null);
-    match tools::parse(name, arguments) {
+    match tools::parse(name, arguments, remember) {
         Ok(call) => Reply::Call { id, call },
         Err(ToolError::Arguments(message)) => Reply::Send(tool_result(id, Err(message))),
         Err(ToolError::Unknown) => {
@@ -136,7 +137,7 @@ mod tests {
     use super::{Reply, handle};
 
     fn send(line: &str) -> Value {
-        match handle(line.as_bytes()) {
+        match handle(line.as_bytes(), false) {
             Reply::Send(message) => message,
             other => panic!("{line}: {other:?}"),
         }
@@ -189,29 +190,60 @@ mod tests {
         }
     }
 
-    #[test]
-    fn tools_list_has_the_nine_tools() {
-        let answer = send(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","extra":true}"#);
-        let names: Vec<_> = answer["result"]["tools"]
+    /// The tools' names `tools/list` gives a conversation offered
+    /// `remember` or not.
+    fn names(remember: bool) -> Vec<String> {
+        let line = br#"{"jsonrpc":"2.0","id":1,"method":"tools/list","extra":true}"#;
+        let Reply::Send(answer) = handle(line, remember) else {
+            panic!("no answer");
+        };
+        answer["result"]["tools"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|tool| tool["name"].as_str().unwrap())
-            .collect();
+            .map(|tool| tool["name"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    /// An ordinary conversation's tools, as before; a Project workspace
+    /// flow's have `remember` too (PW-13).
+    #[test]
+    fn tools_list_is_the_conversation_s() {
+        let ordinary = [
+            "start_agent",
+            "message_agent",
+            "rename_flow",
+            "set_working_directory",
+            "link_github",
+            "list_github",
+            "ask_questions",
+            "add_todo",
+            "list_todos",
+            "mark_todo_done",
+            "remove_todo",
+        ];
+        assert_eq!(names(false), ordinary);
+        let mut learning = ordinary.to_vec();
+        learning.push("remember");
+        assert_eq!(names(true), learning);
+    }
+
+    /// `remember` is an unknown tool where it is not offered.
+    #[test]
+    fn remember_is_called_only_where_offered() {
+        let line = br#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"remember","arguments":{"kind":"record","line":"Released","source":"CHANGELOG.md"}}}"#;
         assert_eq!(
-            names,
-            [
-                "start_agent",
-                "message_agent",
-                "rename_flow",
-                "set_working_directory",
-                "link_github",
-                "list_github",
-                "add_todo",
-                "list_todos",
-                "mark_todo_done",
-                "remove_todo",
-            ]
+            handle(line, false),
+            Reply::Send(
+                json!({ "jsonrpc": "2.0", "id": 7, "error": { "code": -32602, "message": "Unknown tool: remember" } })
+            )
+        );
+        assert!(
+            matches!(
+                handle(line, true),
+                Reply::Call { call: AppToolCall::Remember(note), .. } if note.line == "Released"
+            ),
+            "offered"
         );
     }
 
@@ -223,7 +255,7 @@ mod tests {
             r#"{"jsonrpc":"2.0","id":9,"result":{}}"#,
             "  \r\n",
         ] {
-            assert_eq!(handle(line.as_bytes()), Reply::Nothing, "{line}");
+            assert_eq!(handle(line.as_bytes(), false), Reply::Nothing, "{line}");
         }
     }
 
@@ -231,7 +263,8 @@ mod tests {
     fn a_valid_call_goes_to_the_core() {
         assert_eq!(
             handle(
-                br#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"rename_flow","arguments":{"title":"New"}}}"#
+                br#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"rename_flow","arguments":{"title":"New"}}}"#,
+                false
             ),
             Reply::Call {
                 id: json!(5),

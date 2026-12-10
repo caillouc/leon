@@ -42,6 +42,8 @@ pub enum Shortcut {
     GoForward,
     /// Send the message written, from the message box.
     Send,
+    /// Send the answers written on an answer sheet (CONV-25).
+    SendAnswers,
     /// Stop the conversation shown while it runs.
     Stop,
     /// Add the comment written on a diff to the pending review.
@@ -80,8 +82,9 @@ pub enum Shortcut {
 
 impl Shortcut {
     /// Every action, in the order Settings lists them.
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::Send,
+        Self::SendAnswers,
         Self::Stop,
         Self::AddComment,
         Self::SendReview,
@@ -134,6 +137,7 @@ impl Shortcut {
             | Self::GoBack
             | Self::GoForward
             | Self::Send
+            | Self::SendAnswers
             | Self::Stop
             | Self::AddComment
             | Self::SendReview => None,
@@ -152,6 +156,7 @@ impl Shortcut {
             Self::GoBack => "go_back",
             Self::GoForward => "go_forward",
             Self::Send => "send",
+            Self::SendAnswers => "send_answers",
             Self::Stop => "stop",
             Self::AddComment => "add_comment",
             Self::SendReview => "send_review",
@@ -187,6 +192,7 @@ impl Shortcut {
             Self::GoBack => "Back",
             Self::GoForward => "Forward",
             Self::Send => "Send message",
+            Self::SendAnswers => "Send answers",
             Self::Stop => "Stop agent",
             Self::AddComment => "Add review comment",
             Self::SendReview => "Send review",
@@ -220,6 +226,7 @@ impl Shortcut {
             Self::GoBack => primary("cmd-[", "ctrl-["),
             Self::GoForward => primary("cmd-]", "ctrl-]"),
             Self::Send | Self::AddComment | Self::SendReview | Self::ClickUnderLeon => "enter",
+            Self::SendAnswers => primary("cmd-enter", "ctrl-enter"),
             Self::Stop | Self::GameQuit | Self::LeaveTextBox => "escape",
             Self::ToggleGame => primary("cmd-shift-g", "ctrl-shift-g"),
             Self::ToggleCompanion => primary("cmd-shift-l", "ctrl-shift-l"),
@@ -272,8 +279,15 @@ mod tests {
 
     #[test]
     fn each_action_reads_back_and_has_its_key() {
+        let mut labels = std::collections::HashSet::new();
         for action in Shortcut::ALL {
             assert_eq!(Shortcut::from_id(action.id()), Some(action));
+            assert_ne!(action.label().trim(), "");
+            assert!(
+                labels.insert(action.label()),
+                "duplicate label for {action:?}"
+            );
+            assert_ne!(action.default_key(), "", "{action:?}");
         }
         assert_eq!(Shortcut::from_id("quit"), None);
         let mut settings = Settings::default();

@@ -11,9 +11,9 @@ use crate::ports::ModelOption;
 use crate::repo::Internal;
 
 impl Core {
-    /// Asks each CLI, in the background, which models it offers.
-    pub(crate) fn ask_models(&self) {
-        for backend in BackendKind::ALL {
+    /// Asks `backends`, in the background, which models they offer.
+    pub(crate) fn ask_models(&self, backends: impl IntoIterator<Item = BackendKind>) {
+        for backend in backends {
             let backends = Arc::clone(&self.ports.backends);
             let tx = self.internal_tx.clone();
             crate::jobs::spawn(move || {

@@ -1,0 +1,12 @@
+Project workspace League | atlas | Match results API.
+Where things are:
+- Match lifecycle: services/match.go
+- Public API: api/openapi.yaml
+Contracts: api/openapi.yaml, events/
+Used by: hermes (worker/results.py)
+Build and test: make test (needs the local database)
+Guides here: AGENTS.md, docs/contracts.md
+Lessons for atlas:
+- Start the local database before the tests.
+All of it: /docs/league, its profile in projects/atlas.md.
+Note what you learn with Leon's `remember` tool, with its source: a correction or a rule that would have saved time, a choice the user made, a fact verified about a member, a feature across members, a record of what was done.

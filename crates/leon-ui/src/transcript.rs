@@ -12,6 +12,7 @@ use leon_core::TranscriptView;
 use leon_domain::{ConversationId, Entry, Shown, TimedEntry, fold_turns};
 
 use crate::markdown::markdown;
+use crate::name_pill::{self, Part, Speaker};
 use crate::theme;
 use crate::widgets::empty;
 use crate::workspace::Workspace;
@@ -43,13 +44,7 @@ impl Workspace {
         }
         let state = self.list_for(conversation, count, streaming);
         let view = cx.entity().downgrade();
-        let names: Arc<HashMap<ConversationId, String>> = Arc::new(
-            self.snapshot
-                .conversations
-                .values()
-                .map(|s| (s.conversation.id, s.name.clone()))
-                .collect(),
-        );
+        let names = Arc::new(self.speakers(conversation));
         let expanded = self.expanded.clone();
         let open_runs = self.open_runs.clone();
         // The tool calls of each answer, gathered at its top (CONV-20).
@@ -190,15 +185,15 @@ pub(crate) fn entry_view(
     timed: &TimedEntry,
     expanded: bool,
     view: &gpui::WeakEntity<Workspace>,
-    names: &HashMap<ConversationId, String>,
+    names: &HashMap<ConversationId, Speaker>,
 ) -> AnyElement {
     let id = |kind: &str| ElementId::Name(format!("{kind}-{}-{ix}", conversation.0).into());
-    // A message from another conversation, under who sent it.
-    let from_agent = |what: &str, from: &ConversationId, text: &str| {
-        let name = names
-            .get(from)
-            .cloned()
-            .unwrap_or_else(|| format!("conversation {}", from.0));
+    let said = |kind: &str, parts: &[Part]| {
+        name_pill::said(&format!("{kind}-{}-{ix}", conversation.0), parts, names)
+    };
+    // A message from another conversation, under who sent it: its name a
+    // pill, what runs it on hover.
+    let from_agent = |what: &'static str, from: &ConversationId, text: &str| {
         div()
             .my_1()
             .px_3()
@@ -209,10 +204,9 @@ pub(crate) fn entry_view(
             .border_color(theme::border())
             .bg(theme::surface())
             .child(
-                div()
+                said("from", &[Part::Words(what), Part::Name(*from)])
                     .text_size(crate::theme::rem(11.5))
-                    .text_color(theme::accent())
-                    .child(format!("{what} {name}")),
+                    .text_color(theme::fg_muted()),
             )
             .child(long_text(
                 conversation,
@@ -288,31 +282,29 @@ pub(crate) fn entry_view(
         }
         Entry::FromAgent { from, text, answer } => from_agent(
             if *answer {
-                "Answer from"
+                "Answer from "
             } else {
-                "Message from"
+                "Message from "
             },
             from,
             text,
         ),
         // Started for the user: its answers go to them (FLOW-1).
-        Entry::ForYou { from, text } => from_agent("For you, from", from, text),
+        Entry::ForYou { from, text } => from_agent("For you, from ", from, text),
         Entry::Agent { text } => div()
             .my_1()
-            .child(markdown(id("agent"), text))
+            .child(crate::answer_items::agent_answer(
+                &id("agent"),
+                conversation,
+                text,
+                view,
+            ))
             .into_any_element(),
         Entry::Tool { .. } => {
             crate::tool_rows::tool_row((conversation, ix), &timed.entry, expanded, view)
         }
-        // In the turn's flow, where a tool's name starts (after its chevron
-        // 12 and the gap 8): an answer sits under the tool it allowed.
-        Entry::Notice { text } => div()
-            .my_1()
-            .pl(crate::theme::rem(20.))
-            .text_size(crate::theme::rem(12.))
-            .text_color(theme::fg_faint())
-            .child(text.clone())
-            .into_any_element(),
+        Entry::Notice { text } => notice(text.clone()),
+        Entry::Stopped { working } => notice(said("stopped", &name_pill::stopped_note(working))),
         Entry::Error { text } => div()
             .my_1()
             .px_3()
@@ -334,6 +326,18 @@ pub(crate) fn entry_view(
                 .into_any_element()
         }
     }
+}
+
+/// A note from Leon, in the turn's flow, where a tool's name starts (after
+/// its chevron 12 and the gap 8): an answer sits under the tool it allowed.
+fn notice(content: impl IntoElement) -> AnyElement {
+    div()
+        .my_1()
+        .pl(crate::theme::rem(20.))
+        .text_size(crate::theme::rem(12.))
+        .text_color(theme::fg_faint())
+        .child(content)
+        .into_any_element()
 }
 
 /// A message longer than [`FOLD_LINES`] lines or [`FOLD_CHARS`] characters
@@ -406,7 +410,7 @@ fn thousands(n: u64) -> String {
 mod tests {
     use leon_domain::{ConversationId, Entry, TimedEntry};
 
-    use super::last_mine;
+    use super::{last_mine, usage_text};
 
     /// An unread conversation opens at the user's last message, also when
     /// another agent wrote after it (CONV-15).
@@ -436,6 +440,39 @@ mod tests {
         ];
         for (entries, expected) in cases {
             assert_eq!(last_mine(&entries), expected);
+        }
+    }
+
+    #[test]
+    fn usage_is_compact_and_keeps_optional_cost() {
+        let cases = [
+            (
+                leon_domain::Usage {
+                    input_tokens: 0,
+                    output_tokens: 999,
+                    cost_usd: None,
+                },
+                "0 in · 999 out",
+            ),
+            (
+                leon_domain::Usage {
+                    input_tokens: 1_000,
+                    output_tokens: 15_968,
+                    cost_usd: Some(0.42),
+                },
+                "1.0k in · 16.0k out · $0.42",
+            ),
+            (
+                leon_domain::Usage {
+                    input_tokens: 1_000_000,
+                    output_tokens: 2_500_000,
+                    cost_usd: Some(12.0),
+                },
+                "1.0M in · 2.5M out · $12.00",
+            ),
+        ];
+        for (usage, expected) in cases {
+            assert_eq!(usage_text(usage), expected);
         }
     }
 }

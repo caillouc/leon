@@ -1,0 +1,29 @@
+{
+  "data": {
+    "project": {
+      "issue": {
+        "iid": "6",
+        "title": "Issue 6",
+        "webUrl": "https://gitlab.example.com/acme/repo-7/-/work_items/6",
+        "state": "opened",
+        "updatedAt": "2026-03-01T09:30:00Z",
+        "description": null,
+        "labels": {
+          "nodes": [
+            {
+              "title": "ready",
+              "color": "#5cb85c"
+            }
+          ]
+        },
+        "milestone": null,
+        "assignees": {
+          "nodes": []
+        },
+        "notes": {
+          "nodes": []
+        }
+      }
+    }
+  }
+}

@@ -9,6 +9,7 @@ use leon_core::{Acting, Intent};
 use leon_domain::{Check, CheckState, Comment, GhRef, PrState, PullRequest};
 
 use crate::github::pr_glyph;
+use crate::host_words::Offer;
 use crate::icons::{Icon, icon};
 use crate::left::since;
 use crate::pr_view::{check_color, labels, pr_state};
@@ -126,7 +127,7 @@ pub(crate) fn pr_header(pr: &PullRequest) -> Div {
                 .child(
                     div()
                         .text_color(theme::fg_faint())
-                        .child(format!("#{}", pr.number)),
+                        .child(pr.item().number_text()),
                 ),
         )
         .child(
@@ -156,7 +157,11 @@ pub(crate) fn pr_header(pr: &PullRequest) -> Div {
                         .child(verb)
                         .child(branch(&pr.base))
                         .child("from")
-                        .child(branch(&pr.branch)),
+                        .child(branch(&pr.branch))
+                        // Who approved it (GL-2); GitHub's are not read.
+                        .when(!pr.approved_by.is_empty(), |d| {
+                            d.child(format!("· approved by {}", pr.approved_by.join(", ")))
+                        }),
                 )
                 .when(!pr.labels.is_empty(), |d| {
                     d.child(
@@ -182,7 +187,7 @@ pub(crate) fn checks_card(pr: &PullRequest) -> AnyElement {
         return div()
             .text_size(crate::theme::rem(12.5))
             .text_color(theme::fg_faint())
-            .child("No checks on this pull request.")
+            .child(format!("No checks on this {}.", pr.item().host().request()))
             .into_any_element();
     };
     let title = match state {
@@ -202,7 +207,7 @@ pub(crate) fn checks_card(pr: &PullRequest) -> AnyElement {
     .map(|(n, word)| format!("{n} {word}"))
     .collect();
     let detail = if pr.checks.is_empty() {
-        "As GitHub sums them up".to_owned()
+        format!("As {} sums them up", pr.item().host().name())
     } else {
         format!(
             "{} {}",
@@ -332,7 +337,7 @@ pub(crate) fn check_row(ix: usize, check: &Check) -> Div {
                 .on_click(move |_, _, cx| {
                     // Not the card around it, which opens the drawer.
                     cx.stop_propagation();
-                    cx.open_url(&url);
+                    crate::links::open_web(&url, cx);
                 })
         });
     div()
@@ -368,9 +373,10 @@ pub(crate) fn check_glyph(state: CheckState) -> Icon {
 }
 
 impl Workspace {
-    /// What can be done with a pull request from Leon: a Copilot review,
-    /// ready or draft. Shown next to "Open on GitHub"; a click shows the
-    /// action under way at once, its notice says how it went.
+    /// What can be done with a request from Leon: its host's own action (a
+    /// Copilot review on GitHub, an approval on GitLab), ready or draft.
+    /// Shown next to "Open on …"; a click shows the action under way at
+    /// once, its notice says how it went.
     pub(crate) fn pr_actions(&self, pr: &PullRequest, cx: &mut Context<Self>) -> Vec<AnyElement> {
         if !matches!(pr.state, PrState::Open | PrState::Draft) {
             return Vec::new();
@@ -405,12 +411,27 @@ impl Workspace {
             )
         }
         .when(drafting, |b| b.opacity(0.6));
+        let offers = crate::host_words::offers(item.host())
+            .into_iter()
+            .map(|offer| match offer {
+                Offer::CopilotReview => self.copilot_button(pr, &item, cx),
+                Offer::Approve => self.approve_button(&item, cx),
+            });
+        offers.chain([draft.into_any_element()]).collect()
+    }
+
+    /// "Request Copilot review" (GH-5).
+    fn copilot_button(&self, pr: &PullRequest, item: &GhRef, cx: &mut Context<Self>) -> AnyElement {
         let asked = pr
             .reviewers
             .iter()
             .any(|r| r.to_lowercase().contains("copilot"));
-        let asking = acting.contains(&Acting::CopilotReview(item.clone()));
-        let copilot = button(
+        let asking = self
+            .snapshot
+            .acting
+            .contains(&Acting::CopilotReview(item.clone()));
+        let item = item.clone();
+        button(
             "copilot-review",
             match (asking, asked) {
                 (true, _) => "Requesting a review…",
@@ -423,16 +444,42 @@ impl Workspace {
                 }
             }),
         )
-        .when(asked || asking, |b| b.opacity(0.6));
-        vec![copilot.into_any_element(), draft.into_any_element()]
+        .when(asked || asking, |b| b.opacity(0.6))
+        .into_any_element()
     }
 
-    /// Sends a GitHub action, unless the same one is under way: a second
-    /// click does nothing (GH-5..8).
+    /// "Approve" a merge request (GL-2); who approved shows in its header.
+    fn approve_button(&self, item: &GhRef, cx: &mut Context<Self>) -> AnyElement {
+        let approving = self
+            .snapshot
+            .acting
+            .contains(&Acting::Approve(item.clone()));
+        let approved = self.snapshot.approved.contains(item);
+        let item = item.clone();
+        button(
+            "mr-approve",
+            match (approving, approved) {
+                (true, _) => "Approving…",
+                (false, true) => "Approved",
+                (false, false) => "Approve",
+            },
+            cx.listener(move |this, _, _, _| {
+                if !approved {
+                    this.act(Intent::Approve(item.clone()));
+                }
+            }),
+        )
+        .when(approving || approved, |b| b.opacity(0.6))
+        .into_any_element()
+    }
+
+    /// Sends an action on a host, unless the same one is under way: a
+    /// second click does nothing (GH-5..8, GL-2).
     pub(crate) fn act(&self, intent: Intent) {
         let under_way = match &intent {
             Intent::SetDraft(item, _) => Some(Acting::Draft(item.clone())),
             Intent::RequestCopilotReview(item) => Some(Acting::CopilotReview(item.clone())),
+            Intent::Approve(item) => Some(Acting::Approve(item.clone())),
             Intent::Comment(item, _) => Some(Acting::Comment(item.clone())),
             Intent::ReplyToThread { thread, .. } => Some(Acting::Reply(thread.clone())),
             Intent::ResolveThread { thread, .. } => Some(Acting::Resolve(thread.clone())),
@@ -608,7 +655,7 @@ impl Workspace {
             .child(self.comment_card(
                 &format!("{id}-body"),
                 &pr.author,
-                "opened this pull request",
+                &format!("opened this {}", item.host().request()),
                 &pr.body,
                 cx,
             ))
@@ -627,5 +674,52 @@ impl Workspace {
                 }),
             )
             .child(self.comment_box(item, input, cx))
+    }
+}
+
+#[cfg(all(test, feature = "preview"))]
+mod tests {
+    use std::collections::HashSet;
+    use std::sync::Arc;
+
+    use gpui::TestAppContext;
+    use leon_core::{Acting, Intent};
+    use leon_domain::{FlowId, GhRef};
+
+    use crate::workspace_tests;
+
+    #[gpui::test]
+    fn a_github_action_is_not_sent_again_while_it_is_under_way(cx: &mut TestAppContext) {
+        let item = GhRef::pull_request("acme/api", 12);
+        let thread = "thread-1".to_owned();
+        let mut snapshot = workspace_tests::one_flow();
+        snapshot.acting = Arc::new(HashSet::from([
+            Acting::Draft(item.clone()),
+            Acting::CopilotReview(item.clone()),
+            Acting::Comment(item.clone()),
+            Acting::Reply(thread.clone()),
+            Acting::Resolve(thread.clone()),
+        ]));
+        let (view, mut core, cx) = workspace_tests::workspace(cx, snapshot);
+        cx.update(|_, cx| {
+            view.update(cx, |w, _| {
+                w.act(Intent::SetDraft(item.clone(), true));
+                w.act(Intent::RequestCopilotReview(item.clone()));
+                w.act(Intent::Comment(item.clone(), "hello".into()));
+                w.act(Intent::ReplyToThread {
+                    pr: item.clone(),
+                    thread: thread.clone(),
+                    body: "answer".into(),
+                    resolve: false,
+                });
+                w.act(Intent::ResolveThread { pr: item, thread });
+                w.act(Intent::View(Some(FlowId(1))));
+            });
+        });
+        assert_eq!(
+            core.intents.try_recv().unwrap().1,
+            Intent::View(Some(FlowId(1)))
+        );
+        assert!(core.intents.try_recv().is_err());
     }
 }

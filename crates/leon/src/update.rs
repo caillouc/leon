@@ -107,22 +107,23 @@ impl Updater for SelfUpdate {
     }
 
     fn relaunch(&self) -> Result<(), PortError> {
-        use std::os::unix::process::CommandExt as _;
         let bundle = self
             .bundle
             .as_deref()
             .ok_or_else(|| fail("Leon does not run from its app bundle"))?;
         // Waits for this Leon to end, then opens the bundle: one Leon at a
         // time holds the agents' socket.
-        Command::new("/bin/sh")
+        let mut command = Command::new("/bin/sh");
+        command
             .arg("-c")
             .arg(r#"while kill -0 "$0" 2>/dev/null; do sleep 0.2; done; exec /usr/bin/open "$1""#)
             .arg(std::process::id().to_string())
             .arg(bundle)
-            .process_group(0)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::null());
+        leon_core::programs::detach(&mut command);
+        command
             .spawn()
             .map(drop)
             .map_err(|e| PortError::new("restarting Leon", e))
@@ -252,9 +253,44 @@ fn output<'a>(
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsStr;
     use std::path::{Path, PathBuf};
 
-    use super::{bundle_of, releases_repo, team_in};
+    use super::{Release, SelfUpdate, Updater, bundle_of, releases_repo, team_in};
+
+    #[test]
+    fn retrying_a_download_clears_only_the_previous_update() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state.db");
+        std::fs::write(&state, "keep").unwrap();
+        let updater = SelfUpdate::new(&dir.path().join("leon"), dir.path());
+        let downloads = updater.downloads().unwrap();
+        let partial = downloads.join("partial.dmg");
+        std::fs::write(&partial, "incomplete").unwrap();
+        assert_eq!(updater.downloads().unwrap(), downloads);
+        assert!(downloads.is_dir());
+        assert!(!partial.exists());
+        assert_eq!(std::fs::read_to_string(state).unwrap(), "keep");
+    }
+
+    #[test]
+    fn an_update_requires_both_an_app_bundle_and_a_checksum() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut updater = SelfUpdate::new(&dir.path().join("leon"), dir.path());
+        let image = dir.path().join("Leon.dmg");
+        let release = Release {
+            version: "1.0.0".into(),
+            page: String::new(),
+            dmg: Some("Leon.dmg".into()),
+            sha256: None,
+        };
+        assert!(!updater.can_install());
+        let error = updater.install(&image, &release).unwrap_err();
+        assert!(error.message.contains("app bundle"));
+        updater.bundle = Some(dir.path().join("Leon.app"));
+        let error = updater.install(&image, &release).unwrap_err();
+        assert!(error.message.contains("checksum"));
+    }
 
     #[test]
     fn releases_come_from_leons_repository() {
@@ -286,6 +322,90 @@ mod tests {
         assert_eq!(team_in(signed).as_deref(), Some("ABCDE12345"));
         assert_eq!(team_in("TeamIdentifier=not set\n"), None);
         assert_eq!(team_in("code object is not signed at all"), None);
+    }
+
+    #[test]
+    fn a_non_bundle_cannot_install_or_relaunch() {
+        let dir = tempfile::tempdir().unwrap();
+        let updater = SelfUpdate::new(&dir.path().join("leon"), dir.path());
+        let release = Release {
+            version: "1.0.0".into(),
+            page: String::new(),
+            dmg: None,
+            sha256: Some("deadbeef".into()),
+        };
+        assert!(!updater.can_install());
+        assert!(
+            updater
+                .relaunch()
+                .unwrap_err()
+                .message
+                .contains("app bundle")
+        );
+        assert!(
+            updater
+                .install(&dir.path().join("Leon.dmg"), &release)
+                .unwrap_err()
+                .message
+                .contains("app bundle")
+        );
+    }
+
+    #[test]
+    fn download_directory_can_be_created_after_a_file_is_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut updater = SelfUpdate::new(&dir.path().join("leon"), dir.path());
+        updater.downloads = dir.path().join("updates");
+        std::fs::write(&updater.downloads, "old path").unwrap();
+        let downloads = updater.downloads().unwrap();
+        assert_eq!(downloads, updater.downloads);
+        assert!(downloads.is_dir());
+    }
+
+    #[test]
+    fn command_helpers_return_stdout_and_report_failures() {
+        #[cfg(unix)]
+        let (program, success, failure) = (
+            "/bin/sh",
+            [OsStr::new("-c"), OsStr::new("printf output")],
+            [OsStr::new("-c"), OsStr::new("printf error >&2; exit 7")],
+        );
+        #[cfg(windows)]
+        let (program, success, failure) = (
+            "cmd.exe",
+            [OsStr::new("/C"), OsStr::new("echo output")],
+            [OsStr::new("/C"), OsStr::new("echo error 1>&2 && exit /B 7")],
+        );
+        assert_eq!(super::run(program, success).unwrap().trim(), "output");
+        let error = super::run(program, failure).unwrap_err();
+        assert!(error.message.contains(program));
+        assert!(error.message.contains("error"));
+    }
+
+    #[test]
+    fn missing_command_is_reported() {
+        let error = super::output("a-command-that-does-not-exist-for-leon-tests", []).unwrap_err();
+        assert!(
+            error
+                .message
+                .contains("a-command-that-does-not-exist-for-leon-tests")
+        );
+    }
+
+    #[test]
+    fn remove_accepts_missing_paths_and_files_and_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing");
+        super::remove(&missing).unwrap();
+        let file = dir.path().join("file");
+        std::fs::write(&file, "x").unwrap();
+        super::remove(&file).unwrap();
+        assert!(!file.exists());
+        let folder = dir.path().join("folder");
+        std::fs::create_dir_all(folder.join("nested")).unwrap();
+        std::fs::write(folder.join("nested/file"), "x").unwrap();
+        super::remove(&folder).unwrap();
+        assert!(!folder.exists());
     }
 
     /// The whole update, for real, into a temporary copy of Leon: the

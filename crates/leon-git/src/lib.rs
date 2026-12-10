@@ -8,6 +8,7 @@
 //! is a fetch, to a remote-tracking branch only. Nor prompt for credentials,
 //! nor depend on another adapter.
 
+mod changed;
 mod run;
 mod status;
 mod untracked;
@@ -65,7 +66,11 @@ const DIFF_ARGS: [&str; 8] = [
 impl Git for GitCli {
     fn doctor(&self) -> leon_domain::DoctorSection {
         use leon_domain::{DoctorCheck, Health};
-        let check = match git_line((self.path)(), &std::env::temp_dir(), &["--version"]) {
+        let check = match git_line(
+            (self.path)().as_deref(),
+            &std::env::temp_dir(),
+            &["--version"],
+        ) {
             Ok(version) => DoctorCheck::new(Health::Ok, "Installed", version),
             Err(error) if error.starts_with(run::NOT_STARTED) => {
                 DoctorCheck::new(Health::Problem, "Not installed", "Leon needs git")
@@ -80,7 +85,12 @@ impl Git for GitCli {
     }
 
     fn branch(&self, dir: &Path) -> Option<String> {
-        let name = git_line((self.path)(), dir, &["rev-parse", "--abbrev-ref", "HEAD"]).ok()?;
+        let name = git_line(
+            (self.path)().as_deref(),
+            dir,
+            &["rev-parse", "--abbrev-ref", "HEAD"],
+        )
+        .ok()?;
         (!name.is_empty() && name != "HEAD").then_some(name)
     }
 
@@ -92,19 +102,25 @@ impl Git for GitCli {
             "--git-dir",
             "--git-common-dir",
         ];
-        git_line((self.path)(), dir, &args).is_ok_and(|out| {
+        git_line((self.path)().as_deref(), dir, &args).is_ok_and(|out| {
             let mut lines = out.lines();
             matches!((lines.next(), lines.next()), (Some(own), Some(shared)) if own == shared)
         })
     }
 
-    fn github_repo(&self, dir: &Path) -> Option<String> {
-        let url = git_line((self.path)(), dir, &["remote", "get-url", "origin"]).ok()?;
-        github_repo_of(&url)
+    fn origin(&self, dir: &Path) -> Option<String> {
+        let url = git_line(
+            (self.path)().as_deref(),
+            dir,
+            &["remote", "get-url", "origin"],
+        )
+        .ok()?;
+        (!url.is_empty()).then_some(url)
     }
 
     fn default_base(&self, dir: &Path) -> Option<String> {
         let path = (self.path)();
+        let path = path.as_deref();
         let remote_head = ["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"];
         if let Ok(base) = git_line(path, dir, &remote_head)
             && !base.is_empty()
@@ -119,16 +135,46 @@ impl Git for GitCli {
 
     fn working_tree(&self, path: &Path) -> Option<PathBuf> {
         let dir = path.ancestors().find(|p| p.is_dir())?;
-        let root = git_line((self.path)(), dir, &["rev-parse", "--show-toplevel"]).ok()?;
+        let root = git_line(
+            (self.path)().as_deref(),
+            dir,
+            &["rev-parse", "--show-toplevel"],
+        )
+        .ok()?;
         (!root.is_empty()).then(|| PathBuf::from(root))
     }
 
+    fn commits_since(&self, dir: &Path, day: leon_domain::Day) -> Option<u32> {
+        // A day alone would be read at the current time of day.
+        let since = format!("--since={day}T23:59:59");
+        let args = ["rev-list", "--count", &since, "HEAD", "--", "."];
+        git_line((self.path)().as_deref(), dir, &args)
+            .ok()?
+            .parse()
+            .ok()
+    }
+
+    fn folder_in_tree(&self, dir: &Path) -> Option<String> {
+        let prefix = git_line(
+            (self.path)().as_deref(),
+            dir,
+            &["rev-parse", "--show-prefix"],
+        )
+        .ok()?;
+        let folder = prefix.trim_end_matches('/');
+        (!folder.is_empty()).then(|| folder.to_owned())
+    }
+
+    fn changed_during(&self, dir: &Path, during: (i64, Option<i64>)) -> Option<(u32, bool)> {
+        changed::changed_during((self.path)().as_deref(), dir, during)
+    }
+
     fn changes(&self, dir: &Path) -> Result<Vec<FileDiff>, PortError> {
-        changes((self.path)(), dir).map_err(|e| PortError::new("reading git changes", e))
+        changes((self.path)().as_deref(), dir).map_err(|e| PortError::new("reading git changes", e))
     }
 
     fn branch_diff(&self, dir: &Path, base: &str) -> Result<Vec<FileDiff>, PortError> {
-        branch_diff((self.path)(), dir, base)
+        branch_diff((self.path)().as_deref(), dir, base)
             .map_err(|e| PortError::new("reading the branch diff", e))
     }
 
@@ -144,23 +190,10 @@ impl Git for GitCli {
             "origin",
             branch,
         ];
-        git((self.path)(), dir, &args)
+        git((self.path)().as_deref(), dir, &args)
             .map(drop)
             .map_err(|e| PortError::new("fetching the base branch", format!("{branch}: {e}")))
     }
-}
-
-/// `owner/name` from a GitHub remote URL: `git@github.com:o/n.git`,
-/// `https://github.com/o/n(.git)`, `ssh://git@github.com/o/n.git`.
-fn github_repo_of(url: &str) -> Option<String> {
-    let rest = url
-        .trim()
-        .strip_prefix("git@github.com:")
-        .or_else(|| url.trim().split_once("github.com/").map(|(_, r)| r))?;
-    let repo = rest.trim_end_matches('/').trim_end_matches(".git");
-    let (owner, name) = repo.split_once('/')?;
-    (!owner.is_empty() && !name.is_empty() && !name.contains('/'))
-        .then(|| format!("{owner}/{name}"))
 }
 
 /// Working tree against `HEAD` (staged and unstaged), plus untracked files
@@ -216,29 +249,201 @@ fn diff(path: Option<&OsString>, dir: &Path, revs: &[&str]) -> Result<Vec<FileDi
 }
 
 #[cfg(test)]
-mod remote_tests {
-    use super::github_repo_of;
+mod commits_tests {
+    use std::path::Path;
+    use std::process::Command;
 
-    #[test]
-    fn github_remotes_give_owner_and_name() {
-        let cases = [
-            ("git@github.com:acme/api.git", Some("acme/api")),
-            ("https://github.com/acme/api.git", Some("acme/api")),
-            ("https://github.com/acme/api", Some("acme/api")),
-            ("ssh://git@github.com/acme/api.git\n", Some("acme/api")),
-            ("https://gitlab.com/acme/api.git", None),
-            ("https://github.com/acme", None),
-        ];
-        for (url, expected) in cases {
-            assert_eq!(github_repo_of(url).as_deref(), expected, "{url}");
+    use leon_core::ports::Git;
+    use leon_domain::Day;
+
+    use super::GitCli;
+
+    /// Commits `file` in `repo`, dated `date` (committer's local time).
+    fn commit(repo: &Path, file: &str, date: &str) {
+        let path = repo.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, date).unwrap();
+        for args in [
+            vec!["add", "--all"],
+            vec![
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.com",
+                "commit",
+                "--quiet",
+                "--message",
+                date,
+            ],
+        ] {
+            let ok = Command::new("git")
+                .args(&args)
+                .current_dir(repo)
+                .env("GIT_COMMITTER_DATE", date)
+                .env("GIT_AUTHOR_DATE", date)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "git {args:?}");
         }
+    }
+
+    /// Counted from the end of the profile's day, in the member's folder
+    /// only (git 2.55, run 2026-12-05).
+    #[test]
+    fn commits_since_a_day_count_in_the_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        assert!(
+            Command::new("git")
+                .args(["init", "--quiet"])
+                .current_dir(repo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let git = GitCli::default();
+        let day = Day::parse("2026-12-04").unwrap();
+        assert_eq!(git.commits_since(repo, day), None, "no commit yet");
+        commit(repo, "worker/a", "2026-12-03T10:00:00");
+        commit(repo, "worker/a", "2026-12-04T18:00:00");
+        commit(repo, "worker/a", "2026-12-05T08:00:00");
+        commit(repo, "api/b", "2026-12-06T08:00:00");
+        assert_eq!(git.commits_since(&repo.join("worker"), day), Some(1));
+        assert_eq!(git.commits_since(repo, day), Some(2));
+        let outside = tempfile::tempdir().unwrap();
+        assert_eq!(git.commits_since(outside.path(), day), None);
+    }
+
+    /// A folder's place in its working tree as git names it, also when it
+    /// is reached through a link (git 2.55, run 2026-12-05).
+    #[test]
+    fn a_folder_in_its_working_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("hermes");
+        std::fs::create_dir_all(repo.join("services/worker")).unwrap();
+        assert!(
+            Command::new("git")
+                .args(["init", "--quiet"])
+                .current_dir(&repo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let git = GitCli::default();
+        assert_eq!(git.folder_in_tree(&repo), None);
+        let worker = repo.join("services/worker");
+        assert_eq!(
+            git.folder_in_tree(&worker).as_deref(),
+            Some("services/worker")
+        );
+        let outside = tempfile::tempdir().unwrap();
+        assert_eq!(git.folder_in_tree(outside.path()), None);
+        // Through a link to the repository, where git's own path differs.
+        let linked = dir.path().join("linked");
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(&repo, &linked);
+        #[cfg(windows)]
+        let made = std::os::windows::fs::symlink_dir(&repo, &linked);
+        if made.is_ok() {
+            let through = linked.join("services/worker");
+            assert_eq!(
+                git.folder_in_tree(&through).as_deref(),
+                Some("services/worker")
+            );
+        }
+    }
+
+    /// Only what happened while the flow ran: a commit before it or after
+    /// it does not count, nor a file left uncommitted from before it or
+    /// modified after it ended; a file modified during it does, and one
+    /// modified now while it still runs (git 2.55, run 2026-12-05).
+    #[test]
+    fn changed_during_the_flow_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        assert!(
+            Command::new("git")
+                .args(["init", "--quiet"])
+                .current_dir(repo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let git = GitCli::default();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let now = i64::try_from(now).unwrap();
+        let hour = 3600;
+        // The flow ran from three hours ago to one hour ago.
+        let during = ((now - 3 * hour) * 1000, Some((now - hour) * 1000));
+        assert_eq!(
+            git.changed_during(repo, during),
+            Some((0, false)),
+            "no commit yet"
+        );
+        let at = |secs: i64| format!("{secs} +0000");
+        // In date order, as history goes: git stops at the first commit
+        // older than the start.
+        commit(repo, "worker/before", &at(now - 5 * hour));
+        commit(repo, "api/before", &at(now - 4 * hour));
+        commit(repo, "api/during", &at(now - 2 * hour));
+        commit(repo, "api/after", &at(now - hour / 2));
+        assert_eq!(
+            git.changed_during(&repo.join("api"), during),
+            Some((1, false))
+        );
+        assert_eq!(
+            git.changed_during(&repo.join("worker"), during),
+            Some((0, false))
+        );
+        let modified = |file: &std::path::Path, secs: i64| {
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs.cast_unsigned());
+            std::fs::File::options()
+                .write(true)
+                .open(file)
+                .unwrap()
+                .set_modified(at)
+                .unwrap();
+        };
+        // Left uncommitted from before the flow.
+        let old = repo.join("worker/old");
+        std::fs::write(&old, "x").unwrap();
+        modified(&old, now - 5 * hour);
+        assert_eq!(
+            git.changed_during(&repo.join("worker"), during),
+            Some((0, false))
+        );
+        // Modified now: after the flow ended, or while it still runs.
+        let new = repo.join("worker/new");
+        std::fs::write(&new, "x").unwrap();
+        assert_eq!(
+            git.changed_during(&repo.join("worker"), during),
+            Some((0, false))
+        );
+        assert_eq!(
+            git.changed_during(&repo.join("worker"), (during.0, None)),
+            Some((0, true))
+        );
+        // Modified while the flow ran.
+        modified(&new, now - 2 * hour);
+        assert_eq!(
+            git.changed_during(&repo.join("worker"), during),
+            Some((0, true))
+        );
+        let outside = tempfile::tempdir().unwrap();
+        assert_eq!(git.changed_during(outside.path(), during), None);
     }
 }
 
-#[cfg(test)]
+// Windows starts a program found on Leon's own `PATH` too, whatever `PATH`
+// the child gets: git cannot be hidden this way there.
+#[cfg(all(test, unix))]
 mod doctor_tests {
     use std::ffi::OsString;
-    use std::sync::OnceLock;
+    use std::sync::Arc;
 
     use leon_core::ports::Git;
     use leon_domain::Health;
@@ -249,9 +454,8 @@ mod doctor_tests {
     #[test]
     fn without_git_doctor_says_leon_needs_it() {
         #[allow(clippy::unnecessary_wraps, reason = "a `SearchPath`")]
-        fn nowhere() -> Option<&'static OsString> {
-            static EMPTY: OnceLock<OsString> = OnceLock::new();
-            Some(EMPTY.get_or_init(|| OsString::from("/nonexistent-leon-test")))
+        fn nowhere() -> Option<Arc<OsString>> {
+            Some(Arc::new(OsString::from("/nonexistent-leon-test")))
         }
         let section = GitCli::new(nowhere).doctor();
         assert_eq!(section.health(), Health::Problem);

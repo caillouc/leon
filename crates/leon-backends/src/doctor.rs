@@ -8,10 +8,10 @@
 use std::ffi::OsString;
 use std::time::Duration;
 
-use leon_domain::{BackendKind, DoctorCheck, DoctorSection, Health, version_check};
+use leon_domain::{BackendKind, DoctorCheck, DoctorSection, Health, version_check, version_word};
 use serde_json::Value;
 
-use crate::process::{Output, RunError, program, run, strings};
+use crate::process::{NPM_CMD, NPM_CMD_FIX, Output, RunError, program, run, strings};
 
 const TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -45,7 +45,47 @@ pub(crate) fn require_one(sections: &mut [DoctorSection]) {
 
 pub(crate) fn section(path: Option<&OsString>, backend: BackendKind) -> DoctorSection {
     let program = program(backend);
-    section_with(backend, |args| run(path, program, &strings(args), TIMEOUT))
+    let mut section = section_with(backend, |args| run(path, program, &strings(args), TIMEOUT));
+    // Claude Code is started with multi-line instructions, which Windows
+    // cannot pass to npm's `.cmd`.
+    if cfg!(windows)
+        && backend == BackendKind::ClaudeCode
+        && leon_core::programs::resolve(path, program)
+            .is_some_and(|found| leon_core::programs::is_batch(&found))
+    {
+        let check = DoctorCheck::new(Health::Warning, INSTALLED, NPM_CMD).fix(NPM_CMD_FIX);
+        section.checks.insert(1.min(section.checks.len()), check);
+    }
+    section
+}
+
+/// The version of `backend` installed ("0.174.0", "0.175.0-alpha.1");
+/// `None` when it is not found; an error when it is but its `--version`
+/// failed, timed out or told no version (DOCTOR-4).
+pub(crate) fn version(
+    path: Option<&OsString>,
+    backend: BackendKind,
+) -> Result<Option<String>, String> {
+    let program = program(backend);
+    version_with(program, |args| run(path, program, &strings(args), TIMEOUT))
+}
+
+fn version_with(
+    program: &str,
+    run: impl Fn(&[&str]) -> Result<Output, RunError>,
+) -> Result<Option<String>, String> {
+    match run(&["--version"]) {
+        Err(RunError::NotFound) => Ok(None),
+        Err(error) => Err(format!("`{program} --version`: {error:?}")),
+        Ok(out) => version_word(first_line(&out))
+            .map(|version| Some(version.to_owned()))
+            .ok_or_else(|| format!("`{program} --version` told no version")),
+    }
+}
+
+/// The first line a command printed, trimmed.
+fn first_line(out: &Output) -> &str {
+    out.stdout.lines().next().unwrap_or_default().trim()
 }
 
 /// `backend`'s section, each command run by `run`.
@@ -64,8 +104,9 @@ fn section_with(
                     NOT_INSTALLED,
                     "optional: Leon needs one coding CLI, any",
                 )
+                // The alternative to "Install with Leon" (DOCTOR-4).
                 .fix(format!(
-                    "To use it, install {name} so that `{program}` is on your PATH"
+                    "Or install it yourself so that `{program}` is on your PATH"
                 )),
             );
             return DoctorSection {
@@ -79,14 +120,11 @@ fn section_with(
             format!("`{program} --version`: {error:?}"),
         )),
         Ok(out) => {
-            let found = out
-                .stdout
-                .lines()
-                .next()
-                .unwrap_or_default()
-                .trim()
-                .to_owned();
-            checks.push(version_check("Version", &found, checked_with(backend)));
+            checks.push(version_check(
+                "Version",
+                first_line(&out),
+                checked_with(backend),
+            ));
         }
     }
     checks.push(login(backend, &run));

@@ -20,7 +20,7 @@ impl Core {
                 gone.push((id, None));
                 continue;
             }
-            let Some(spec) = self.session_spec(id) else {
+            let Some((spec, _)) = self.session_spec(id) else {
                 continue;
             };
             let Some(attached) = backends.attach(spec) else {
@@ -43,6 +43,10 @@ impl Core {
             return;
         };
         s.status = Status::Running;
+        // Its settings may have changed in that turn before Leon quit, the
+        // change waiting for the turn's end: its CLI starts again on the
+        // saved ones then (CONV-5).
+        s.restart = true;
         s.reply_to = crate::agents::works_for(s);
         let Some(transcript) = s.transcript.as_mut() else {
             return;

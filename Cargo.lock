@@ -2569,8 +2569,6 @@ dependencies = [
 [[package]]
 name = "gpui-pre-macos"
 version = "0.3.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2549aa2c7e494f6ddf9338c2773756aab7dc1770b3c13cb7e017a48c9e240d70"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -3669,6 +3667,7 @@ version = "0.14.1"
 dependencies = [
  "anyhow",
  "dirs 7.0.0",
+ "embed-resource",
  "leon-app-tools",
  "leon-backends",
  "leon-catalog",
@@ -3677,6 +3676,7 @@ dependencies = [
  "leon-domain",
  "leon-git",
  "leon-github",
+ "leon-gitlab",
  "leon-store",
  "leon-ui",
  "tempfile",
@@ -3739,7 +3739,9 @@ dependencies = [
 name = "leon-core"
 version = "0.14.1"
 dependencies = [
+ "getrandom 0.3.4",
  "leon-domain",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -3765,6 +3767,16 @@ dependencies = [
 
 [[package]]
 name = "leon-github"
+version = "0.14.1"
+dependencies = [
+ "leon-core",
+ "leon-domain",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "leon-gitlab"
 version = "0.14.1"
 dependencies = [
  "leon-core",

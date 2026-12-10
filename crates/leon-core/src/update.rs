@@ -1,11 +1,12 @@
-//! Leon's own updates (DOCTOR-3, I26): GitHub is asked for its latest
-//! release when Doctor runs (at launch, on "Run again") and once a day; a
-//! newer one is downloaded, checked and put in place on the user's word, then
-//! Leon starts again on theirs.
+//! Updates (I26, I54). Leon's own (DOCTOR-3): GitHub is asked for its
+//! latest release when Doctor runs (at launch, on "Run again") and once a
+//! day; a newer one is downloaded, checked and put in place on the user's
+//! word, then Leon starts again on theirs. The coding CLIs' latest releases
+//! are asked at the same times (`cli_update`, DOCTOR-4).
 
 use std::sync::Arc;
 
-use leon_domain::{Release, Update, is_newer};
+use leon_domain::{BackendKind, Release, Update, is_newer};
 
 use crate::app::Core;
 use crate::repo::Internal;
@@ -14,17 +15,24 @@ use crate::repo::Internal;
 const EVERY_MS: i64 = 24 * 60 * 60 * 1000;
 
 impl Core {
-    /// Asks GitHub for Leon's latest release in the background: `now`, or
-    /// when the last ask is a day old.
+    /// Asks GitHub for Leon's and each installed CLI's latest release in
+    /// the background: `now`, or when the last ask is a day old.
     pub(crate) fn check_update(&mut self, now: bool) {
         let at = self.now_ms();
         let recent = self
             .update_checked
             .is_some_and(|last| at.saturating_sub(last) < EVERY_MS);
-        if (recent && !now) || self.updating() {
+        if recent && !now {
             return;
         }
         self.update_checked = Some(at);
+        self.cli_round += 1;
+        for backend in BackendKind::ALL {
+            self.check_cli(backend, self.cli_round);
+        }
+        if self.updating() {
+            return;
+        }
         let (github, updater) = (
             Arc::clone(&self.ports.github),
             Arc::clone(&self.ports.updater),

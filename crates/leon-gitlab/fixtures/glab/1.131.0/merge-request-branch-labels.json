@@ -1,0 +1,94 @@
+{
+  "data": {
+    "project": {
+      "repository": {
+        "rootRef": "main"
+      },
+      "mergeRequests": {
+        "nodes": [
+          {
+            "iid": "8",
+            "title": "Change 8",
+            "webUrl": "https://gitlab.example.com/acme-labs/repo-3/-/merge_requests/8",
+            "state": "opened",
+            "draft": false,
+            "conflicts": false,
+            "sourceBranch": "feature/change-3",
+            "targetBranch": "main",
+            "author": {
+              "username": "dev-b"
+            },
+            "labels": {
+              "nodes": [
+                {
+                  "title": "backend",
+                  "color": "#428bca"
+                }
+              ]
+            },
+            "headPipeline": null,
+            "approvedBy": {
+              "nodes": []
+            },
+            "reviewers": {
+              "nodes": []
+            },
+            "diffStatsSummary": {
+              "additions": 11,
+              "deletions": 9
+            },
+            "description": "What it changes, and why.",
+            "discussions": {
+              "nodes": [
+                {
+                  "id": "gid://gitlab/Discussion/0000000000000000000000000000000000000001",
+                  "resolvable": false,
+                  "resolved": false,
+                  "userPermissions": {
+                    "resolveNote": false
+                  },
+                  "notes": {
+                    "nodes": [
+                      {
+                        "body": "changed the description",
+                        "system": true,
+                        "author": {
+                          "username": "dev-b"
+                        },
+                        "createdAt": "2026-03-01T10:50:00Z",
+                        "position": null
+                      }
+                    ]
+                  },
+                  "truncatedDiffLines": null
+                },
+                {
+                  "id": "gid://gitlab/Discussion/0000000000000000000000000000000000000002",
+                  "resolvable": false,
+                  "resolved": false,
+                  "userPermissions": {
+                    "resolveNote": false
+                  },
+                  "notes": {
+                    "nodes": [
+                      {
+                        "body": "changed the description",
+                        "system": true,
+                        "author": {
+                          "username": "dev-b"
+                        },
+                        "createdAt": "2026-03-02T09:00:00Z",
+                        "position": null
+                      }
+                    ]
+                  },
+                  "truncatedDiffLines": null
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  }
+}

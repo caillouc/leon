@@ -9,8 +9,22 @@ use leon_domain::{ConversationId, ConversationSettings, FlowId, ProjectId};
 pub enum Intent {
     /// Register a folder as a project.
     AddProject(PathBuf),
+    /// Create a Project workspace in a folder, picked or created, and
+    /// register it as a project (PW-4).
+    CreateWorkspace(PathBuf),
+    /// Change the members of a Project workspace, or their folders here.
+    Member(ProjectId, MemberChange),
+    /// Start a Project workspace's baseline: a flow in its folder (PW-7,
+    /// PW-8).
+    Baseline(ProjectId, crate::Baseline),
     /// Remove a project from Leon with its flows; the folder stays.
     RemoveProject(ProjectId),
+    /// Put the stats of every flow of a project on the clipboard (USE-2).
+    CopyStats(ProjectId),
+    /// Read the figures of every flow of a project (USE-2), month by month
+    /// on its Project workspace's page, and how far each went in its
+    /// members (PW-12, PW-15).
+    ReadNumbers(ProjectId),
     /// Fold (`true`) or unfold a group — a GitHub list's group, Info's Now
     /// or Where — kept across restarts.
     FoldGroup(String, bool),
@@ -111,6 +125,16 @@ pub enum Intent {
         /// Chosen option or free text.
         answer: String,
     },
+    /// Send the answers given on the answer sheet as one message; the
+    /// questions answered leave it (CONV-25).
+    AnswerQuestions {
+        /// Conversation whose agent asked.
+        conversation: ConversationId,
+        /// The answers given.
+        answers: Vec<leon_domain::QuestionAnswer>,
+    },
+    /// Close the answer sheet: its questions no longer wait (CONV-25).
+    SkipQuestions(ConversationId),
     /// Change backend, model, effort or permission (CONV-5).
     ChangeSettings {
         /// Conversation to change.
@@ -142,6 +166,34 @@ pub enum Intent {
     /// Put a to-do back as it was before the user ticked or removed it: an
     /// undo (TODO-1).
     RestoreTodo(leon_domain::Todo),
+    /// Undo what a flow noted: its file or line is removed (PW-14).
+    UndoNoted(leon_domain::NotedId),
+    /// Save the user's text in place of what a flow noted (PW-14).
+    EditNoted(leon_domain::NotedId, String),
+    /// Read a file of what a Project workspace knows whole, for the item
+    /// dialog (PW-20).
+    OpenKnown(ProjectId, String),
+    /// Save `text` whole in a file of what a Project workspace knows, only
+    /// while it is still `opened` and Leon can read `text` (PW-20).
+    SaveKnown {
+        /// The Project workspace.
+        workspace: ProjectId,
+        /// The file, from its folder.
+        file: String,
+        /// Its text when the user opened it.
+        opened: String,
+        /// The user's text.
+        text: String,
+    },
+    /// Retire an item of a Project workspace, as listed: its status
+    /// becomes `retired` (PW-20).
+    RetireKnown(ProjectId, leon_domain::Item),
+    /// Delete a file of what a Project workspace knows, as listed: its
+    /// item, or the file Leon cannot read (PW-20).
+    DeleteKnown(
+        ProjectId,
+        Result<leon_domain::Item, leon_domain::Unreadable>,
+    ),
     /// Mark a file of a diff reviewed, or take its mark away (GIT-8).
     SetReviewed(leon_domain::Reviewed, bool),
     /// Change a to-do's when and what (TODO-1).
@@ -173,10 +225,36 @@ pub enum Intent {
     RefreshGit(FlowId),
     /// Re-read my issues and pull requests (GH-2, GH-3).
     RefreshGitHub,
+    /// Read again the repositories the user is a member of (HOST-2).
+    RefreshRepositories,
+    /// Log a host's CLI in to `server` with its own login in the browser
+    /// (I51), in place of one running.
+    LogIn {
+        /// The host whose CLI logs in.
+        host: leon_domain::Host,
+        /// As the user typed it.
+        server: String,
+    },
+    /// End the login running, or forget the one that failed.
+    CancelLogIn,
+    /// Read again who each host's CLI is logged in as (I51): a login made
+    /// in a terminal shows by itself.
+    ReadAccounts,
+    /// Add these repositories (as Leon writes them) as projects, each
+    /// cloned first into `parent` when it is not there yet (HOST-2,
+    /// HOST-3).
+    AddRepositories {
+        /// The repositories picked.
+        repos: Vec<String>,
+        /// The folder to clone into.
+        parent: std::path::PathBuf,
+    },
     /// Run the doctor's checks again, and look for a newer Leon (DOCTOR-3).
     RunDoctor,
     /// Download, check and put in place the newer Leon found (DOCTOR-3).
     InstallUpdate,
+    /// Install, update or manage a coding CLI (DOCTOR-4).
+    CliAction(leon_domain::BackendKind, leon_domain::CliAction),
     /// Quit and start the Leon just installed (DOCTOR-3).
     RestartLeon,
     /// Ask each CLI for its own MCP servers and plugins (TOOLS-1).
@@ -189,6 +267,8 @@ pub enum Intent {
     SaveSettings(leon_domain::Settings),
     /// Ask Copilot to review a pull request (GH-5).
     RequestCopilotReview(leon_domain::GhRef),
+    /// Approve a merge request (GL-2).
+    Approve(leon_domain::GhRef),
     /// Comment on a pull request or an issue (GH-6).
     Comment(leon_domain::GhRef, String),
     /// Mark a pull request as a draft (`true`) or ready for review (GH-7).
@@ -219,4 +299,23 @@ pub enum Intent {
     /// Read a pull request's changes from GitHub for the diff drawer (`None`:
     /// close them) (GH-3).
     ShowPrDiff(Option<leon_domain::GhRef>),
+}
+
+/// A change to the members of a Project workspace (PW-3, PW-4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MemberChange {
+    /// Add a folder as a member, named after it.
+    Add(PathBuf),
+    /// Change member `name` (its name before) into `member`: its name,
+    /// role or group.
+    Edit {
+        /// The member's name before.
+        name: String,
+        /// The member as it becomes.
+        member: leon_domain::Member,
+    },
+    /// Take a member out, by name.
+    Remove(String),
+    /// Bind a member, by name, to a folder of this machine.
+    Bind(String, PathBuf),
 }

@@ -58,7 +58,7 @@ async fn calls_a_leon_tool(backend: BackendKind) {
         agent: None,
         working_dir: dir.path().to_path_buf(),
         resume: None,
-        mcp_servers: vec![tools.server(ConversationId(7))],
+        mcp_servers: vec![tools.server(ConversationId(7), false)],
         sources: Vec::new(),
         skills: Vec::new(),
         instructions: None,

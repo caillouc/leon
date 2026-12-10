@@ -1,14 +1,14 @@
-//! The app side: listens on the Unix socket, one task per bridge connection.
+//! The app side: listens at the socket path (`leon_core::ipc`: a Unix
+//! socket, a named pipe on Windows), one task per bridge connection.
 
-use std::os::unix::fs::{DirBuilderExt, FileTypeExt};
 use std::path::Path;
 use std::time::Duration;
 
+use leon_core::ipc::Listener;
 use leon_core::ports::{AppToolCall, AppToolRequest, AppToolSender};
 use leon_domain::ConversationId;
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, WriteHalf};
-use tokio::net::UnixListener;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
@@ -19,38 +19,33 @@ use crate::protocol::{self, Reply};
 /// What the agent reads when the core cannot take its call.
 const NOT_RUNNING: &str = "Leon is not running";
 
-/// Listens on `socket` and sends every tool call to `tools`. Returns once
+/// Listens at `socket` and sends every tool call to `tools`. Returns once
 /// listening; connections are served on `runtime`.
 ///
-/// Creates the socket's folder (mode 0700) if missing and replaces a socket
-/// file left by an earlier run.
+/// Creates the socket's folder (mode 0700 on Unix) if missing, and replaces
+/// what an earlier run left at `socket` (a Unix socket, a Windows pipe's
+/// name).
 pub fn serve(runtime: &Handle, socket: &Path, tools: AppToolSender) -> Result<(), Error> {
     if let Some(dir) = socket.parent().filter(|dir| !dir.exists()) {
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)
-            .map_err(|source| Error::CreateDir {
-                dir: dir.to_owned(),
-                source,
-            })?;
-    }
-    if std::fs::symlink_metadata(socket).is_ok_and(|meta| meta.file_type().is_socket()) {
-        if std::os::unix::net::UnixStream::connect(socket).is_ok() {
-            return Err(Error::InUse {
-                socket: socket.to_owned(),
-            });
-        }
-        std::fs::remove_file(socket).map_err(|source| Error::RemoveStale {
-            socket: socket.to_owned(),
+        let mut folder = std::fs::DirBuilder::new();
+        folder.recursive(true);
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+        folder.create(dir).map_err(|source| Error::CreateDir {
+            dir: dir.to_owned(),
             source,
         })?;
     }
     let listener = {
         let _context = runtime.enter();
-        UnixListener::bind(socket).map_err(|source| Error::Bind {
-            socket: socket.to_owned(),
-            source,
+        Listener::bind(socket).map_err(|source| match source.kind() {
+            std::io::ErrorKind::AddrInUse => Error::InUse {
+                socket: socket.to_owned(),
+            },
+            _ => Error::Bind {
+                socket: socket.to_owned(),
+                source,
+            },
         })?
     };
     tracing::debug!(socket = %socket.display(), "app tools listening");
@@ -58,10 +53,10 @@ pub fn serve(runtime: &Handle, socket: &Path, tools: AppToolSender) -> Result<()
     Ok(())
 }
 
-async fn accept(listener: UnixListener, tools: AppToolSender) {
+async fn accept(mut listener: Listener, tools: AppToolSender) {
     loop {
         match listener.accept().await {
-            Ok((stream, _)) => {
+            Ok(stream) => {
                 tokio::spawn(connection(stream, tools.clone()));
             }
             Err(error) => {
@@ -72,8 +67,10 @@ async fn accept(listener: UnixListener, tools: AppToolSender) {
     }
 }
 
-/// Serves one bridge: its `{"conversation": <id>}` line, then MCP messages until
-/// it closes. Tool calls run concurrently; answers go out as they come.
+/// Serves one bridge: its `{"session": <id>}` line, with `"remember": true`
+/// when that conversation is offered `remember` (PW-13), then MCP messages
+/// until it closes. Tool calls run concurrently; answers go out as they
+/// come.
 pub(crate) async fn connection<S>(stream: S, tools: AppToolSender)
 where
     S: AsyncRead + AsyncWrite + Send + 'static,
@@ -81,7 +78,10 @@ where
     let (read, write) = tokio::io::split(stream);
     let mut reader = BufReader::new(read);
     let mut line = Vec::new();
-    let Some(conversation) = conversation_line(&mut reader, &mut line).await else {
+    let first = conversation_line(&mut reader, &mut line);
+    let Ok(Some((conversation, remember))) =
+        tokio::time::timeout(leon_core::ipc::FIRST_LINE, first).await
+    else {
         tracing::warn!("app tools: connection without a session line, closed");
         return;
     };
@@ -98,7 +98,7 @@ where
                 break;
             }
         }
-        let sent = match protocol::handle(&line) {
+        let sent = match protocol::handle(&line, remember) {
             Reply::Nothing => Ok(()),
             Reply::Send(message) => out.send(message),
             Reply::Call { id, call } => {
@@ -119,13 +119,15 @@ where
 async fn conversation_line<R>(
     reader: &mut BufReader<R>,
     line: &mut Vec<u8>,
-) -> Option<ConversationId>
+) -> Option<(ConversationId, bool)>
 where
     R: AsyncRead + Unpin,
 {
     reader.read_until(b'\n', line).await.ok()?;
     let hello: Value = serde_json::from_slice(line).ok()?;
-    hello.get("session")?.as_i64().map(ConversationId)
+    let conversation = hello.get("session")?.as_i64().map(ConversationId)?;
+    let remember = hello.get("remember").and_then(Value::as_bool) == Some(true);
+    Some((conversation, remember))
 }
 
 async fn write_messages<W>(

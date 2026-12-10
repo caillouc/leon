@@ -96,28 +96,7 @@ impl Render for PrList {
 mod tests {
     use leon_domain::{PrState, PullRequest};
 
-    fn pr(state: PrState) -> PullRequest {
-        PullRequest {
-            repo: "acme/api".into(),
-            number: 1,
-            title: String::new(),
-            url: String::new(),
-            state,
-            branch: String::new(),
-            base: String::new(),
-            labels: vec![],
-            checks: vec![],
-            rollup: None,
-            reviewers: vec![],
-            comments: vec![],
-            body: String::new(),
-            threads: vec![],
-            author: String::new(),
-            closes: vec![],
-            lines: None,
-            conflicts: false,
-        }
-    }
+    use crate::test_data::pr;
 
     #[test]
     fn only_a_blocked_pull_request_is_marked() {
@@ -128,11 +107,11 @@ mod tests {
                 state: check,
                 url: None,
             }],
-            ..pr(state)
+            ..pr(1, state)
         };
         let conflicting = PullRequest {
             conflicts: true,
-            ..pr(PrState::Open)
+            ..pr(1, PrState::Open)
         };
         let cases = [
             (checked(PrState::Open, CheckState::Pass), false),
@@ -159,7 +138,7 @@ mod tests {
                 state: check,
                 url: None,
             }],
-            ..pr(state)
+            ..pr(1, state)
         };
         let running = check_color(CheckState::Pending);
         let cases = [

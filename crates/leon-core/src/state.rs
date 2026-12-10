@@ -42,7 +42,13 @@ pub(crate) struct ConversationState {
     pub inbox: VecDeque<Waiting>,
     /// The user's messages written while it answered, each with its
     /// images: sent as one when the answer ends, before the inbox (CONV-19).
-    pub queued: Vec<(String, Vec<crate::ports::Image>)>,
+    pub queued: Vec<(String, Vec<PathBuf>)>,
+    /// The questions its agent asked the user with `ask_questions`, waiting for
+    /// answers, saved at each change (CONV-25).
+    pub asked: Vec<leon_domain::AskedQuestion>,
+    /// Its settings changed in a turn: its CLI restarts when the turn ends,
+    /// so the next message runs on them.
+    pub restart: bool,
 }
 
 impl ConversationState {
@@ -66,6 +72,8 @@ impl ConversationState {
             reply_to: None,
             inbox: VecDeque::new(),
             queued: Vec::new(),
+            asked: Vec::new(),
+            restart: false,
         }
     }
 
@@ -95,8 +103,12 @@ pub(crate) struct State {
     pub folded_groups: Arc<std::collections::HashSet<String>>,
     /// The game's best streak of flags (GAME-1).
     pub game_best: u32,
+    /// The folder repositories were last cloned into (HOST-3).
+    pub clone_parent: Option<std::path::PathBuf>,
     /// Every flow's to-dos (TODO-1).
     pub todos: Arc<Vec<leon_domain::Todo>>,
+    /// What every flow noted, in the order noted (PW-14).
+    pub noted: Arc<Vec<leon_domain::Noted>>,
     /// The files marked reviewed in a diff (GIT-8).
     pub reviewed: Arc<Vec<leon_domain::Reviewed>>,
     pub options: Arc<HashMap<BackendKind, BackendOptions>>,
@@ -105,6 +117,8 @@ pub(crate) struct State {
     pub git: crate::repo::GitMap,
     /// The pull request of each folder's branch (NAV-6, CTX-2).
     pub prs: Arc<HashMap<PathBuf, leon_domain::PullRequest>>,
+    /// The latest checks of each folder's branch without a request (HOST-5).
+    pub branch_checks: Arc<HashMap<PathBuf, Vec<leon_domain::Check>>>,
     /// The issues and pull requests linked to flows, as GitHub last gave
     /// them (CTX-2).
     pub linked_issues: Arc<HashMap<GhRef, leon_domain::Issue>>,
@@ -114,11 +128,32 @@ pub(crate) struct State {
     pub github_error: Option<String>,
     /// The GitHub lists are being read again (GH-2, GH-3).
     pub github_loading: bool,
+    /// The repositories the user is a member of, `None` until read
+    /// (HOST-2), and why a host in use could not give its own.
+    pub repositories: Option<Arc<Vec<leon_domain::Repository>>>,
+    pub repositories_error: Option<String>,
+    /// The GitLab hosts `glab` is logged in to (HOST-1).
+    pub gitlab_hosts: Arc<Vec<String>>,
+    /// The merge requests the user approved from Leon (GL-2).
+    pub approved: Arc<std::collections::HashSet<GhRef>>,
+    /// The repositories being cloned, or whose clone failed (HOST-3).
+    pub cloning: Arc<HashMap<String, crate::snapshot::Cloning>>,
+    /// Each host CLI's logins (HOST-1) and the login running (I51).
+    pub accounts: Arc<Vec<(leon_domain::Host, leon_domain::Logins)>>,
+    pub login: Option<crate::snapshot::Login>,
     /// The issue or pull request whose details are shown.
     pub detail: Option<crate::Detail>,
     pub pr_diff: Option<crate::PrDiff>,
     pub fold: Arc<Vec<leon_domain::FoldPattern>>,
     pub flash: Option<(u64, String)>,
+    pub submission: (u64, Option<ConversationId>),
+    /// Text for the clipboard, with its flash message's id (USE-2).
+    pub copy: Option<(u64, Arc<str>)>,
+    /// The item dialog's latest save: its sequence, and why it was not
+    /// saved (PW-14, PW-20).
+    pub item_saved: (u64, Option<String>),
+    /// The latest file of what is known opened, read whole (PW-20).
+    pub known_text: (u64, Option<Arc<crate::KnownText>>),
     /// The last doctor report and when it was made.
     pub doctor: Option<(i64, Arc<Vec<leon_domain::DoctorSection>>)>,
     pub doctor_running: bool,
@@ -140,54 +175,46 @@ pub(crate) struct State {
     pub usage: Arc<Vec<leon_domain::PlanUsage>>,
     /// The editors installed (GIT-7).
     pub editors: Arc<Vec<leon_domain::Editor>>,
-    /// The GitHub repository of each project, from its `origin`.
+    /// Each project's repository on its host, from its `origin` (HOST-1).
     pub project_repos: Arc<HashMap<ProjectId, String>>,
+    /// Each project's repository address, from the same reading of its
+    /// `origin` (HOST-4).
+    pub addresses: HashMap<ProjectId, String>,
+    /// The Project workspaces, by project (PW-1).
+    pub workspaces: Arc<HashMap<ProjectId, leon_domain::ProjectWorkspace>>,
+    /// Which folder each member is on this machine (PW-3).
+    pub bindings: Arc<Vec<leon_domain::Binding>>,
+    /// The checkout holding each bound member's folder (HOST-2).
+    pub checkouts: Arc<HashMap<std::path::PathBuf, crate::Checkout>>,
+    /// How many commits each member got since its profile was written, by
+    /// Project workspace and member (PW-15).
+    pub profile_ages: Arc<HashMap<(ProjectId, String), u32>>,
+    /// The last reading of the profiles' ages asked: an older one landing
+    /// after it is dropped.
+    pub ages_asked: u64,
+    /// What the last reading of the profiles' ages was for: read again only
+    /// when a profile's date or a member's folder changed.
+    pub ages_for: Vec<((ProjectId, String), std::path::PathBuf, leon_domain::Day)>,
+    /// The last reading of each project's shared file asked: an older one
+    /// landing after it is dropped.
+    pub workspaces_asked: HashMap<ProjectId, u64>,
+    /// Projects the user just added, until their shared file is read: one
+    /// that is a Project workspace then says what its agents are given.
+    pub added: Vec<ProjectId>,
+    /// What each Project workspace's conversations are given, counted once
+    /// per reading for its page (PW-11, PW-15).
+    pub budgets: Arc<HashMap<ProjectId, crate::Budget>>,
+    /// Each Project workspace flow's "Projects touched", once read (PW-12).
+    pub touched: Arc<HashMap<FlowId, Vec<(String, crate::Touch)>>>,
+    /// The last reading of each flow's "Projects touched" asked: an older
+    /// one landing after it is dropped.
+    pub touched_asked: HashMap<FlowId, u64>,
+    /// The figures of each flow of a project whose Project workspace's page
+    /// asked for them, oldest first, or why they could not be read (PW-15).
+    pub numbers: Arc<HashMap<ProjectId, Result<Vec<leon_domain::FlowStats>, String>>>,
 }
 
 impl State {
-    /// A conversation's name, the same for the user and the agents: its
-    /// agent (else its CLI), numbered in start order when its flow has
-    /// several of that agent: "coder 2".
-    pub(crate) fn conversation_name(&self, id: ConversationId) -> String {
-        let Some(s) = self.conversations.get(&id) else {
-            return format!("conversation {}", id.0);
-        };
-        let label = |c: &ConversationState| {
-            c.conversation
-                .settings
-                .agent
-                .clone()
-                .unwrap_or_else(|| c.conversation.settings.backend.display_name().to_owned())
-        };
-        let name = label(s);
-        let same: Vec<ConversationId> = self
-            .conversations
-            .values()
-            .filter(|o| o.conversation.flow == s.conversation.flow && label(o) == name)
-            .map(|o| o.conversation.id)
-            .collect();
-        match same.iter().position(|o| *o == id) {
-            Some(ix) if same.len() > 1 => format!("{name} {}", ix + 1),
-            _ => name,
-        }
-    }
-
-    /// The conversation of flow `flow` that `to` names: its name as the user
-    /// sees it ("coder 2", any case), its id, or "conversation <id>".
-    pub(crate) fn find_conversation(&self, flow: FlowId, to: &str) -> Option<ConversationId> {
-        let to = to.trim();
-        let id = to
-            .strip_prefix("conversation ")
-            .unwrap_or(to)
-            .trim()
-            .parse::<i64>()
-            .ok()
-            .map(ConversationId);
-        self.conversations_of(flow)
-            .into_iter()
-            .find(|c| Some(*c) == id || self.conversation_name(*c).eq_ignore_ascii_case(to))
-    }
-
     /// A flow's worktrees: the folders its agents worked in, and before
     /// any, the folder it started in unless that is a repository's own
     /// checkout, which shows only once an agent works there (CTX-2).
@@ -232,7 +259,7 @@ impl State {
             })
     }
 
-    /// Every conversation of a flow, by name and id: "planner (1), coder 1 (2)".
+    /// Every conversation of a flow, by name and id: "planner (1), coder (2)".
     pub(crate) fn roll_call(&self, flow: FlowId) -> String {
         self.conversations_of(flow)
             .into_iter()
@@ -243,14 +270,16 @@ impl State {
 
     /// The conversations that owe conversation `id` an answer: working on
     /// its request, or with the request queued until they finish (FLOW-1).
+    /// One the user stopped owes nothing until the user writes to it.
     pub(crate) fn waiting_for(&self, id: ConversationId) -> Vec<ConversationId> {
         self.conversations
             .values()
             .filter(|s| {
                 s.reply_to == Some(id)
-                    || s.inbox
-                        .iter()
-                        .any(|w| w.from == id && w.sent == Sent::Request)
+                    || (!s.conversation.stopped
+                        && s.inbox
+                            .iter()
+                            .any(|w| w.from == id && w.sent == Sent::Request))
             })
             .map(|s| s.conversation.id)
             .collect()
@@ -321,7 +350,7 @@ impl State {
         }
     }
 
-    pub(crate) fn snapshot(&self) -> Snapshot {
+    fn flow_views(&self) -> Vec<FlowView> {
         let mut flows: Vec<FlowView> = self
             .flows
             .iter()
@@ -331,8 +360,11 @@ impl State {
                     conversations
                         .iter()
                         .filter_map(|id| self.conversations.get(id))
-                        // Working while a subagent runs in the background.
-                        .map(|s| s.subagents.shown(s.status)),
+                        // Working while a subagent runs in the background;
+                        // needing the user while its questions wait.
+                        .map(|s| {
+                            crate::snapshot::shown_status(s.status, &s.subagents, s.asked.len())
+                        }),
                 );
                 FlowView {
                     flow: c.clone(),
@@ -344,25 +376,11 @@ impl State {
             })
             .collect();
         flows.sort_by_key(|c| std::cmp::Reverse(c.flow.updated_at));
-        let conversations = self
-            .conversations
-            .values()
-            .map(|s| {
-                let view = ConversationView {
-                    conversation: s.conversation.clone(),
-                    status: s.status,
-                    subagents: s.subagents.clone(),
-                    plan: s.plan.clone(),
-                    question: s.questions.first().cloned(),
-                    suggestions: s.suggestions.clone(),
-                    waiting_for: self.waiting_for(s.conversation.id),
-                    name: self.conversation_name(s.conversation.id),
-                    folder: self.folder_of(s),
-                    queued: s.queued.clone(),
-                };
-                (s.conversation.id, view)
-            })
-            .collect();
+        flows
+    }
+
+    pub(crate) fn snapshot(&self) -> Snapshot {
+        let conversations = self.conversation_views();
         let transcripts = self
             .conversations
             .values()
@@ -376,7 +394,7 @@ impl State {
             loaded: self.loaded,
             settings: self.settings.clone(),
             projects: Arc::clone(&self.projects),
-            flows: Arc::new(flows),
+            flows: Arc::new(self.flow_views()),
             conversations: Arc::new(conversations),
             transcripts,
             agents: Arc::clone(&self.agents),
@@ -384,22 +402,36 @@ impl State {
             folders: Arc::clone(&self.folders),
             folded_groups: Arc::clone(&self.folded_groups),
             game_best: self.game_best,
+            clone_parent: self.clone_parent.clone(),
             todos: Arc::clone(&self.todos),
+            noted: Arc::clone(&self.noted),
             reviewed: Arc::clone(&self.reviewed),
             options: Arc::clone(&self.options),
             notifications: Arc::clone(&self.notifications),
             git: Arc::clone(&self.git),
             prs: Arc::clone(&self.prs),
+            branch_checks: Arc::clone(&self.branch_checks),
             linked_issues: Arc::clone(&self.linked_issues),
             linked_prs: Arc::clone(&self.linked_prs),
             my_issues: Arc::clone(&self.my_issues),
             my_prs: Arc::clone(&self.my_prs),
             github_error: self.github_error.clone(),
             github_loading: self.github_loading,
+            repositories: self.repositories.clone(),
+            repositories_error: self.repositories_error.clone(),
+            gitlab_hosts: Arc::clone(&self.gitlab_hosts),
+            approved: Arc::clone(&self.approved),
+            cloning: Arc::clone(&self.cloning),
+            accounts: Arc::clone(&self.accounts),
+            login: self.login.clone(),
             detail: self.detail.clone(),
             pr_diff: self.pr_diff.clone(),
             fold: Arc::clone(&self.fold),
             flash: self.flash.clone(),
+            submission: self.submission,
+            copy: self.copy.clone(),
+            item_saved: self.item_saved.clone(),
+            known_text: self.known_text.clone(),
             doctor: self.doctor.clone(),
             doctor_running: self.doctor_running,
             leon: self.leon.clone(),
@@ -413,7 +445,50 @@ impl State {
             usage: Arc::clone(&self.usage),
             editors: Arc::clone(&self.editors),
             project_repos: Arc::clone(&self.project_repos),
+            workspaces: Arc::clone(&self.workspaces),
+            bindings: Arc::clone(&self.bindings),
+            checkouts: Arc::clone(&self.checkouts),
+            profile_ages: Arc::clone(&self.profile_ages),
+            touched: Arc::clone(&self.touched),
+            numbers: Arc::clone(&self.numbers),
+            budgets: Arc::clone(&self.budgets),
         }
+    }
+
+    /// Each conversation as the UI shows it.
+    fn conversation_views(&self) -> HashMap<ConversationId, ConversationView> {
+        self.conversations
+            .values()
+            .map(|s| {
+                let view = ConversationView {
+                    conversation: s.conversation.clone(),
+                    status: s.status,
+                    subagents: s.subagents.clone(),
+                    plan: s.plan.clone(),
+                    question: s.questions.first().cloned(),
+                    suggestions: s.suggestions.clone(),
+                    waiting_for: self.waiting_for(s.conversation.id),
+                    name: self.conversation_name(s.conversation.id),
+                    folder: self.folder_of(s),
+                    queued: s
+                        .queued
+                        .iter()
+                        .map(|(text, files)| {
+                            (
+                                text.clone(),
+                                files
+                                    .iter()
+                                    .cloned()
+                                    .map(crate::ports::Image::File)
+                                    .collect(),
+                            )
+                        })
+                        .collect(),
+                    asked: s.asked.clone(),
+                };
+                (s.conversation.id, view)
+            })
+            .collect()
     }
 }
 

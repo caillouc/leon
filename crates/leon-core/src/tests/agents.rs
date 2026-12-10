@@ -12,11 +12,15 @@ impl AppTools for FakeTools {
     fn doctor(&self) -> leon_domain::DoctorCheck {
         leon_domain::DoctorCheck::new(leon_domain::Health::Ok, "Tools for agents", "listening")
     }
-    fn server(&self, conversation: ConversationId) -> McpServer {
+    /// `remember` named in its arguments when offered.
+    fn server(&self, conversation: ConversationId, remember: bool) -> McpServer {
         McpServer {
             name: "leon".into(),
             command: PathBuf::from("/bin/leon"),
-            args: vec!["mcp".into()],
+            args: std::iter::once("mcp")
+                .chain(remember.then_some("remember"))
+                .map(str::to_owned)
+                .collect(),
             env: vec![("LEON_SESSION".into(), conversation.0.to_string())],
             trusted: true,
         }
@@ -120,6 +124,80 @@ async fn a_started_agent_answers_back_to_the_agent_that_asked() {
     assert_eq!(s.flows[0].status, Status::Running);
 }
 
+/// A child that is refused by its CLI still reports a terminal answer to its
+/// asker once the asker's current turn ends (FLOW-1, CONV-1).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_started_agent_reports_its_error_to_the_asker() {
+    let h = harness();
+    let planner = new_flow(&h, BackendKind::ClaudeCode).await;
+    next_command(&h, 0).await;
+    let start = AppToolCall::StartAgent {
+        agent: Some("coder".into()),
+        prompt: "Implement step 1".into(),
+        working_directory: None,
+        for_user: false,
+        continues: None,
+    };
+    call(&h, planner, start).await.unwrap();
+    started(&h, 2).await;
+    next_command(&h, 1).await;
+
+    // Adapters report a request rejection as Failed followed by TurnEnded.
+    emit(
+        &h,
+        1,
+        BackendEvent::Failed("Authentication required".into()),
+    );
+    emit(
+        &h,
+        1,
+        BackendEvent::TurnEnded {
+            stopped: false,
+            usage: None,
+        },
+    );
+    let coder = ConversationId(2);
+    let s = until(&h.core, "failed child", |s| {
+        s.conversations.get(&coder).is_some_and(|conversation| {
+            conversation.status == Status::Error
+                && entries(s, coder).iter().any(|entry| {
+                    matches!(entry, Entry::Error { text } if text == "Authentication required")
+                })
+                && entries(s, coder)
+                    .iter()
+                    .any(|entry| matches!(entry, Entry::TurnEnd { .. }))
+        })
+    })
+    .await;
+    assert!(s.conversations[&coder].conversation.failed);
+
+    // The planner was still answering when the child failed. Its next turn
+    // receives the failure as an ordinary answer, so the report is not lost.
+    end_turn(&h, 0, "Waiting for the coder.");
+    let BackendCommand::Send(crate::ports::Prompt { text, .. }) = next_command(&h, 0).await else {
+        panic!("expected the failed report to start the planner's next turn")
+    };
+    assert!(
+        text.contains("It stopped with an error.\n\nAuthentication required"),
+        "{text}"
+    );
+    let s = until(&h.core, "failed report", |s| {
+        entries(s, planner).iter().any(|entry| {
+            matches!(
+                entry,
+                Entry::FromAgent {
+                    from,
+                    text,
+                    answer: true,
+                } if *from == coder
+                    && text == "It stopped with an error.\n\nAuthentication required"
+            )
+        })
+    })
+    .await;
+    assert_eq!(s.conversations[&planner].status, Status::Running);
+}
+
 /// An agent starts the CLI's own agent, without an agent file, as the user
 /// can in the new-conversation form (FLOW-1): on the caller's CLI (I7).
 #[tokio::test(flavor = "multi_thread")]
@@ -136,7 +214,7 @@ async fn an_agent_starts_one_without_an_agent_file() {
     };
     let reply = call(&h, planner, start).await.unwrap();
     assert!(
-        reply.starts_with("Started Claude Code (conversation 2)."),
+        reply.starts_with("Started Biscuit (conversation 2)."),
         "{reply}"
     );
     started(&h, 2).await;
@@ -283,7 +361,7 @@ async fn a_started_agent_carries_on_the_conversation_named() {
         call(&h, planner, start(Some("reviewer"))).await,
         Err(
             "No conversation of this flow is called \"reviewer\". Its conversations: \
-             planner (1), coder 1 (2), coder 2 (3), coder 3 (4), coder 4 (5)."
+             planner (1), coder (2), coder 2 (3), coder 3 (4), coder 4 (5)."
                 .to_owned()
         )
     );
@@ -302,6 +380,28 @@ async fn an_agent_can_rename_the_flow() {
         s.flows[0].flow.title == "Webhook retries"
     })
     .await;
+}
+
+/// A flow with no linked GitHub item gives an explicit empty result to its
+/// agent instead of returning a blank list (GH-10).
+#[tokio::test(flavor = "multi_thread")]
+async fn listing_github_links_on_an_empty_flow_says_none() {
+    let h = harness();
+    until(&h.core, "loaded", |s| s.loaded).await;
+    h.core.send(Intent::NewFlow {
+        project: ProjectId(1),
+        settings: settings(BackendKind::Codex),
+        text: "Fix the retry bug".into(),
+        images: Vec::new(),
+        issue: None,
+    });
+    let s = until(&h.core, "conversation", |s| !s.flows.is_empty()).await;
+    let planner = s.flows[0].conversations[0];
+    started(&h, 1).await;
+    assert_eq!(
+        call(&h, planner, AppToolCall::ListGithub).await.unwrap(),
+        "No pull request or issue is linked to this flow."
+    );
 }
 
 /// With several agents, only the one whose answer the user has not read is
@@ -417,7 +517,7 @@ async fn an_agent_is_to_review_once_every_report_is_back() {
 }
 
 /// The agents name conversations as the user sees them: a second coder
-/// makes "coder 1" and "coder 2", and `message_agent` takes those names.
+/// makes "coder" and "coder 2", and `message_agent` takes those names.
 #[tokio::test(flavor = "multi_thread")]
 async fn agents_use_the_names_the_user_sees() {
     let h = harness();
@@ -435,7 +535,7 @@ async fn agents_use_the_names_the_user_sees() {
     let reply = call(&h, planner, start()).await.unwrap();
     assert!(
         reply.starts_with("Started coder 2 (conversation 3).")
-            && reply.ends_with("The flow's conversations: planner (1), coder 1 (2), coder 2 (3)."),
+            && reply.ends_with("The flow's conversations: planner (1), coder (2), coder 2 (3)."),
         "{reply}"
     );
     let s = until(&h.core, "three conversations", |s| {
@@ -445,13 +545,13 @@ async fn agents_use_the_names_the_user_sees() {
     let names: Vec<&str> = (1..=3)
         .map(|id| s.conversations[&ConversationId(id)].name.as_str())
         .collect();
-    assert_eq!(names, ["planner", "coder 1", "coder 2"]);
+    assert_eq!(names, ["planner", "coder", "coder 2"]);
     let to_first = AppToolCall::MessageAgent {
-        conversation: "coder 1".into(),
+        conversation: "coder".into(),
         text: "Also the tests".into(),
     };
     let reply = call(&h, planner, to_first).await.unwrap();
-    assert!(reply.starts_with("coder 1 (conversation 2)"), "{reply}");
+    assert!(reply.starts_with("coder (conversation 2)"), "{reply}");
 }
 
 /// An agent starts another for the user: its answers go to the user, who
@@ -480,7 +580,7 @@ async fn an_agent_started_for_the_user_answers_the_user() {
         panic!("no first message");
     };
     assert!(
-        first.starts_with("[From planner 1 · conversation 1 · for the user"),
+        first.starts_with("[From planner · conversation 1 · for the user"),
         "{first}"
     );
     end_turn(&h, 0, "Started a planner for task B.");

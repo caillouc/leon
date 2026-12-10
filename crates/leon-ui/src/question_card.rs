@@ -26,8 +26,16 @@ impl Workspace {
             make(
                 SharedString::from(format!("q-{ix}")),
                 option.clone(),
-                cx.listener(move |this, _, window, cx| {
-                    this.answer_card(conversation, question.clone(), answer.clone(), window, cx);
+                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    let clicks = event.click_count();
+                    this.click_option(
+                        conversation,
+                        question.clone(),
+                        answer.clone(),
+                        clicks,
+                        window,
+                        cx,
+                    );
                 }),
             )
         });
@@ -124,6 +132,23 @@ impl Workspace {
         });
         self.own_answer
             .update(cx, |input, cx| input.set_value("", window, cx));
+    }
+
+    /// An option clicked on the card. Only a single click answers: a
+    /// double-click's second would answer the next card, drawn in the same
+    /// place (CONV-9).
+    pub(crate) fn click_option(
+        &mut self,
+        conversation: ConversationId,
+        question: String,
+        answer: String,
+        clicks: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if clicks == 1 {
+            self.answer_card(conversation, question, answer, window, cx);
+        }
     }
 
     /// The answer typed in the shown card, when there is one (CONV-9).

@@ -180,3 +180,16 @@ async fn a_tool_without_a_result_ends_with_its_turn() {
     let saved = h.storage.entries.lock().unwrap()[&id].clone();
     assert!(saved.iter().any(|e| e.entry == ended), "{saved:?}");
 }
+
+/// A question off screen notifies that the agent needs the user's answer,
+/// not that it answered (NOTIF-1).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_off_screen_notifies_that_it_needs_an_answer() {
+    let h = harness();
+    new_flow(&h, BackendKind::Codex).await;
+    h.core.send(Intent::View(None));
+    next_command(&h, 0).await;
+    emit(&h, 0, question("q1"));
+    let s = until(&h.core, "notified", |s| !s.notifications.is_empty()).await;
+    assert_eq!(s.notifications[0].title, "planner needs your answer");
+}

@@ -11,7 +11,7 @@ use leon_domain::{
     FileDiff, FlowId, FoldPattern, LineKind, ReviewComment, fold_reason, in_review_order,
 };
 
-use crate::diff_rows::{counts, path_text, status_letter};
+use crate::diff_rows::{counts, file_badge, path_text, status_letter};
 use crate::right::Pending;
 use crate::theme;
 use crate::widgets::empty;
@@ -106,17 +106,23 @@ impl Workspace {
             .pr_diff
             .as_ref()
             .ok_or_else(|| "No pull request.".to_owned())?;
+        let host = diff.pr.host();
         let files = match &diff.files {
-            None => return Err("Reading its changes from GitHub…".to_owned()),
-            Some(Err(error)) => return Err(format!("GitHub could not give its changes: {error}")),
+            None => return Err(format!("Reading its changes from {}…", host.name())),
+            Some(Err(error)) => {
+                return Err(format!(
+                    "{} could not give its changes: {error}",
+                    host.name()
+                ));
+            }
             Some(Ok(files)) => in_review_order(files, &self.snapshot.fold, |_| false),
         };
         if files.is_empty() {
-            return Err("This pull request changes no file.".to_owned());
+            return Err(format!("This {} changes no file.", host.request()));
         }
         Ok(DiffFiles {
             files,
-            against: format!("as GitHub shows {}", diff.pr.short()),
+            against: format!("as {} shows {}", host.name(), diff.pr.short()),
         })
     }
 
@@ -234,11 +240,11 @@ impl Workspace {
                         path_text(&file.path)
                             .when(folded || reviewed, |d| d.text_color(theme::fg_muted())),
                     )
-                    .when(reviewed, |d| d.child(tag("reviewed".to_owned())))
-                    .when(folded, |d| d.child(tag("folded".to_owned())))
+                    .when(reviewed, |d| d.child(file_badge("reviewed".to_owned())))
+                    .when(folded, |d| d.child(file_badge("folded".to_owned())))
                     .when(comments > 0, |d| {
                         d.child(
-                            tag(format!(
+                            file_badge(format!(
                                 "{comments} comment{}",
                                 if comments == 1 { "" } else { "s" }
                             ))
@@ -278,6 +284,13 @@ impl Workspace {
             // Send review's key sends it next (QUAL-6).
             self.right.review_focus.focus(window, cx);
             let folder = self.folder(at.flow);
+            // The first comment sets where the review goes: tabs shown
+            // later do not change it; "Send to" does.
+            if self.right.review.get(&at.flow).is_none_or(Vec::is_empty)
+                && let Some(to) = self.review_default(at.flow, folder.as_deref())
+            {
+                self.right.review_to.insert(at.flow, to);
+            }
             self.right.review.entry(at.flow).or_default().push(Pending {
                 source: at.source,
                 folder,
@@ -304,16 +317,4 @@ fn fold_rule(fold: &[FoldPattern]) -> String {
     }
     let patterns: Vec<&str> = fold.iter().map(FoldPattern::source).collect();
     patterns.join(", ")
-}
-
-/// A small grey label next to a file.
-fn tag(text: String) -> gpui::Div {
-    div()
-        .flex_none()
-        .px(crate::theme::rem(6.))
-        .rounded(crate::theme::rem(4.))
-        .bg(theme::surface_2())
-        .text_size(crate::theme::rem(10.5))
-        .text_color(theme::fg_muted())
-        .child(text)
 }

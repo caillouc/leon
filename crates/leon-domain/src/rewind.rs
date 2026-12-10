@@ -44,7 +44,10 @@ pub fn dropped(entries: &[TimedEntry], entry: usize) -> String {
             Entry::User { .. } | Entry::FromAgent { .. } | Entry::ForYou { .. } => messages += 1,
             Entry::Agent { .. } => answers += 1,
             Entry::Tool { .. } => tools += 1,
-            Entry::Notice { .. } | Entry::Error { .. } | Entry::TurnEnd { .. } => {}
+            Entry::Notice { .. }
+            | Entry::Stopped { .. }
+            | Entry::Error { .. }
+            | Entry::TurnEnd { .. } => {}
         }
     }
     let parts: Vec<String> = [

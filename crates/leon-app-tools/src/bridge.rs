@@ -1,33 +1,49 @@
 //! The `leon mcp` side: a stdio MCP server for the CLI that only pipes bytes
-//! to and from the app's socket. Blocking, std only.
+//! to and from the app's socket, on a small runtime of its own.
 
 use std::ffi::OsString;
-use std::io::{ErrorKind, Read, Write};
-use std::net::Shutdown;
-use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 
-use crate::{CONVERSATION_VAR, Error, SOCKET_VAR};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+
+use crate::{CONVERSATION_VAR, Error, REMEMBER_VAR, SOCKET_VAR};
 
 /// Runs the bridge for the conversation in `LEON_SESSION`, through the socket in
-/// `LEON_SOCKET`. Returns when the app closes the connection. Writes nothing
-/// but the app's messages to stdout.
+/// `LEON_SOCKET`, offered `remember` when `LEON_REMEMBER` is `1`. Returns when
+/// the app closes the connection. Writes nothing but the app's messages to
+/// stdout.
 pub fn bridge() -> Result<(), Error> {
     let (socket, conversation) = target(
         std::env::var_os(SOCKET_VAR),
         std::env::var_os(CONVERSATION_VAR),
     )?;
-    let stream = UnixStream::connect(&socket).map_err(|source| Error::Connect {
-        conversation,
-        socket,
-        source,
-    })?;
-    pipe(
-        conversation,
-        std::io::stdin(),
-        &mut std::io::stdout(),
-        &stream,
-    )
+    let remember = std::env::var_os(REMEMBER_VAR).is_some_and(|v| v == "1");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|source| Error::Pipe {
+            conversation,
+            source,
+        })?;
+    let piped = runtime.block_on(async {
+        let stream = leon_core::ipc::connect(&socket)
+            .await
+            .map_err(|source| Error::Connect {
+                conversation,
+                socket,
+                source,
+            })?;
+        pipe(
+            (conversation, remember),
+            tokio::io::stdin(),
+            tokio::io::stdout(),
+            stream,
+        )
+        .await
+    });
+    // Stdin may still be waited for on the runtime's thread: not joined.
+    runtime.shutdown_background();
+    piped
 }
 
 /// The socket path and conversation id, from the two variables' values.
@@ -46,67 +62,94 @@ fn target(
     Ok((PathBuf::from(socket), id))
 }
 
-/// Says which conversation this is, then copies `input` to the app on a thread
-/// (closing the write side at its end) and the app's bytes to `output` here,
-/// until the app closes.
-fn pipe<I, O>(
-    conversation: i64,
+/// Says which conversation this is, and whether it is offered `remember`,
+/// then copies `input` to the app and the app's bytes to `output`. On Unix, the end of `input` closes the write
+/// side, and the bridge returns once the app closes (pending answers still
+/// come). A Windows pipe has no half-close: there the bridge returns when
+/// `input` ends, so no `leon mcp` outlives its CLI.
+async fn pipe<I, O, S>(
+    (conversation, remember): (i64, bool),
     mut input: I,
-    output: &mut O,
-    stream: &UnixStream,
+    mut output: O,
+    stream: S,
 ) -> Result<(), Error>
 where
-    I: Read + Send + 'static,
-    O: Write,
+    I: AsyncRead + Unpin,
+    O: AsyncWrite + Unpin,
+    S: AsyncRead + AsyncWrite,
 {
     let fail = |source: std::io::Error| Error::Pipe {
         conversation,
         source,
     };
-    let mut to_app = stream.try_clone().map_err(fail)?;
+    let (mut from_app, mut to_app) = tokio::io::split(stream);
     to_app
-        .write_all(format!("{{\"session\":{conversation}}}\n").as_bytes())
+        .write_all(hello(conversation, remember).as_bytes())
+        .await
         .map_err(fail)?;
-    std::thread::spawn(move || {
-        if let Err(error) = std::io::copy(&mut input, &mut to_app) {
+    let sending = async {
+        if let Err(error) = tokio::io::copy(&mut input, &mut to_app).await {
             tracing::debug!(conversation, %error, "MCP bridge: input failed");
         }
-        if let Err(error) = to_app.shutdown(Shutdown::Write) {
-            tracing::debug!(conversation, %error, "MCP bridge: close failed");
+        #[cfg(unix)]
+        {
+            if let Err(error) = to_app.shutdown().await {
+                tracing::debug!(conversation, %error, "MCP bridge: close failed");
+            }
+            std::future::pending::<()>().await;
         }
-    });
-    copy_flushing(&mut &*stream, output).map_err(fail)
+    };
+    tokio::select! {
+        received = copy_flushing(&mut from_app, &mut output) => received.map_err(fail),
+        () = sending => Ok(()),
+    }
+}
+
+/// The line saying which conversation this is, and that it is offered
+/// `remember` when it is.
+fn hello(conversation: i64, remember: bool) -> String {
+    if remember {
+        format!("{{\"session\":{conversation},\"remember\":true}}\n")
+    } else {
+        format!("{{\"session\":{conversation}}}\n")
+    }
 }
 
 /// Copies until end of input, flushing after every read so each message
 /// reaches the CLI at once.
-fn copy_flushing(from: &mut impl Read, to: &mut impl Write) -> std::io::Result<()> {
+async fn copy_flushing(
+    from: &mut (impl AsyncRead + Unpin),
+    to: &mut (impl AsyncWrite + Unpin),
+) -> std::io::Result<()> {
     let mut buffer = [0; 8192];
     loop {
-        let read = match from.read(&mut buffer) {
-            Ok(0) => return Ok(()),
-            Ok(read) => read,
-            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
-            Err(error) => return Err(error),
-        };
-        to.write_all(&buffer[..read])?;
-        to.flush()?;
+        let read = from.read(&mut buffer).await?;
+        if read == 0 {
+            return Ok(());
+        }
+        to.write_all(&buffer[..read]).await?;
+        to.flush().await?;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
-    use std::io::{BufRead, BufReader, Cursor, Read, Write};
-    use std::os::unix::net::UnixStream;
     use std::path::PathBuf;
     use std::time::Duration;
 
     use leon_core::ports::AppToolCall;
     use leon_domain::ConversationId;
     use serde_json::{Value, json};
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
-    use super::{pipe, target};
+    use super::{hello, pipe, target};
+
+    #[test]
+    fn the_hello_line_says_whether_remember_is_offered() {
+        assert_eq!(hello(5, false), "{\"session\":5}\n");
+        assert_eq!(hello(5, true), "{\"session\":5,\"remember\":true}\n");
+    }
 
     /// Socket and conversation variables, then the expected path and id or error.
     type Case = (
@@ -141,25 +184,57 @@ mod tests {
         }
     }
 
-    #[test]
-    fn pipe_sends_the_conversation_then_copies_both_ways() {
-        let (bridge_end, mut app_end) = UnixStream::pair().unwrap();
-        let app = std::thread::spawn(move || {
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn pipe_sends_the_conversation_then_copies_both_ways() {
+        let (bridge_end, mut app_end) = tokio::io::duplex(1024);
+        let app = tokio::spawn(async move {
             let mut received = String::new();
-            app_end.read_to_string(&mut received).unwrap();
-            app_end.write_all(b"{\"id\":1}\n").unwrap();
+            app_end.read_to_string(&mut received).await.unwrap();
+            app_end.write_all(b"{\"id\":1}\n").await.unwrap();
             received
         });
         let mut output = Vec::new();
-        pipe(
-            5,
-            Cursor::new(b"{\"id\":1}\n".to_vec()),
-            &mut output,
-            &bridge_end,
-        )
-        .unwrap();
-        assert_eq!(app.join().unwrap(), "{\"session\":5}\n{\"id\":1}\n");
+        pipe((5, false), &b"{\"id\":1}\n"[..], &mut output, bridge_end)
+            .await
+            .unwrap();
+        assert_eq!(app.await.unwrap(), "{\"session\":5}\n{\"id\":1}\n");
         assert_eq!(output, b"{\"id\":1}\n");
+    }
+
+    #[tokio::test]
+    async fn pipe_reports_a_disconnected_app() {
+        let (bridge_end, app_end) = tokio::io::duplex(16);
+        drop(app_end);
+        let error = pipe((5, false), &b""[..], tokio::io::sink(), bridge_end)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            crate::Error::Pipe {
+                conversation: 5,
+                ..
+            }
+        ));
+    }
+
+    /// On Windows the bridge ends with its input, the app still connected:
+    /// no `leon mcp` stays once its CLI closed it.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn pipe_ends_with_its_input() {
+        let (bridge_end, mut app_end) = tokio::io::duplex(1024);
+        let mut output = Vec::new();
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            pipe((5, false), &b"{\"id\":1}\n"[..], &mut output, bridge_end),
+        )
+        .await
+        .expect("the bridge returns")
+        .unwrap();
+        let mut received = String::new();
+        app_end.read_to_string(&mut received).await.unwrap();
+        assert_eq!(received, "{\"session\":5}\n{\"id\":1}\n");
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -181,21 +256,22 @@ mod tests {
         ]
         .map(|message| format!("{message}\n"))
         .concat();
-        let bridge = tokio::task::spawn_blocking(move || {
-            let mut output = Vec::new();
-            let stream = UnixStream::connect(&socket).unwrap();
-            pipe(5, Cursor::new(input.into_bytes()), &mut output, &stream).map(|()| output)
-        });
-        let output = tokio::time::timeout(Duration::from_secs(5), bridge)
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap();
-        let answers: Vec<Value> = BufReader::new(output.as_slice())
-            .lines()
-            .map(|line| serde_json::from_str(&line.unwrap()).unwrap())
-            .collect();
-        assert_eq!(answers.len(), 2);
+        let stream = leon_core::ipc::connect(&socket).await.unwrap();
+        let (output, answers) = tokio::io::duplex(64 * 1024);
+        // The CLI's input stays open while it waits for its answers.
+        let (mut cli, input_end) = tokio::io::duplex(64 * 1024);
+        cli.write_all(input.as_bytes()).await.unwrap();
+        tokio::spawn(pipe((5, false), input_end, output, stream));
+        let mut lines = BufReader::new(answers).lines();
+        let mut answers = Vec::new();
+        for _ in 0..2 {
+            let line = tokio::time::timeout(Duration::from_secs(5), lines.next_line())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            answers.push(serde_json::from_str::<Value>(&line).unwrap());
+        }
         assert_eq!(answers[0]["result"]["protocolVersion"], "2025-06-18");
         let call = AppToolCall::RenameFlow {
             title: "T".to_owned(),

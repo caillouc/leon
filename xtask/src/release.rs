@@ -96,7 +96,7 @@ fn make_dmg(root: &Path, app: &str, dmg: &str) -> bool {
             }
         })
         .and_then(|()| std::fs::create_dir_all(&stage))
-        .and_then(|()| std::os::unix::fs::symlink("/Applications", stage.join("Applications")));
+        .and_then(|()| link_applications(&stage));
     if let Err(error) = staged {
         eprintln!("release: {error}");
         return false;
@@ -117,6 +117,17 @@ fn make_dmg(root: &Path, app: &str, dmg: &str) -> bool {
                 dmg,
             ],
         )
+}
+
+/// The `/Applications` link users drag Leon.app onto.
+#[cfg(unix)]
+fn link_applications(stage: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink("/Applications", stage.join("Applications"))
+}
+
+#[cfg(not(unix))]
+fn link_applications(_: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::other("a .dmg is made on macOS"))
 }
 
 /// Sends the `.dmg` to Apple's notary service and waits for its answer:

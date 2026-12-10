@@ -1,9 +1,10 @@
 name: Release
 
 # Pushing a version tag (v0.1.0) publishes a GitHub release: Leon's
-# notarized .dmg for macOS (Apple Silicon) and the Linux binary. Both are
-# built side by side, then published together, so a release always has both.
-# The Linux build's dependencies come already built from main
+# notarized .dmg for macOS (Apple Silicon), the Linux binary and the Windows
+# one (`leon.exe`, zipped). All are built side by side, then published
+# together, so a release always has all three.
+# The Linux and Windows builds' dependencies come already built from main
 # (release-cache.yml): a tag can read main's caches but not another tag's, so
 # it saves none; the macOS build compiles its own, from an older macOS cache
 # when one is left. Its notes
@@ -120,8 +121,46 @@ jobs:
           path: leon-*-linux-x86_64.tar.gz
           if-no-files-found: error
 
+  windows:
+    needs: notes
+    concurrency:
+      group: release-windows
+      cancel-in-progress: true
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain from rust-toolchain.toml
+        run: rustup show
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release
+          save-if: false
+
+      - name: Build
+        run: cargo build -p leon --release --locked
+
+      - name: Check the icon GPUI loads from the executable
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path target/release/leon.exe).Path
+          if ($null -eq [System.Drawing.Icon]::ExtractIcon($exe, -1, 32)) {
+            throw "leon.exe is missing icon resource 1"
+          }
+
+      - name: Package
+        shell: pwsh
+        run: Compress-Archive -Path target/release/leon.exe -DestinationPath "leon-$env:GITHUB_REF_NAME-windows-x86_64.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: leon-*-windows-x86_64.zip
+          if-no-files-found: error
+
   publish:
-    needs: [macos, linux]
+    needs: [macos, linux, windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

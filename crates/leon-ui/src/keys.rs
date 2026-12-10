@@ -1,10 +1,11 @@
 //! The user's shortcuts (QUAL-6, I35): bound from Settings, bound again
 //! when they change, read back as a button shows them ("Send ↵").
 //!
-//! Most go through GPUI's keymap. Three act in a text box or on what runs,
-//! so they are caught first, in `intercept_keys`: Stop, and Send and Add
-//! comment when set to a key other than Enter (with Enter, the text box
-//! sends on Enter itself and Shift+Enter starts a line). While the game
+//! Most go through GPUI's keymap. Four act in a text box or on what runs,
+//! so they are caught first, in `intercept_keys`: Stop, Send answers (from
+//! an answer sheet), and Send and Add comment when set to a key other than
+//! Enter (with Enter, the text box sends on Enter itself and Shift+Enter
+//! starts a line). While the game
 //! is open (GAME-1), its keys, its quit key and its own shortcut are
 //! caught there first too, so they reach the game only (`game_keys`).
 
@@ -68,6 +69,7 @@ fn action(shortcut: Shortcut) -> Option<(Box<dyn Action>, Option<&'static str>)>
         // A key typed in a text box types there (Tab indents…).
         Shortcut::FocusMessage => return Some((Box::new(FocusMessage), Some(OUTSIDE_TEXT))),
         Shortcut::Send
+        | Shortcut::SendAnswers
         | Shortcut::LeaveTextBox
         | Shortcut::ClickUnderLeon
         | Shortcut::LeonScrollUp
@@ -273,6 +275,14 @@ impl Workspace {
             self.core.send(Intent::Stop(conversation));
             return true;
         }
+        // Send answers, from the answer sheet (CONV-25).
+        if is(Shortcut::SendAnswers)
+            && let Some(conversation) = self.current_conversation()
+            && self.sheet_has_keys(conversation, window, cx)
+        {
+            self.send_answers(conversation, window, cx);
+            return true;
+        }
         let focused = |input: &gpui::Entity<gpui_component::input::TextareaState>| {
             gpui::Focusable::focus_handle(input.read(cx), cx).is_focused(window)
         };
@@ -281,7 +291,7 @@ impl Workspace {
         if custom(Shortcut::Send) && focused(&self.composer) {
             self.send_composer(window, cx);
         } else if custom(Shortcut::Send) && focused(&self.form_text) {
-            self.submit_form(window, cx);
+            self.submit_form(cx);
         } else if custom(Shortcut::AddComment) && focused(&self.right.comment) {
             self.save_comment(window, cx);
         } else {
@@ -315,10 +325,10 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use gpui::OperatingSystem::Mac;
+    use gpui::{Keystroke, OperatingSystem::Mac};
     use leon_domain::Shortcut;
 
-    use super::{label, typing_in};
+    use super::{label, pressed, typing_in};
 
     /// Leon waits only while a text box has the focus, not for any focus.
     #[test]
@@ -352,5 +362,112 @@ mod tests {
             assert_eq!(label(key, Mac).as_deref(), Some(shown), "{key}");
         }
         assert_eq!(label("cmd-", Mac), None);
+    }
+
+    #[test]
+    fn pressed_requires_the_same_key_and_modifiers() {
+        let typed = Keystroke::parse_with_os("cmd-enter", Mac).unwrap();
+        assert!(pressed(&typed, "cmd-enter", Mac));
+        assert!(!pressed(&typed, "enter", Mac));
+        assert!(!pressed(&typed, "cmd-shift-enter", Mac));
+    }
+}
+
+#[cfg(all(test, feature = "preview"))]
+mod escape_tests {
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    use gpui::{Entity, TestAppContext, VisualTestContext};
+    use leon_core::{Detached, Intent, Snapshot, ports::SlashCommand};
+    use leon_domain::{ConversationId, FlowId, ProjectId, Status};
+
+    use crate::message_input::write_in;
+    use crate::workspace::{Tab, Workspace};
+    use crate::workspace_tests::{one_flow, workspace};
+
+    const SHOWN: ConversationId = ConversationId(3);
+
+    /// The one flow, its conversation shown and running, its project with
+    /// a `/release` command.
+    fn running(cx: &mut TestAppContext) -> (Entity<Workspace>, Detached, &mut VisualTestContext) {
+        let mut snapshot: Snapshot = one_flow();
+        Arc::make_mut(&mut snapshot.conversations)
+            .entry(SHOWN)
+            .and_modify(|s| s.status = Status::Running);
+        snapshot.commands = Arc::new(HashMap::from([(
+            ProjectId(2),
+            vec![SlashCommand {
+                name: "release".into(),
+                description: "Ship it".into(),
+                argument_hint: None,
+            }],
+        )]));
+        let (view, core, cx) = workspace(cx, snapshot);
+        view.update(cx, |w, cx| {
+            w.select(FlowId(1), cx);
+            w.tabs.insert(FlowId(1), Tab::Conversation(SHOWN));
+        });
+        (view, core, cx)
+    }
+
+    fn stopped(core: &mut Detached) -> bool {
+        std::iter::from_fn(|| core.intents.try_recv().ok().map(|(_, intent)| intent))
+            .any(|i| i == Intent::Stop(SHOWN))
+    }
+
+    #[gpui::test]
+    fn esc_closes_the_slash_list_before_it_stops(cx: &mut TestAppContext) {
+        let (view, mut core, cx) = running(cx);
+        let list_shown = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                view.update(cx, |w, cx| {
+                    w.slash_open = None;
+                    w.render_composer(SHOWN, None, window, cx);
+                    w.slash_open.is_some()
+                })
+            })
+        };
+        cx.update(|window, cx| {
+            view.update(cx, |w, cx| write_in(&w.composer, "/rel".into(), window, cx));
+        });
+        assert!(list_shown(cx));
+        cx.simulate_keystrokes("escape");
+        assert!(!list_shown(cx), "Esc closed the list");
+        assert!(!stopped(&mut core), "and did not stop the agent");
+        cx.simulate_keystrokes("escape");
+        assert!(stopped(&mut core), "the next Esc stops it");
+        // Typed again, the same command shows again.
+        for typed in ["/re", "/rel"] {
+            cx.update(|window, cx| {
+                view.update(cx, |w, cx| write_in(&w.composer, typed.into(), window, cx));
+            });
+            list_shown(cx);
+        }
+        assert!(list_shown(cx), "the list is back");
+    }
+
+    #[gpui::test]
+    fn esc_cancels_a_rename_before_it_stops(cx: &mut TestAppContext) {
+        let (view, mut core, cx) = running(cx);
+        cx.update(|window, cx| {
+            view.update(cx, |w, cx| {
+                w.start_rename(FlowId(1), window, cx);
+                let input = &w.rename.as_ref().expect("renaming").1;
+                input.update(cx, |state, cx| state.set_value("Other title", window, cx));
+            });
+        });
+        cx.simulate_keystrokes("escape");
+        assert!(view.read_with(cx, |w, _| w.rename.is_none()));
+        let intents: Vec<_> =
+            std::iter::from_fn(|| core.intents.try_recv().ok().map(|(_, intent)| intent)).collect();
+        assert!(
+            !intents
+                .iter()
+                .any(|i| matches!(i, Intent::Rename(..) | Intent::Stop(_))),
+            "{intents:?}"
+        );
+        cx.simulate_keystrokes("escape");
+        assert!(stopped(&mut core));
     }
 }

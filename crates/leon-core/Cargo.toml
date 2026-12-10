@@ -10,11 +10,16 @@ publish.workspace = true
 [dependencies]
 leon-domain.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "sync", "macros", "time"] }
+# `net`: the local connections between Leon's processes (`ipc`).
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "macros", "time", "net"] }
 tracing.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+getrandom.workspace = true
+
 [dev-dependencies]
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "io-util"] }
 
 [lints]
 workspace = true

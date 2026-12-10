@@ -566,6 +566,88 @@ fn rect_of(bounds: Bounds<Pixels>) -> Rect {
 mod tests {
     use super::{IDLE, IDLE_ALONE, Pace, pace};
 
+    #[cfg(feature = "preview")]
+    #[gpui::test]
+    fn joining_and_leaving_a_game_keeps_the_companion_and_its_latest_powers(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::workspace_tests::{one_flow, workspace};
+        use leon_domain::CompanionPower;
+
+        let mut snapshot = one_flow();
+        snapshot.settings.companion_powers.clear();
+        let (view, core, cx) = workspace(cx, snapshot.clone());
+        let game = cx.update(|window, cx| {
+            view.update(cx, |w, cx| {
+                w.toggle_companion(window, cx);
+                let game = w.game.clone().unwrap();
+                assert!(game.read(cx).is_alone());
+                w.toggle_game(window, cx);
+                w.toggle_companion(window, cx);
+                assert!(!game.read(cx).is_alone());
+                assert!(!game.read(cx).quitting());
+                game
+            })
+        });
+        snapshot.settings.companion_powers = vec![CompanionPower::Dash];
+        core.publish.send(snapshot.into()).unwrap();
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            view.update(cx, |w, cx| {
+                w.toggle_game(window, cx);
+                assert_eq!(w.game.as_ref(), Some(&game));
+                assert!(game.read(cx).is_alone());
+                assert!(game.read(cx).play.borrow().world.companion.unwrap().dash);
+                w.toggle_companion(window, cx);
+                assert!(game.read(cx).quitting());
+            });
+        });
+    }
+
+    #[cfg(feature = "preview")]
+    #[gpui::test]
+    fn game_keys_release_and_finished_games_stop_reporting_scores(cx: &mut gpui::TestAppContext) {
+        use crate::workspace_tests::{one_flow, workspace};
+        use gpui::{Keystroke, Modifiers};
+        use leon_core::Intent;
+
+        let (view, mut core, cx) = workspace(cx, one_flow());
+        let game = cx.update(|window, cx| {
+            view.update(cx, |w, cx| {
+                w.toggle_game(window, cx);
+                let game = w.game.clone().unwrap();
+                let held = |cx: &gpui::App| game.read(cx).play.borrow().world.input.any();
+                w.game_modifiers(
+                    Modifiers {
+                        shift: true,
+                        ..Modifiers::default()
+                    },
+                    window,
+                    cx,
+                );
+                assert!(held(cx));
+                w.game_modifiers(Modifiers::default(), window, cx);
+                assert!(!held(cx));
+                game.update(cx, |g, cx| g.press(super::Key::Left, cx));
+                assert!(held(cx));
+                w.game_key_up(
+                    &Keystroke::parse_with_os("shift-a", cx.platform_info().os).unwrap(),
+                    cx,
+                );
+                assert!(!held(cx));
+                game.update(cx, |_, cx| cx.emit(super::Best(7)));
+                w.end_game(cx);
+                assert!(game.read(cx).quitting());
+                game
+            })
+        });
+        assert_eq!(core.intents.try_recv().unwrap().1, Intent::GameBest(7));
+        game.update(cx, |_, cx| cx.emit(super::Finished));
+        assert!(view.read_with(cx, |w, _| w.game.is_none()));
+        game.update(cx, |_, cx| cx.emit(super::Best(8)));
+        assert!(core.intents.try_recv().is_err());
+    }
+
     #[test]
     fn frames_come_at_once_while_moving_slower_at_rest_and_never_when_unseen() {
         // (busy, alone, active, hidden, pace)

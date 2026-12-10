@@ -54,10 +54,16 @@ pub enum Entry {
         /// The tool reported a failure.
         failed: bool,
     },
-    /// A note from Leon: "Stopped by you", a setting change.
+    /// A note from Leon: a setting change, an answer to a question.
     Notice {
         /// Note text.
         text: String,
+    },
+    /// The user stopped the turn (CONV-6).
+    Stopped {
+        /// The conversations still working for it then, by name: their
+        /// answers wait with the rest (FLOW-1).
+        working: Vec<ConversationId>,
     },
     /// The CLI reported an error or stopped.
     Error {
@@ -138,21 +144,6 @@ pub fn talks_with_user(entries: &[TimedEntry]) -> bool {
     entries
         .iter()
         .any(|e| matches!(e.entry, Entry::User { .. } | Entry::ForYou { .. }))
-}
-
-/// What a transcript holds, as the flow diagram counts it (FLOW-4): its
-/// messages (the user's, the agent's, other agents') and its tool calls.
-pub fn activity(entries: &[TimedEntry]) -> (usize, usize) {
-    entries
-        .iter()
-        .fold((0, 0), |(messages, tools), e| match e.entry {
-            Entry::Tool { .. } => (messages, tools + 1),
-            Entry::User { .. }
-            | Entry::Agent { .. }
-            | Entry::FromAgent { .. }
-            | Entry::ForYou { .. } => (messages + 1, tools),
-            Entry::Notice { .. } | Entry::Error { .. } | Entry::TurnEnd { .. } => (messages, tools),
-        })
 }
 
 /// A transcript entry with its time (Unix milliseconds).
@@ -333,6 +324,54 @@ mod tests {
         }
     }
 
+    #[test]
+    fn figures_count_messages_and_tools_but_not_status_entries() {
+        use super::Entry;
+        let at = |entry| TimedEntry { at: 0, entry };
+        let entries = [
+            at(Entry::User { text: "ask".into() }),
+            at(Entry::Agent {
+                text: "answer".into(),
+            }),
+            at(Entry::FromAgent {
+                from: crate::ConversationId(2),
+                text: "review".into(),
+                answer: false,
+            }),
+            at(Entry::ForYou {
+                from: crate::ConversationId(2),
+                text: "for you".into(),
+            }),
+            at(Entry::Tool {
+                id: "1".into(),
+                name: "Ran".into(),
+                detail: "cargo test".into(),
+                purpose: None,
+                output: Some("ok".into()),
+                failed: false,
+            }),
+            at(Entry::Notice {
+                text: "notice".into(),
+            }),
+            at(Entry::Stopped {
+                working: vec![crate::ConversationId(2)],
+            }),
+            at(Entry::Error {
+                text: "error".into(),
+            }),
+            at(Entry::TurnEnd { usage: None }),
+        ];
+        let mut figures = crate::Figures::default();
+        figures.add(&entries);
+        assert_eq!(
+            (figures.messages, figures.yours, figures.tool_calls),
+            (4, 1, 1)
+        );
+        let mut none = crate::Figures::default();
+        none.add(&[]);
+        assert_eq!((none.messages, none.tool_calls), (0, 0));
+    }
+
     use super::{Entry, RunningTool, TimedEntry, Usage, running_tools};
 
     #[test]
@@ -459,6 +498,16 @@ mod tests {
         );
         let back: Entry = serde_json::from_str(&json).unwrap();
         assert_eq!(back, entry);
+    }
+
+    #[test]
+    fn a_stop_round_trips_with_who_still_works() {
+        let entry = Entry::Stopped {
+            working: vec![crate::ConversationId(2), crate::ConversationId(3)],
+        };
+        let json = serde_json::to_string(&entry).unwrap();
+        assert_eq!(json, r#"{"kind":"stopped","working":[2,3]}"#);
+        assert_eq!(serde_json::from_str::<Entry>(&json).unwrap(), entry);
     }
 
     #[test]

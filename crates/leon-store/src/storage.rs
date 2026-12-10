@@ -73,6 +73,14 @@ fn mark_row(row: &Row<'_>) -> rusqlite::Result<(i64, Option<LinkAfter>)> {
     Ok((row.get(0)?, mark))
 }
 
+fn next_id(tx: &rusqlite::Transaction<'_>, entity: &str) -> rusqlite::Result<i64> {
+    tx.query_row(
+        "UPDATE id_sequences SET next_id = next_id + 1 WHERE entity = ?1 RETURNING next_id - 1",
+        [entity],
+        |row| row.get(0),
+    )
+}
+
 impl Store {
     /// Gives each row of `ids` its index as its place, in one transaction:
     /// `update` sets row `?1`'s place to `?2`.
@@ -111,10 +119,11 @@ fn flow_row(row: &Row<'_>) -> rusqlite::Result<Flow> {
         links: Vec::new(),
         after: Vec::new(),
         todo_position: row.get(8)?,
+        map: row.get(10)?,
     })
 }
 
-const CONVERSATION_COLUMNS: &str = "id, flow_id, started_by, backend, agent, model, effort, permission, working_dir, cli_session, unread, folder, tab_closed, failed, continues";
+const CONVERSATION_COLUMNS: &str = "id, flow_id, started_by, backend, agent, model, effort, permission, working_dir, cli_session, unread, folder, tab_closed, failed, continues, stopped";
 
 fn conversation_row(row: &Row<'_>) -> rusqlite::Result<Conversation> {
     let backend: String = row.get(3)?;
@@ -136,6 +145,7 @@ fn conversation_row(row: &Row<'_>) -> rusqlite::Result<Conversation> {
         tab_closed: row.get(12)?,
         failed: row.get(13)?,
         continues: row.get::<_, Option<i64>>(14)?.map(ConversationId),
+        stopped: row.get(15)?,
     })
 }
 
@@ -205,6 +215,18 @@ impl Storage for Store {
         crate::waiting::save(&mut self.lock(), id, waiting)
     }
 
+    fn asked(&self) -> Result<Vec<(ConversationId, Vec<leon_domain::AskedQuestion>)>, PortError> {
+        crate::asked::asked(&self.lock())
+    }
+
+    fn save_asked(
+        &self,
+        id: ConversationId,
+        asked: &[leon_domain::AskedQuestion],
+    ) -> Result<(), PortError> {
+        crate::asked::save(&mut self.lock(), id, asked)
+    }
+
     fn reviewed_files(&self) -> Result<Vec<leon_domain::Reviewed>, PortError> {
         crate::reviewed::all(&self.lock())
     }
@@ -239,6 +261,22 @@ impl Storage for Store {
         crate::todos::edit(&self.lock(), id, when_what)
     }
 
+    fn noted(&self) -> Result<Vec<leon_domain::Noted>, PortError> {
+        crate::noted::noted(&self.lock())
+    }
+
+    fn add_noted(&self, noted: leon_domain::Noted) -> Result<leon_domain::Noted, PortError> {
+        crate::noted::add(&self.lock(), noted)
+    }
+
+    fn set_undone(&self, id: leon_domain::NotedId) -> Result<(), PortError> {
+        crate::noted::set_undone(&self.lock(), id)
+    }
+
+    fn update_noted(&self, noted: &leon_domain::Noted) -> Result<(), PortError> {
+        crate::noted::update(&self.lock(), noted)
+    }
+
     fn set_project_collapsed(&self, id: ProjectId, collapsed: bool) -> Result<(), PortError> {
         self.lock()
             .execute(
@@ -255,7 +293,7 @@ impl Storage for Store {
         let mut stmt = conn
             .prepare_cached(
                 "SELECT id, project_id, title, pinned, archived, unread, updated_at, folders, todo_position,
-                        archived_at
+                        archived_at, map
                  FROM flows
                  ORDER BY updated_at DESC, id DESC",
             )
@@ -303,14 +341,17 @@ impl Storage for Store {
 
     fn create_flow(&self, project: ProjectId, title: &str, now: i64) -> Result<Flow, PortError> {
         const C: &str = "creating a flow";
-        let conn = self.lock();
-        conn.execute(
-            "INSERT INTO flows (project_id, title, updated_at) VALUES (?1, ?2, ?3)",
-            params![project.0, title, now],
+        let mut conn = self.lock();
+        let tx = conn.transaction().map_err(err(C))?;
+        let id = next_id(&tx, "flow").map_err(err(C))?;
+        tx.execute(
+            "INSERT INTO flows (id, project_id, title, updated_at) VALUES (?1, ?2, ?3, ?4)",
+            params![id, project.0, title, now],
         )
         .map_err(err(C))?;
+        tx.commit().map_err(err(C))?;
         Ok(Flow {
-            id: FlowId(conn.last_insert_rowid()),
+            id: FlowId(id),
             project,
             title: title.to_owned(),
             pinned: false,
@@ -321,6 +362,7 @@ impl Storage for Store {
             links: Vec::new(),
             after: Vec::new(),
             todo_position: 0,
+            map: false,
         })
     }
 
@@ -330,7 +372,7 @@ impl Storage for Store {
         let tx = conn.transaction().map_err(err(C))?;
         tx.execute(
             "UPDATE flows SET title = ?2, pinned = ?3, archived = ?4, unread = ?5, updated_at = ?6,
-             folders = ?7, archived_at = ?8 WHERE id = ?1",
+             folders = ?7, archived_at = ?8, map = ?9 WHERE id = ?1",
             params![
                 c.id.0,
                 c.title,
@@ -341,6 +383,7 @@ impl Storage for Store {
                 serde_json::Value::from(c.folders.iter().map(|p| path_text(p)).collect::<Vec<_>>())
                     .to_string(),
                 c.archived,
+                c.map,
             ],
         )
         .map_err(err(C))?;
@@ -408,6 +451,28 @@ impl Storage for Store {
             .map_err(err("saving the game's best"))
     }
 
+    fn clone_parent(&self) -> Result<Option<PathBuf>, PortError> {
+        let path: Option<String> = self
+            .lock()
+            .query_row("SELECT path FROM clone_parent WHERE id = 1", [], |row| {
+                row.get(0)
+            })
+            .optional()
+            .map_err(err("reading the folder last cloned into"))?;
+        Ok(path.map(PathBuf::from))
+    }
+
+    fn save_clone_parent(&self, parent: &Path) -> Result<(), PortError> {
+        self.lock()
+            .execute(
+                "INSERT INTO clone_parent (id, path) VALUES (1, ?1)
+                 ON CONFLICT (id) DO UPDATE SET path = excluded.path",
+                [parent.to_string_lossy()],
+            )
+            .map(drop)
+            .map_err(err("keeping the folder last cloned into"))
+    }
+
     fn set_folded_group(&self, key: &str, folded: bool) -> Result<(), PortError> {
         let sql = if folded {
             "INSERT OR IGNORE INTO folded_groups (key) VALUES (?1)"
@@ -421,11 +486,35 @@ impl Storage for Store {
     }
 
     fn remove_project(&self, id: ProjectId) -> Result<(), PortError> {
-        // Its flows, conversations and entries go with it (ON DELETE CASCADE).
-        self.lock()
-            .execute("DELETE FROM projects WHERE id = ?1", [id.0])
-            .map(drop)
-            .map_err(err("removing a project"))
+        const C: &str = "removing a project";
+        let mut conn = self.lock();
+        let tx = conn.transaction().map_err(err(C))?;
+        let path: Option<String> = tx
+            .query_row("SELECT path FROM projects WHERE id = ?1", [id.0], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(err(C))?;
+        if let Some(path) = path {
+            crate::bindings::unbind_inside(&tx, Path::new(&path))?;
+        }
+        // Its flows, conversations and entries go with it, and its own
+        // members' folders (ON DELETE CASCADE).
+        tx.execute("DELETE FROM projects WHERE id = ?1", [id.0])
+            .map_err(err(C))?;
+        tx.commit().map_err(err(C))
+    }
+
+    fn bindings(&self) -> Result<Vec<leon_domain::Binding>, PortError> {
+        crate::bindings::all(&self.lock())
+    }
+
+    fn bind(&self, binding: &leon_domain::Binding) -> Result<(), PortError> {
+        crate::bindings::bind(&self.lock(), binding)
+    }
+
+    fn unbind(&self, workspace: ProjectId, member: &str) -> Result<(), PortError> {
+        crate::bindings::unbind(&self.lock(), workspace, member)
     }
 
     fn delete_flow(&self, id: FlowId) -> Result<(), PortError> {
@@ -437,12 +526,15 @@ impl Storage for Store {
 
     fn create_conversation(&self, new: &NewConversation) -> Result<Conversation, PortError> {
         const C: &str = "creating a conversation";
-        let conn = self.lock();
+        let mut conn = self.lock();
+        let tx = conn.transaction().map_err(err(C))?;
+        let id = next_id(&tx, "conversation").map_err(err(C))?;
         let s = &new.settings;
-        conn.execute(
-            "INSERT INTO conversations (flow_id, started_by, continues, backend, agent, model, effort, permission, working_dir)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        tx.execute(
+            "INSERT INTO conversations (id, flow_id, started_by, continues, backend, agent, model, effort, permission, working_dir)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
+                id,
                 new.flow.0,
                 new.started_by.map(|id| id.0),
                 new.continues.map(|id| id.0),
@@ -455,8 +547,9 @@ impl Storage for Store {
             ],
         )
         .map_err(err(C))?;
+        tx.commit().map_err(err(C))?;
         Ok(Conversation {
-            id: ConversationId(conn.last_insert_rowid()),
+            id: ConversationId(id),
             flow: new.flow,
             started_by: new.started_by,
             continues: new.continues,
@@ -467,7 +560,15 @@ impl Storage for Store {
             folder: None,
             tab_closed: false,
             failed: false,
+            stopped: false,
         })
+    }
+
+    fn delete_conversation(&self, id: ConversationId) -> Result<(), PortError> {
+        self.lock()
+            .execute("DELETE FROM conversations WHERE id = ?1", [id.0])
+            .map(drop)
+            .map_err(err("rolling back a conversation"))
     }
 
     fn update_conversation(&self, a: &Conversation) -> Result<(), PortError> {
@@ -476,7 +577,7 @@ impl Storage for Store {
             .execute(
                 "UPDATE conversations SET backend = ?2, agent = ?3, model = ?4, effort = ?5, permission = ?6,
                  working_dir = ?7, cli_session = ?8, unread = ?9, folder = ?10, tab_closed = ?11,
-                 failed = ?12
+                 failed = ?12, stopped = ?13
                  WHERE id = ?1",
                 params![
                     a.id.0,
@@ -490,7 +591,8 @@ impl Storage for Store {
                     a.unread,
                     a.folder.as_deref().map(path_text),
                     a.tab_closed,
-                    a.failed
+                    a.failed,
+                    a.stopped
                 ],
             )
             .map(drop)
@@ -585,8 +687,10 @@ impl Store {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use leon_core::ports::{NewConversation, Storage};
-    use leon_domain::{BackendKind, ConversationSettings, Entry, GhRef, LinkAfter, TimedEntry};
+    use leon_core::ports::{NewConversation, Sent, Storage, Waiting, WaitingFor};
+    use leon_domain::{
+        BackendKind, ConversationSettings, DiffTab, Entry, GhRef, LinkAfter, Reviewed, TimedEntry,
+    };
 
     use crate::Store;
 
@@ -672,8 +776,10 @@ mod tests {
         conversation.folder = Some(PathBuf::from("/code/api/.worktrees/fix"));
         conversation.tab_closed = true;
         conversation.failed = true;
+        conversation.stopped = true;
         store.update_conversation(&conversation).unwrap();
         conv.pinned = true;
+        conv.map = true;
         conv.folders = vec![
             PathBuf::from("/code/api/.worktrees/fix"),
             PathBuf::from("/code/web/.worktrees/fix"),
@@ -754,6 +860,89 @@ mod tests {
         assert_eq!(store.entries(conversation.id).unwrap(), Vec::new());
     }
 
+    #[test]
+    fn flow_and_conversation_ids_are_not_reused_after_deletion() {
+        let store = Store::open_in_memory().unwrap();
+        let project = store.add_project("api", Path::new("/code/api"), 1).unwrap();
+        let new_conversation = |flow| NewConversation {
+            flow,
+            started_by: None,
+            continues: None,
+            settings: settings(),
+            working_dir: PathBuf::from("/code/api"),
+        };
+
+        let first = store.create_flow(project.id, "First", 1).unwrap();
+        let first_conversation = store
+            .create_conversation(&new_conversation(first.id))
+            .unwrap();
+        let highest = store.create_flow(project.id, "Highest", 2).unwrap();
+        let highest_conversation = store
+            .create_conversation(&new_conversation(highest.id))
+            .unwrap();
+        store.delete_flow(highest.id).unwrap();
+
+        let replacement = store.create_flow(project.id, "Replacement", 3).unwrap();
+        let replacement_conversation = store
+            .create_conversation(&new_conversation(replacement.id))
+            .unwrap();
+        assert!(replacement.id.0 > highest.id.0);
+        assert!(replacement_conversation.id.0 > highest_conversation.id.0);
+
+        store.delete_flow(first.id).unwrap();
+        store.delete_flow(replacement.id).unwrap();
+        let after_all_deleted = store.create_flow(project.id, "After all", 4).unwrap();
+        let after_all_deleted_conversation = store
+            .create_conversation(&new_conversation(after_all_deleted.id))
+            .unwrap();
+        assert!(after_all_deleted.id.0 > replacement.id.0);
+        assert!(after_all_deleted_conversation.id.0 > replacement_conversation.id.0);
+        assert!(first_conversation.id.0 < highest_conversation.id.0);
+    }
+
+    #[test]
+    fn flow_and_conversation_id_high_water_marks_survive_reopening() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.db");
+        let new_conversation = |flow| NewConversation {
+            flow,
+            started_by: None,
+            continues: None,
+            settings: settings(),
+            working_dir: PathBuf::from("/code/api"),
+        };
+        let (project_id, first_flow_id, first_conversation_id) = {
+            let store = Store::open(&path).unwrap();
+            let project = store.add_project("api", Path::new("/code/api"), 1).unwrap();
+            let flow = store.create_flow(project.id, "First", 1).unwrap();
+            let conversation = store
+                .create_conversation(&new_conversation(flow.id))
+                .unwrap();
+            store.delete_flow(flow.id).unwrap();
+            (project.id, flow.id, conversation.id)
+        };
+
+        let (second_flow_id, second_conversation_id) = {
+            let store = Store::open(&path).unwrap();
+            let flow = store.create_flow(project_id, "Second", 2).unwrap();
+            let conversation = store
+                .create_conversation(&new_conversation(flow.id))
+                .unwrap();
+            assert!(flow.id.0 > first_flow_id.0);
+            assert!(conversation.id.0 > first_conversation_id.0);
+            store.delete_flow(flow.id).unwrap();
+            (flow.id, conversation.id)
+        };
+
+        let store = Store::open(&path).unwrap();
+        let flow = store.create_flow(project_id, "Third", 3).unwrap();
+        let conversation = store
+            .create_conversation(&new_conversation(flow.id))
+            .unwrap();
+        assert!(flow.id.0 > second_flow_id.0);
+        assert!(conversation.id.0 > second_conversation_id.0);
+    }
+
     /// Who started a conversation and whose work it carries on are saved
     /// with it (FLOW-4).
     #[test]
@@ -826,6 +1015,19 @@ mod tests {
         assert_eq!(store.game_best().unwrap(), 17);
     }
 
+    /// Migration 30: the folder last cloned into, one row (HOST-3).
+    #[test]
+    fn the_folder_last_cloned_into_is_kept() {
+        let store = Store::open_in_memory().unwrap();
+        assert_eq!(store.clone_parent().unwrap(), None);
+        store.save_clone_parent(Path::new("/src")).unwrap();
+        store.save_clone_parent(Path::new("/work/repos")).unwrap();
+        assert_eq!(
+            store.clone_parent().unwrap(),
+            Some(PathBuf::from("/work/repos"))
+        );
+    }
+
     #[test]
     fn folded_groups_are_kept() {
         let store = Store::open_in_memory().unwrap();
@@ -849,6 +1051,91 @@ mod tests {
             Store::open(&path).unwrap().list_projects().unwrap().len(),
             1
         );
+    }
+
+    /// A restart keeps a conversation tree and all of its related state; deleting
+    /// one flow leaves another flow and its data untouched (FLOW-1, I30, GIT-8).
+    #[test]
+    fn a_real_database_keeps_related_state_and_isolates_deleted_flow() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.db");
+        let store = Store::open(&path).unwrap();
+        let api = store.add_project("api", Path::new("/code/api"), 1).unwrap();
+        let web = store.add_project("web", Path::new("/code/web"), 2).unwrap();
+        let api_flow = store.create_flow(api.id, "Ship", 3).unwrap();
+        let web_flow = store.create_flow(web.id, "Docs", 4).unwrap();
+        let new = |flow, started_by, working_dir| NewConversation {
+            flow,
+            started_by,
+            continues: None,
+            settings: settings(),
+            working_dir: PathBuf::from(working_dir),
+        };
+        let planner = store
+            .create_conversation(&new(api_flow.id, None, "/code/api"))
+            .unwrap();
+        let coder = store
+            .create_conversation(&new(api_flow.id, Some(planner.id), "/code/api"))
+            .unwrap();
+        let web_agent = store
+            .create_conversation(&new(web_flow.id, None, "/code/web"))
+            .unwrap();
+        let entry = TimedEntry {
+            at: 10,
+            entry: Entry::Agent {
+                text: "Docs are ready".into(),
+            },
+        };
+        store.append_entry(coder.id, &entry).unwrap();
+
+        let waiting = WaitingFor {
+            queued: vec![(
+                "Also update the changelog".into(),
+                vec![PathBuf::from("/data/changelog.png")],
+            )],
+            inbox: vec![Waiting {
+                from: planner.id,
+                text: "Review the docs".into(),
+                sent: Sent::Request,
+            }],
+        };
+        store.save_waiting(coder.id, &waiting).unwrap();
+        store
+            .add_todo(api_flow.id, ("After review", "Publish"), Some(coder.id), 20)
+            .unwrap();
+        let web_todo = store
+            .add_todo(web_flow.id, ("Tomorrow", "Publish docs"), None, 21)
+            .unwrap();
+        let mark = Reviewed {
+            folder: PathBuf::from("/code/api"),
+            tab: DiffTab::Changes,
+            path: "src/lib.rs".into(),
+            fingerprint: 42,
+        };
+        store.set_reviewed(&mark, true).unwrap();
+        drop(store);
+
+        let store = Store::open(&path).unwrap();
+        let coder_id = coder.id;
+        assert_eq!(
+            store.list_conversations().unwrap(),
+            [planner, coder, web_agent.clone()]
+        );
+        assert_eq!(store.entries(coder_id).unwrap(), [entry]);
+        assert_eq!(store.waiting().unwrap(), [(coder_id, waiting)]);
+        assert_eq!(store.todos().unwrap().len(), 2);
+        assert_eq!(store.reviewed_files().unwrap(), std::slice::from_ref(&mark));
+
+        store.delete_flow(api_flow.id).unwrap();
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.list_flows().unwrap(), [web_flow]);
+        assert_eq!(store.list_conversations().unwrap(), [web_agent]);
+        assert_eq!(store.entries(coder_id).unwrap(), []);
+        assert_eq!(store.waiting().unwrap(), []);
+        assert_eq!(store.todos().unwrap(), [web_todo]);
+        // Review marks belong to a folder, independently of its flows.
+        assert_eq!(store.reviewed_files().unwrap(), [mark]);
     }
 
     /// Projects come in the order the user put them, kept across restarts;

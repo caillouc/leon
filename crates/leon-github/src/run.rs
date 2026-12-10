@@ -51,8 +51,8 @@ pub(crate) fn gh(
     args: &[String],
     dir: Option<&Path>,
 ) -> Result<String, GhError> {
-    let out = command(path, args, dir)
-        .output()
+    let mut command = command(path, args, dir);
+    let out = leon_core::programs::run_cli(&mut command, transfers(args))
         .map_err(|e| spawn_error(&e, dir))?;
     if out.status.success() {
         return String::from_utf8(out.stdout).map_err(|e| GhError::Failed(e.to_string()));
@@ -63,10 +63,16 @@ pub(crate) fn gh(
     ))
 }
 
+/// A release download or a clone transfers from the network: the long
+/// deadline. Other commands read or change little: the short one.
+fn transfers(args: &[String]) -> bool {
+    matches!(args, [a, b, ..] if (a == "release" && b == "download") || (a == "repo" && b == "clone"))
+}
+
 /// The `gh` command: no prompt, no colour, no update notice, and the
 /// repository taken from `dir`, never from `GH_REPO`.
-fn command(path: Option<&OsString>, args: &[String], dir: Option<&Path>) -> Command {
-    let mut cmd = Command::new("gh");
+pub(crate) fn command(path: Option<&OsString>, args: &[String], dir: Option<&Path>) -> Command {
+    let mut cmd = leon_core::programs::command(path, "gh");
     cmd.args(args)
         .env("GH_PROMPT_DISABLED", "1")
         .env("NO_COLOR", "1")
@@ -76,14 +82,28 @@ fn command(path: Option<&OsString>, args: &[String], dir: Option<&Path>) -> Comm
     if let Some(dir) = dir {
         cmd.current_dir(dir);
     }
-    if let Some(path) = path {
-        cmd.env("PATH", path);
+    cmd
+}
+
+/// The variables that make `gh` print what it sends and gets, which a
+/// login's answer could carry a token in: `GH_DEBUG` (`api`: HTTP
+/// traffic), its older `DEBUG`, and `GH_TELEMETRY` (`log`: to stderr)
+/// (`gh help environment`, cli/cli v2.101.0's `help_topic.go` and
+/// `utils.go`, read 2026-12-05).
+const DEBUG_VARS: [&str; 3] = ["GH_DEBUG", "DEBUG", "GH_TELEMETRY"];
+
+/// [`command`] for `gh`'s own login (I51), whatever debug output the user
+/// asked of `gh`, never any: what it prints is shown when it fails.
+pub(crate) fn login_command(path: Option<&OsString>, args: &[String]) -> Command {
+    let mut cmd = command(path, args, None);
+    for var in DEBUG_VARS {
+        cmd.env_remove(var);
     }
     cmd
 }
 
 /// `gh` could not be started: a missing folder also reads as "not found".
-fn spawn_error(error: &io::Error, dir: Option<&Path>) -> GhError {
+pub(crate) fn spawn_error(error: &io::Error, dir: Option<&Path>) -> GhError {
     match dir {
         Some(dir) if !dir.is_dir() => GhError::Failed("the folder does not exist".into()),
         _ if error.kind() == io::ErrorKind::NotFound => GhError::Missing,
@@ -113,7 +133,19 @@ mod tests {
     use std::io;
     use std::path::Path;
 
-    use super::{GhError, classify, command, spawn_error};
+    use super::{GhError, classify, command, spawn_error, transfers};
+
+    /// Leon's download and a clone may take minutes; reads keep the short
+    /// deadline.
+    #[test]
+    fn only_transfers_get_the_long_deadline() {
+        let download = crate::release::download("acme/leon", "0.4.2", "a.dmg", Path::new("/x"));
+        assert!(transfers(&download));
+        assert!(transfers(&crate::query::clone("acme/api", Path::new("/x"))));
+        assert!(!transfers(&crate::release::latest("acme/leon")));
+        assert!(!transfers(&crate::query::comment("acme/api", 1, "hi")));
+        assert!(!transfers(&crate::query::my_repositories()));
+    }
 
     /// Recorded from gh 2.101.0 (2026-11-17).
     #[test]
@@ -176,6 +208,16 @@ mod tests {
             spawn_error(&not_found, Some(Path::new("/leon-test-missing-folder"))),
             GhError::Failed("the folder does not exist".into())
         );
+    }
+
+    #[test]
+    fn a_login_never_prints_what_gh_sends_and_gets() {
+        let cmd = super::login_command(None, &["auth".into()]);
+        let envs: Vec<_> = cmd.get_envs().collect();
+        for var in ["GH_DEBUG", "DEBUG", "GH_TELEMETRY", "GH_REPO"] {
+            assert!(envs.contains(&(OsStr::new(var), None)), "{var}");
+        }
+        assert!(envs.contains(&(OsStr::new("GH_PROMPT_DISABLED"), Some(OsStr::new("1")))));
     }
 
     #[test]

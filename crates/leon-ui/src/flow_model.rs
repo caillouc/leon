@@ -162,14 +162,7 @@ pub(crate) fn build(
                 .started_by
                 .map_or(Node::You, Node::Conversation),
         );
-        let settings = &s.conversation.settings;
-        agent.insert(
-            me,
-            settings
-                .agent
-                .clone()
-                .unwrap_or_else(|| settings.backend.display_name().to_owned()),
-        );
+        agent.insert(me, crate::agent_color::agent_of(s));
         nodes.push(me);
     }
     let continues: HashMap<Node, Node> = conversations
@@ -248,7 +241,10 @@ pub(crate) fn build(
                         );
                     }
                 }
-                Entry::Tool { .. } | Entry::Notice { .. } | Entry::Error { .. } => {}
+                Entry::Tool { .. }
+                | Entry::Notice { .. }
+                | Entry::Stopped { .. }
+                | Entry::Error { .. } => {}
             }
         }
         if let Some(q) = &s.question {
@@ -298,6 +294,9 @@ pub(crate) fn status_text(s: &ConversationView, waiting_for: &[String]) -> Strin
             )
         }
         Status::Running => "Working".to_owned(),
+        Status::NeedsInput if !s.asked.is_empty() => {
+            crate::answer_sheet::questions_for_you(s.asked.len())
+        }
         Status::NeedsInput => "Waiting for your answer".to_owned(),
         Status::Error => "Stopped with an error".to_owned(),
         Status::Idle if waiting_for.is_empty() => "Done".to_owned(),

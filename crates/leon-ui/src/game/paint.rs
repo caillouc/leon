@@ -401,6 +401,46 @@ pub(super) fn ground(play: &Play, window: &mut Window) {
 mod tests {
     use super::hint_alpha;
 
+    #[test]
+    fn a_tilted_square_stays_above_its_support_as_it_changes_shape() {
+        use super::{Shape, placed};
+        for turn in [0., 45., 90., 180., 315.] {
+            let mut shape = Shape {
+                turn,
+                sx: 1.25,
+                sy: 0.8,
+                drift: 2.,
+                ..Shape::default()
+            };
+            shape.lift = shape.reach_below();
+            let place = placed((10., 20.), 12., shape);
+            let bottom = [(-0.5, -0.5), (-0.5, 0.5), (0.5, -0.5), (0.5, 0.5)]
+                .map(|p| place(p).1)
+                .into_iter()
+                .fold(f32::MIN, f32::max);
+            assert!((bottom - 32.).abs() < 1e-4, "{turn} degrees");
+        }
+    }
+
+    #[test]
+    fn power_effects_match_their_marks_and_fading_preserves_the_hue() {
+        use super::{Tint, faded, power_colour, tint};
+        use crate::game::world::Power;
+        let mut colors = Vec::new();
+        for power in Power::ALL {
+            let color = power_colour(power);
+            assert!(!colors.contains(&color));
+            colors.push(color);
+            assert_eq!(tint(Tint::Power(power)), color);
+            assert_eq!(faded(color, 1.2), color);
+            assert_eq!(faded(color, -0.2), gpui::Rgba { a: 0., ..color });
+        }
+        for i in 0..4 {
+            assert_eq!(tint(Tint::Confetti(i)), tint(Tint::Confetti(i + 4)));
+        }
+        assert_ne!(tint(Tint::Goal), tint(Tint::Dust));
+    }
+
     /// The arrow to a new flag shows while it is new and far, and fades.
     #[test]
     fn the_hint_to_a_new_flag_shows_while_it_is_new_and_far() {

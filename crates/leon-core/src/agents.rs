@@ -2,7 +2,7 @@
 //! MCP server, messages between conversations, answers sent back to the
 //! conversation that asked.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use leon_domain::{ConversationId, Entry, FlowId, Status};
 
@@ -11,13 +11,26 @@ use crate::ports::{AppToolCall, AppToolRequest, NewConversation};
 use crate::state::{ConversationState, Sent, Waiting};
 
 impl Core {
+    /// A call naming a folder runs once the folder is checked (FLOW-1).
     pub(crate) fn on_tool(&mut self, request: AppToolRequest) {
+        let dir = crate::folders::named_folder(&request.call).map(|dir| {
+            crate::folders::allowed_folder(dir, &self.state.projects).map(|()| dir.to_owned())
+        });
+        match dir {
+            Some(Ok(dir)) => self.check_folder(dir, request),
+            Some(Err(error)) => self.run_tool(request, Err(error)),
+            None => self.run_tool(request, Ok(())),
+        }
+    }
+
+    /// Runs a tool call whose folder, if any, was `checked`.
+    pub(crate) fn run_tool(&mut self, request: AppToolRequest, checked: Result<(), String>) {
         let AppToolRequest {
             conversation,
             call,
             reply,
         } = request;
-        let result = self.tool(conversation, call);
+        let result = checked.and_then(|()| self.tool(conversation, call));
         if reply.send(result).is_err() {
             tracing::debug!(
                 conversation = conversation.0,
@@ -69,7 +82,6 @@ impl Core {
                 Ok("Renamed the flow.".to_owned())
             }
             AppToolCall::SetWorkingDirectory { path } => {
-                check_dir(&path)?;
                 let shown = path.display().to_string();
                 self.find_working_tree(caller, flow, path, crate::folders::Came::Said);
                 Ok(format!("Leon now shows the changes in {shown}."))
@@ -90,6 +102,8 @@ impl Core {
             AppToolCall::ListTodos => Ok(self.list_todos(flow)),
             AppToolCall::MarkTodoDone { todo } => self.agent_todo(flow, todo, false),
             AppToolCall::RemoveTodo { todo } => self.agent_todo(flow, todo, true),
+            AppToolCall::Remember(note) => self.remember(flow, &note),
+            AppToolCall::AskQuestions(questions) => self.ask_questions(caller, questions),
         }
     }
 
@@ -138,13 +152,7 @@ impl Core {
             None => None,
         };
         let given = working_directory.is_some();
-        let working_dir = match working_directory {
-            Some(path) => {
-                check_dir(&path)?;
-                path
-            }
-            None => from.working_dir,
-        };
+        let working_dir = working_directory.unwrap_or(from.working_dir);
         let mut settings = from.settings;
         settings.agent = agent.map(ToOwned::to_owned);
         // Its file's model picks its CLI (EXT-6); else the caller's (I7).
@@ -233,16 +241,22 @@ impl Core {
         if text.trim().is_empty() {
             return Err("The message is empty.".to_owned());
         }
-        let busy = self
+        let (busy, stopped) = self
             .state
             .conversations
             .get(&target)
             .filter(|s| s.conversation.flow == flow)
-            .map(|s| !ready(s.status))
+            .map(|s| (!ready(s.status), s.conversation.stopped))
             .ok_or_else(|| format!("Conversation {} is not in this flow.", target.0))?;
         let name = self.state.conversation_name(target);
         self.message(caller, target, text.to_owned(), Sent::Request);
-        Ok(if busy {
+        Ok(if stopped {
+            format!(
+                "{name} (conversation {}) was stopped by the user: your message waits until \
+                 the user writes to it. Do not wait for its answer.",
+                target.0
+            )
+        } else if busy {
             format!(
                 "{name} (conversation {}) is busy: your message is sent when it finishes. \
                  Its answer will arrive here as a new message.",
@@ -278,7 +292,7 @@ impl Core {
         let Some(s) = self.state.conversations.get_mut(&to) else {
             return;
         };
-        if !ready(s.status) {
+        if !ready(s.status) || s.conversation.stopped {
             s.inbox.push_back(Waiting { from, text, sent });
             self.save_waiting(to);
             return;
@@ -349,7 +363,8 @@ pub(crate) fn ready(status: Status) -> bool {
 
 /// The answer of the turn that just ended: its agent messages since the
 /// last message it received or its previous turn's end (a turn its CLI
-/// started by itself), plus its error when it failed.
+/// started by itself), plus its error when it failed. Stopped by the
+/// user, it says so first: the asker must not take it as finished (CONV-6).
 fn last_answer(s: &ConversationState, failed: bool) -> String {
     let entries = s
         .transcript
@@ -374,28 +389,24 @@ fn last_answer(s: &ConversationState, failed: bool) -> String {
         })
         .map_or(0, |i| i + 1);
     let mut parts: Vec<&str> = Vec::new();
+    let mut stopped = false;
     for e in &entries[start..] {
         match &e.entry {
             Entry::Agent { text } => parts.push(text),
             Entry::Error { text } if failed => parts.push(text),
+            Entry::Stopped { .. } => stopped = true,
             _ => {}
         }
     }
     match (parts.is_empty(), failed) {
+        (true, _) if stopped => "The user stopped it before it wrote an answer.".to_owned(),
+        (false, _) if stopped => format!(
+            "The user stopped it before it finished.\n\n{}",
+            parts.join("\n\n")
+        ),
         (true, true) => "It stopped with an error before answering.".to_owned(),
         (true, false) => "It finished without a written answer.".to_owned(),
         (false, true) => format!("It stopped with an error.\n\n{}", parts.join("\n\n")),
         (false, false) => parts.join("\n\n"),
     }
-}
-
-/// An absolute path to an existing folder.
-fn check_dir(path: &Path) -> Result<(), String> {
-    if !path.is_absolute() {
-        return Err(format!("{} is not an absolute path.", path.display()));
-    }
-    if !tokio::task::block_in_place(|| path.is_dir()) {
-        return Err(format!("{} is not a folder.", path.display()));
-    }
-    Ok(())
 }

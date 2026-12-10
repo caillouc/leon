@@ -36,8 +36,8 @@ subscription: Claude Code, Codex and Copilot CLI (D7).
   left and right panes are resized by dragging their edge.
   The right pane closes with its panel button, or by dragging its edge far
   enough; the same button in the flow's header opens it again. On a flow
-  with nothing for Info (no pull request, issue or open to-do) it is closed
-  until the user opens it on that flow.
+  with nothing for Info (no pull request, issue, open to-do, Projects
+  touched or Learned) it is closed until the user opens it on that flow.
 - **NAV-2** Flows grouped by project/folder. Click a project to fold or
   unfold its flows; the choice is kept; its folder icon shows open or
   closed. A project without flows (none, or all pinned or archived) shows
@@ -85,10 +85,11 @@ subscription: Claude Code, Codex and Copilot CLI (D7).
 - **NAV-8** Rename, pin, mark as unread, archive and delete a flow from its
   right-click menu in the left pane; search flows. Rename edits the title in
   place, its text selected: typing replaces it, a click places the caret or
-  selects text; Enter or a click elsewhere saves it. A message the user
+  selects text; Enter or a click elsewhere saves it, Esc cancels it. A message the user
   sends in an archived flow takes it out of the archive. The archive lists
-  the flow archived last first, each saying since when it is there
-  ("Archived 3d ago"). A flow in the
+  the flow archived last first, each saying since when it is there and
+  when Leon deletes it ("Archived 3d ago · deleted in 27d"); the menu's
+  Archive says it too ("Archive (deleted after 30 days)"). A flow in the
   archive for more than a month (30 days) is deleted by Leon, looked for at
   launch and once a day while it runs; one archived before this rule counts
   from the update that brought it. A deleted flow leaves nothing of Leon's:
@@ -133,9 +134,16 @@ subscription: Claude Code, Codex and Copilot CLI (D7).
   use.
 - **CONV-5** Change CLI, model, effort or permission mid-conversation. When the
   CLI can't switch live, a new CLI session starts with the previous context.
+  A change made while the agent answers applies from the next message: the
+  answer goes on with what it began with.
 - **CONV-6** Stop a running answer. A tool call left without a result when
   its turn ends (stopped, or the CLI never said) no longer shows as running:
-  it reads "No result: its turn ended first".
+  it reads "No result: its turn ended first". Stopping holds what waits
+  for that agent: its queued messages (CONV-19) and other agents' messages
+  stay, still shown, until the user writes to it again. "Stopped by you"
+  names the agents it started that still work; their answers wait too. An
+  agent writing to a stopped one is told so and does not wait for its
+  answer.
 - **CONV-7** Go back to an earlier message: everything after it is dropped from
   the conversation, and the agent restarts in a new CLI session given only
   a text summary of the conversation before it (messages and answers, not
@@ -184,7 +192,7 @@ subscription: Claude Code, Codex and Copilot CLI (D7).
   long, its running
   subagents, or "Thinking…"; under its plan when it keeps one. Below, and
   also while it does nothing itself, each agent it waits for — one it asked
-  that has not answered yet — with that agent's state ("Waiting for coder 1 ·
+  that has not answered yet — with that agent's state ("Waiting for coder ·
   Working"), here and on its Flow box.
 - **CONV-17** Agents keep working when Leon quits (I24): a conversation in a
   turn goes on, its CLI held by a small process of Leon's. Reopening Leon
@@ -205,7 +213,8 @@ subscription: Claude Code, Codex and Copilot CLI (D7).
   message alone in the message box, what was written there put aside; sent
   again, it goes back to its place among the others and what was written
   comes back. When the answer ends, all of them go as one
-  message, before any other agent's. They survive a restart of Leon (I30).
+  message, before any other agent's, unless the user stopped it (CONV-6).
+  They survive a restart of Leon (I30).
 - **CONV-20** The tool calls of an answer (commands, reads, edits…), wherever
   they came in it, gather at its top, above its text: one alone keeps its
   row, more fold into one grey line saying what they did ("Ran ×6 · Read
@@ -233,8 +242,25 @@ subscription: Claude Code, Codex and Copilot CLI (D7).
   line each ("Subagent · <what it is for>: <its current step>"). One sent to
   the background keeps its conversation, and so its flow, shown as working
   after the answer has ended, until the CLI says it finished.
-- **CONV-14** The worktree / branch name of the flow is visible (the
+- **CONV-24** The worktree / branch name of the flow is visible (the
   folder picked in the right pane, CTX-2); one click copies it. *(proposal: in the main-pane header)*
+- **CONV-25** Questions an agent has for the user come as an answer sheet,
+  not as a list at the end of its answer. Leon gives every agent, in every
+  CLI, a tool to ask them (and tells it to use it, CTX-3): each question a
+  title, optionally a line of context and the answers it expects. The tool
+  does not wait: the questions are kept with the conversation, also across
+  a restart, and the agent ends its turn. The flow shows "Needs you" with
+  how many questions wait, and its notification says the agent needs the
+  user's answers. The sheet sits above the message box, as a question card
+  (CONV-9): per question its title, its context, its expected answers as
+  choices plus "Not sure", and a box for the user's own words, with or
+  without a choice. Tab and Shift+Tab go from one answer to the next. "Send
+  N answers" (Ctrl+Enter, ⌘Enter on macOS) sends the ones answered as one
+  message, each question with its answer; the others stay in the sheet.
+  "Skip the rest" closes it.
+- **CONV-26** "Answer" on a list item of an agent's answer, shown on hover:
+  it quotes that item in the message box, the caret after it, for
+  questions an agent wrote as text.
 
 ### Agents working together
 
@@ -257,8 +283,11 @@ flow**: one item in the left pane (D5).
   the new one carries on, the way FLOW-2 names them (FLOW-4).
 - **FLOW-2** An agent can send a follow-up to a conversation it started (e.g.
   the same coder fixes the reviewer's findings). Agents name the flow's
-  conversations as the user sees them (planner, coder 1, coder 2…), so
-  when the user names one, the agent reaches it by that name.
+  conversations as the user sees them (planner, coder, coder 2, Pickle…),
+  so when the user names one, the agent reaches it by that name. One without
+  an agent file gets a playful name (Pickle, Noodle…) instead of its CLI's,
+  and in a conversation a name is a pill whose hover shows its CLI, model
+  and effort.
 - **FLOW-3** Switch between the conversations of a flow and talk to any of
   them directly. A conversation's tab shows its name alone, not its CLI.
   Only the conversations the user talks with (wrote to, or started for
@@ -393,7 +422,9 @@ flow**: one item in the left pane (D5).
   and side by side the comment box sits under their side. Comments pile up
   as one pending review; "Send" posts them all
   as a single message to the conversation (file, lines, quoted code, comment)
-  and closes the diff drawer.
+  and closes the diff drawer. It goes by default to the conversation working
+  in the diff's folder, when exactly one does, else the one shown; the first
+  comment sets it, and "Send to" changes it.
 - **GIT-7** Open in the user's editor: a diff's file header ("Open in Zed")
   opens its worktree in the editor with that file open; "Open in Zed" at the
   end of the right pane's worktree line (its icon alone when the pane is
@@ -509,6 +540,71 @@ flow**: one item in the left pane (D5).
   the right pane, the details drawer, or a GitHub link in a message — opens
   Leon's view of it first, GitHub from there.
 
+### Repository hosts
+
+Leon works with repositories on GitHub and on GitLab (D11). What follows
+is the same on both, each through its own CLI; GitLab's differences are
+GL-1 to GL-4. A project stays a local folder that needs neither.
+
+- **HOST-1** A folder's host is the one its `origin` points to: GitHub,
+  through the GitHub CLI, or GitLab, through the GitLab CLI (`glab`), on any
+  GitLab that CLI is logged in to. Each CLI owns its login; Leon holds no
+  token. A host whose CLI is missing or logged out shows nothing of its own
+  (requests, issues, pipelines, repositories), and Doctor says why
+  (DOCTOR-1). Nothing changes for a GitHub repository. Leon says which
+  account each CLI is logged in as, on which server, and where that login
+  comes from when the CLI says it (an environment variable, the system
+  keyring, the CLI's config file). "Log in" runs the CLI's own login in the
+  browser: Leon shows the one-time code (with Copy) and opens the page,
+  waits, and can cancel; the CLI keeps the login. One login runs at a time.
+  On GitLab the user types the server, gitlab.com by default. Logged in,
+  Leon reads the accounts, Doctor and the hosts' lists again at once; a
+  login that fails says why, with the command to run in a terminal
+  instead (Copy), and Leon updates the account by itself once logged in
+  there: it reads the accounts again when its window comes back to the
+  front (I51).
+- **HOST-2** "Repositories": a page listing the repositories the user is a
+  member of, on each host they are logged in to, with a search by name.
+  Above the list, one line per host: its accounts and servers, or that its
+  CLI is not installed and how to install it (Leon installs nothing), with
+  "Log in" for a host not logged in, and on GitLab for another server too
+  (HOST-1).
+  GitLab calls them projects; in Leon a project is a registered folder, so
+  the page says "repositories" for both hosts. Each shows whether it is
+  here: a project of Leon's, or a member's folder, whose `origin` is that
+  repository (HOST-4). One or several are picked and added as projects,
+  each cloned first when it is not here (HOST-3). The page is reached from
+  where a project is added (NAV-2).
+- **HOST-3** Cloning: Leon runs the host's own clone (`gh repo clone`, `glab
+  repo clone`), with the protocol and login the user set in that CLI, into a
+  parent folder the user picks, the last one offered again. It shows that
+  the clone runs, then the project, or why it failed. This is, with
+  fetching a diff's base (I22), the only git command Leon runs that writes.
+- **HOST-4** A repository is recognised by its `origin`, never by its name:
+  a repository already cloned shows as here in HOST-2, and a member of a
+  Project workspace whose repository (PW-2) is the `origin` of one of
+  Leon's projects is bound to it without asking (PW-3).
+- **HOST-5** A folder of a flow whose branch has no pull request or merge
+  request shows, in Info, that branch's latest pipeline or checks as a
+  request's are shown (CTX-1): passing, running with how many jobs are
+  done, or failed with the failing jobs by name.
+- **GL-1** A GitLab merge request is shown and handled wherever a GitHub
+  pull request is (NAV-6, CTX-1, CTX-2, GH-1, GH-3, GH-4, GH-6 to GH-9),
+  under GitLab's own words ("merge request", `!12`): its state (open,
+  draft, merged, closed), its pipeline's jobs as its checks, its conflict
+  with its target branch, its labels, its description, its open threads to
+  answer and resolve, its changes read from GitLab, and the issues it
+  closes. Requesting a Copilot review (GH-5) is GitHub's alone.
+- **GL-2** "Approve" on a GitLab merge request, from Leon's view of it, and
+  that it is approved.
+- **GL-3** My issues on GitLab, with GitHub's (GH-2): the issues assigned to
+  the user, grouped by repository, each with its labels and milestone;
+  "Start flow" and "Open flow" as for a GitHub issue.
+- **GL-4** Agents link GitLab issues and merge requests to a flow, and mark
+  which must be merged or closed before which (GH-10), with the same
+  `link_github` and `list_github` tools, which take GitLab's references too
+  (`group/repo!12` for a merge request, `group/repo#12` for an issue).
+
 ### Notifications
 
 - **NOTIF-1** Desktop notification, with a short sound, when an agent's answer
@@ -563,7 +659,12 @@ flow**: one item in the left pane (D5).
   to do when something is missing. A coding CLI not installed, when another
   is, says "Not installed" and that it is optional, neither green nor a
   warning nor a problem; no coding CLI at all is a problem, and so is a
-  missing git or GitHub CLI (both needed, for now). Doctor's icon in the left
+  missing git. The GitHub CLI and the GitLab CLI are each needed only for
+  their host (HOST-1): one that is missing or logged out, while a project's
+  `origin` is on its host, is a problem, with what to do; with no
+  such project it says "Not installed" and that it is optional. Each names
+  its accounts and servers ("@you on github.com") and where each login
+  comes from, with "Log in" under it (HOST-1). Doctor's icon in the left
   pane carries a dot only for a warning (amber) or a problem (red), none
   when all works. Its first check runs once
   Leon's own tools listen, so it is right at launch. Settings, Doctor and Connectors sit side by
@@ -587,6 +688,16 @@ flow**: one item in the left pane (D5).
   runs, then offers "Restart Leon"; agents keep working through the restart.
   Elsewhere, only the link. Without the GitHub CLI logged in, Doctor says it
   cannot check.
+- **DOCTOR-4** CLI updates: for each installed coding CLI, Doctor says when
+  a newer version is out (amber, with the dot on Doctor's icon). The user
+  can let Leon manage a CLI, chosen per CLI in Doctor: "Install with Leon"
+  on a missing one, "Let Leon update it" on one they installed. Leon
+  installs it with its vendor's official installer and, when a newer
+  version is out, offers "Update", which updates it the way that installer
+  supports. Doctor shows what the installer or updater says; Leon then reads
+  the CLI's version and its models again, so the new models show without
+  restarting Leon, and an install after which the CLI is not found failed.
+  A CLI Leon does not manage only gets the notice.
 
 ### Usage
 
@@ -595,6 +706,149 @@ flow**: one item in the left pane (D5).
   each answer only when it runs on an API key (on a subscription it is only
   what the API would bill); the credits Codex's account has left, in
   Doctor's usage card, when it has some. Copilot CLI runs on a subscription.
+- **USE-2** A flow's figures in one line, to compare flows: "Copy stats" in a
+  project's right-click menu puts on the clipboard one tab-separated line
+  per flow of the project, under a header line: flow, started, CLI, map
+  (given or not, PW-9), conversations, members visited (PW-12), your
+  messages, tool calls, input tokens, output tokens, cost, noted and undone
+  (PW-14). `leon stats` prints the same lines in a terminal. The figures are
+  the ones the Flow tab's bar sums (FLOW-4).
+
+### Project workspace
+
+A **Project workspace** is a project whose folder holds what is known about
+several other projects, its **members**, and the agents that work across
+them (D10). The user starts flows in it; their agents go to the members,
+already knowing them.
+
+- **PW-1** A project is a Project workspace when its folder has the shared
+  file (PW-2). Its flows, and the agents and skills of its `.agents/`, work
+  as any project's, also for an agent started in a member. Any folder can be
+  one; without git it has no diff to review and no profile's age (PW-15).
+  One project can be a member of several Project workspaces.
+- **PW-2** The shared file, `.leon/workspace.toml`, versioned: the Project
+  workspace's name and its members, each a name, an optional role and an
+  optional group, and where it comes from: its repository's address, read
+  from its `origin`, and its folder inside that repository when it is not
+  the root. Leon writes the members there, keeping the rest of the file,
+  and never a path of this machine. A file from a newer Leon, or one it
+  cannot read, shows a notice and gives no map: the project works as an
+  ordinary one.
+- **PW-3** A member is a working directory: a repository's root or a folder
+  inside one, several possible in one repository. Each machine binds a
+  member to a folder of its own: without asking when one of Leon's projects
+  has the member's repository as its `origin` (HOST-4), else from a dialog
+  in the Project workspace's right-click menu and from its page (PW-15):
+  each member with its folder or "not on this machine", the folder picker
+  to set it, and "Clone" when its repository is known (HOST-3). Removing a
+  project from Leon (NAV-2) unbinds it. A project added that is a Project
+  workspace says so at once: its name, how many lessons its agents are
+  given, and which members were bound to which folders (I61).
+- **PW-4** Creating one opens its page (PW-15) on three steps. The folder:
+  picked or created, where Leon puts the shared file, a starter `AGENTS.md`
+  and the empty folders of PW-5; no git command (D4). The members: picked
+  among the user's projects or added as folders, each with a name (its
+  folder's, to change), an optional role and group. The baseline: import
+  what exists (PW-7), discover the projects (PW-8), or write the profiles
+  by hand. Creating one starts from where a project is added (NAV-2).
+- **PW-5** What is known is kept as one Markdown file per item, at the
+  folder's root: `projects/` (a profile per member, PW-6), `lessons/`,
+  `decisions/`, `features/` (a note per feature that crosses members) and
+  `records/` (PW-13). Each file has a short header (kind, which member,
+  group or all it is about, date, source, status), then one line that says
+  it all, then the detail. Files other than profiles are named by their date
+  and title. A decision holds its context, the decision in the user's
+  words, the options considered and the consequences.
+- **PW-6** A member's profile: what it is, what the user calls it, what it
+  owns and which members it uses (its summary); where things are; its
+  contract files; each member it uses with the file where the call is; how
+  to build and test it; where it runs, when it does (which branch goes to
+  which environment); its own guides; and what was learned since (PW-14).
+- **PW-7** "Import what exists": one flow the user watches, in which an
+  agent turns the maps, registries and guides the folder or its members
+  already hold into the files of PW-5, and lists the long rules that should
+  become skills.
+- **PW-8** "Discover the projects": one flow the user watches. Before it
+  starts, Leon says what will run: how many agents, on which CLI and model.
+  Its first agent starts one agent per member, ten at a time. Each reads
+  first what the project already says (README, `AGENTS.md` or `CLAUDE.md`,
+  manifests, interface descriptions, compose or deployment files, a service
+  catalog file, its own decision records) and answers in the profile's
+  shape, a path for each claim, "unknown" in place of a guess. The first
+  agent compares the answers, writes the profiles, notes a lesson for each
+  word that misleads, and lists what the members disagree on as questions
+  for the user. "Discover" on one member runs it for that member alone.
+  Leon never starts either baseline by itself.
+- **PW-9** The map: every conversation started in the Project workspace's
+  folder is given, with Leon's own rules (CTX-3) and the same way in every
+  CLI: its name and how many members it has; each member with its folder on
+  this machine or "not on this machine", what it is, what it is called, what
+  it owns and what it uses; what is not a source (the members' worktrees
+  unless asked, copies inside the folder); how to go about a task (choose
+  the members by what the user calls them and what they own, read their
+  profile, start an agent in each with its path, and not explore a project
+  to find out what it is); the lessons' one-liners; how many feature notes
+  and decisions there are and where; the newest records' titles; and a
+  reminder to note what it learns (PW-13).
+- **PW-10** A conversation of a Project workspace flow started in a member
+  is given that member's view: what it is, where things are, its contracts,
+  which members use it (worked out from the other profiles, with the file
+  when they give one), how to build and test it, its guides, the lessons
+  about it, the Project workspace's folder, and the same reminder.
+- **PW-11** What is given stays within a budget: 75 lines in the Project
+  workspace's folder, 20 in a member's. Past it the map shrinks by itself:
+  four lines per member, then one, then one line per group with its
+  members' names; the oldest lessons stay in their files and are no longer
+  given. A line from its files past 200 characters is cut (I60). The page
+  says what was left out.
+- **PW-12** "Projects touched" in the Info of a Project workspace flow: each
+  member as changed (an agent edited a file there, or a commit was made
+  there during the flow, read from git whatever its host), checked (an
+  agent worked there and changed nothing) or not visited.
+- **PW-13** Agents of a Project workspace flow note what they learn with
+  Leon's `remember` tool: a lesson (the user corrected the agent, or a rule
+  would have saved it time), about the whole, a member, or one of the
+  Project workspace's skills; a decision (the user chose between options,
+  or gave a direction); a fact about a member (verified, and missing or
+  wrong in its profile); a feature that crosses members; or a record (a
+  dated account of what was done: a release, an audit, a review, with its
+  evidence). The tool refuses a note about this change only given as a
+  lesson, one without its source (the user's words, or the file checked),
+  and one already kept.
+- **PW-14** Everything noted is kept at once: Leon writes the file (a
+  lesson, a decision, a feature note or a record of its own; a fact as one
+  line under "Learned" in the member's profile). A lesson is given to later
+  conversations from then on; one about a skill is added to that skill
+  instead, and so read only when the skill is. What a flow noted shows as
+  "Learned" in its Info, under its to-dos, and on the page, newest first,
+  each opening in full by a click, where it can be edited and saved, and
+  each with "Undo". "Tidy what is known" on the page starts a flow in which
+  an agent merges lessons, folds learned facts into the profiles and
+  retires what is stale.
+- **PW-15** The Project workspace's page, in the main pane, a place of
+  NAV-12 like To do. Its members: each with its folder, its summary and its
+  profile's age (the date it was written and how many commits the member
+  got since), with "Import", "Discover", the binding and "Clone" (PW-3). What is
+  known: what was learned, newest first; how many lessons, decisions,
+  feature notes and records are kept, a click on it opening all of them
+  (PW-20); what the budget left out; how much
+  every conversation is made to read (the lines Leon gives, and the size of
+  the folder's own `AGENTS.md` and `CLAUDE.md`). Work in progress: its
+  flows by state, their to-dos, and what its members got from them: the
+  commits, the pull requests or merge requests, and their branches'
+  pipelines (HOST-5). The numbers: USE-2's figures, month by month.
+- **PW-20** What is known, a page of each Project workspace in the main
+  pane, a place of NAV-12, opened from its page (PW-15): a section per kind
+  (profiles, lessons, decisions, feature notes, records), each item with
+  its line, what it is about and its date, newest first, a retired one
+  marked so, and a file Leon cannot read with why. A click opens the whole
+  file, its header included, where it can be edited and saved; Leon saves
+  it only while the file is as it was opened and when it can still read
+  it, else says why. Every item but a profile has "Retire": its status
+  becomes `retired` and it is no longer given (PW-9, PW-10). Every item
+  has "Delete", which removes its file after a confirmation; what a flow
+  noted in that file leaves its "Learned" (PW-14). Retire and Delete
+  refuse a file changed since the page listed it.
 
 ### Later
 
@@ -633,7 +887,7 @@ flow**: one item in the left pane (D5).
 
 ### Platform and quality
 
-- **PLAT-1** Builds and runs on macOS and Linux.
+- **PLAT-1** Builds and runs on macOS, Linux and Windows.
 - **QUAL-1** Fast and very responsive — Zed is the reference.
 - **QUAL-2** Small footprint.
 - **QUAL-3** Clean, modern UI: one coherent colour theme, no emoji in the UI;
@@ -721,8 +975,8 @@ flow**: one item in the left pane (D5).
 
 ```
 ┌──────────────────────┬────────────────────────────────────┬─────────────────────┐
-│ PINNED               │ Fix login · pc-fix-login [copy]    │ Changes | Branch |  │
-│   Release notes    • │ [Flow] Planner  Coder  Reviewer    │ PR | Info           │
+│ PINNED               │ Fix login · pc-fix-login [copy]    │ Info | Changes |    │
+│   Release notes    • │ [Flow] Planner  Coder  Reviewer    │ Branch              │
 │ PROJECT-A            │                                    │                     │
 │   Fix login   (run)• │ transcript (streamed)              │ files               │
 │   Add cache  (done)  │ subagents: 2 started, 1 running    │ ─────               │
@@ -770,7 +1024,7 @@ flow**: one item in the left pane (D5).
 
 | # | Milestone | Features |
 |---|---|---|
-| M0 | UI spike (P1), workspace, CI macOS + Linux, empty three-pane window, config, storage | PLAT-1, QUAL-* |
+| M0 | UI spike (P1), workspace, CI macOS, Linux and Windows, empty three-pane window, config, storage | PLAT-1, QUAL-* |
 | M1 | Claude Code end to end: conversation with an agent, stream, stop, cards, resume | CONV-* |
 | M2 | Codex, to prove the CLI abstraction early | CONV-3 |
 | M3 | Left pane: groups, pins, unread, status, rename/archive/delete/search, notifications | NAV-*, NOTIF-1 |
@@ -781,6 +1035,8 @@ flow**: one item in the left pane (D5).
 | M8 | Copilot CLI | CONV-3 |
 | M9 | Usage stats | USE-1 |
 | M10 | Scheduled tasks, git buttons | SCHED-1, GIT-6 |
+| M11 | Project workspace: it knows its members and learns | USE-2, PW-1…15, PW-20 |
+| M12 | GitLab, discovery and cloning on both hosts | HOST-1…5, GL-1…4 |
 
 ## Open
 

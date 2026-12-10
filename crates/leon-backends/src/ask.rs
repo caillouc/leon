@@ -4,7 +4,7 @@
 //! (I31).
 
 use std::ffi::OsString;
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
@@ -34,14 +34,7 @@ pub(crate) fn ask<T>(
         .ok()?;
     let mut input = child.stdin.take()?;
     let output = child.stdout.take()?;
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        for line in BufReader::new(output).lines().map_while(Result::ok) {
-            if tx.send(line).is_err() {
-                return;
-            }
-        }
-    });
+    let rx = leon_core::programs::read_lines([Box::new(output) as Box<dyn std::io::Read + Send>]);
     let mut send = |message: Value| writeln!(input, "{message}").is_ok();
     let answer = (|| {
         send(first.clone()).then_some(())?;
@@ -59,10 +52,7 @@ pub(crate) fn ask<T>(
     if answer.is_none() {
         tracing::debug!(program, "a CLI did not answer");
     }
-    if let Err(error) = child.kill() {
-        tracing::debug!(%error, program, "stopping a CLI");
-    }
-    let _ = child.wait();
+    leon_core::programs::end(&mut child);
     answer
 }
 
@@ -86,4 +76,73 @@ pub(crate) fn claude_control(path: Option<&OsString>, subtype: &str) -> Option<V
         (v["type"] == "control_response" && v["response"]["request_id"] == "leon")
             .then(|| v["response"]["response"].clone())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{BufRead, Write};
+
+    use serde_json::{Value, json};
+
+    use super::ask;
+
+    #[test]
+    fn ask_ignores_garbage_and_can_send_a_follow_up() {
+        let exe = std::env::current_exe().unwrap();
+        let args = [
+            "--exact",
+            "ask::tests::child_answers",
+            "--ignored",
+            "--nocapture",
+        ];
+        let answer = ask(
+            Some(&CHILD_PATH.into()),
+            &exe.to_string_lossy(),
+            &args,
+            &json!({"kind": "first"}),
+            |value, send| {
+                if value["kind"] == "first" {
+                    assert!(send(json!({"kind": "second"})));
+                    None
+                } else {
+                    value["answer"].as_str().map(str::to_owned)
+                }
+            },
+        );
+        assert_eq!(answer.as_deref(), Some("ok"));
+    }
+
+    #[test]
+    fn ask_returns_none_when_the_cli_is_missing() {
+        assert_eq!(
+            ask(
+                None,
+                "leon-test-program-that-does-not-exist",
+                &[],
+                &Value::Null,
+                |_, _| Some(()),
+            ),
+            None
+        );
+    }
+
+    /// The `PATH` the parent gives its child, the one variable `ask` sets.
+    const CHILD_PATH: &str = "leon-ask-child";
+
+    #[test]
+    #[ignore = "spawned by ask_ignores_garbage_and_can_send_a_follow_up"]
+    fn child_answers() {
+        // Run on its own (`cargo test -- --ignored`): nothing to answer.
+        if std::env::var_os("PATH").is_none_or(|path| path != CHILD_PATH) {
+            return;
+        }
+        let stdin = std::io::stdin();
+        let mut lines = stdin.lock().lines();
+        assert_eq!(lines.next().unwrap().unwrap(), r#"{"kind":"first"}"#);
+        println!("not json");
+        println!(r#"{{"kind":"first"}}"#);
+        assert_eq!(lines.next().unwrap().unwrap(), r#"{"kind":"second"}"#);
+        println!(r#"{{"kind":"second","answer":"ok"}}"#);
+        std::io::stdout().flush().unwrap();
+    }
 }

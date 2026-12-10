@@ -126,6 +126,8 @@ mod tests {
         let big = vec![b'a'; usize::try_from(MAX_TEXT_BYTES).unwrap() + 1];
         fs::write(dir.join("big.txt"), big).unwrap();
         fs::create_dir(dir.join("nested")).unwrap();
+        // Windows lets only privileged users make links.
+        #[cfg(unix)]
         std::os::unix::fs::symlink("nested", dir.join("link")).unwrap();
 
         let read = |path: &str| untracked_diff(dir, path).unwrap();
@@ -137,6 +139,7 @@ mod tests {
         assert_eq!(shape("nul.dat"), Some((FileStatus::Untracked, 0, true, 0)));
         assert_eq!(shape("big.txt"), Some((FileStatus::Untracked, 0, true, 0)));
         assert_eq!(shape("nested/"), Some((FileStatus::Untracked, 0, false, 0)));
+        #[cfg(unix)]
         assert_eq!(read("link").unwrap().hunks[0].lines[0].text, "nested");
         assert_eq!(shape("gone.txt"), None);
     }

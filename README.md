@@ -40,11 +40,15 @@ Every feature in detail: [spec/features.md](spec/features.md).
 
 Download the latest release from
 [GitHub Releases](https://github.com/caillouc/leon/releases): a `.dmg` for
-macOS (Apple Silicon) or the Linux binary.
+macOS (Apple Silicon), the Linux binary or the Windows one (`leon.exe` in a
+zip, not signed).
 
-Leon also needs `git`, the GitHub CLI `gh` (logged in), and at least one of
-the coding CLIs, installed and logged in: `claude`, `codex` or `copilot`.
-The Doctor (bottom left in the app) checks all of this and says what to fix.
+Leon also needs `git` and at least one of the coding CLIs, installed and
+logged in: `claude`, `codex` or `copilot`. For repositories on GitHub it uses
+the GitHub CLI `gh`, and for those on GitLab (gitlab.com or a company's own)
+the GitLab CLI `glab`, each logged in; neither is needed unless one of your
+projects is on its host. The Doctor (bottom left in the app) checks all of
+this and says what to fix.
 
 ## Build from source
 
@@ -84,12 +88,24 @@ Only one Leon runs at a time: quit the other one first.
 Linux also needs the windowing and font libraries listed in
 `.github/workflows/ci.yml`.
 
+## Flow stats
+
+`leon stats`, run in a project's folder, prints one tab-separated line per
+flow of that project, the same text as "Copy stats" in the project's menu.
+On Windows the release build is a windowed program and prints nothing in a
+terminal: redirect its output to a file.
+
+```bash
+leon stats > stats.tsv
+```
+
 ## Release
 
 Pushing a version tag publishes a GitHub release
 (`.github/workflows/release.yml`): a `.dmg` for macOS (Apple Silicon), signed
-with a Developer ID and notarized by Apple, and the Linux binary, built side
-by side and published together. Each push to `main` keeps their built
+with a Developer ID and notarized by Apple, the Linux binary and the Windows
+one (`leon.exe` in a zip, not signed), built side by side and published
+together. Each push to `main` keeps their built
 dependencies (`.github/workflows/release-cache.yml`), so a release compiles
 only Leon's own crates.
 
@@ -164,9 +180,16 @@ Runs formatting, clippy (warnings are errors), tests, the crate layer check and
 - Agents, skills and commands are also read from the usual folders:
   `~/.agents/`, `~/.claude/`, and the project's `.agents/`, `.claude/`,
   `.github/`.
+- A Project workspace's folder: `.leon/workspace.toml`, its name and its
+  members (each a name, a role, a group, its repository's address and its
+  folder inside it), and what is known about them, one Markdown file per
+  item in `projects/`, `lessons/`, `decisions/`, `features/` and
+  `records/`. Meant to be versioned and shared; it never holds a path of
+  your machine.
 - App data: `~/Library/Application Support/leon/` on macOS,
-  `~/.local/share/leon/` on Linux: the flows (`state.db`) and the
-  socket agents use to reach Leon's tools (`tools.sock`).
+  `~/.local/share/leon/` on Linux, `%APPDATA%\leon\` on Windows: the flows
+  (`state.db`) and the socket agents use to reach Leon's tools (`tools.sock`;
+  on Windows a file naming its named pipe).
 
 ## Licence
 

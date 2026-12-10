@@ -54,7 +54,8 @@ lead to a new input box and etc. This new naming/concept can appear in the
 leon's UI if needed". Entries above and below written before this use
 "conversation" for a flow and "agent session" for a conversation.
 
-**D9 — Answers to the open questions (2026-11-24).** In the maintainer's
+**D9 — Answers to the open questions (2026-11-24, changed 2026-12-05).**
+In the maintainer's
 words: right pane, "current right panel is fine"; talking to the coder
 directly, "keep current behavior"; queueing the next message while an
 answer runs, "if possible yes" (CONV-19); a notification when an agent asks
@@ -64,10 +65,43 @@ based on a subscription" (USE-1); GitHub review comments, "all good here.
 keep current code"; scheduled tasks, "still to define"; theme, "keep this
 single theme for now"; command palette or several windows, "no"; resuming
 sessions started in a terminal, "no"; Windows, Linux arm64, remote/SSH,
-"maybe remote yes"; GitHub Enterprise or several accounts, "no for now";
+"maybe remote yes" (Windows changed by D12); GitHub Enterprise or several
+accounts, "no for now";
 the UI word for the CLI choice, "same as today"; manual file editing in the
 app, "no"; Claude's plan mode, "no need for the plan permission mode of
 claude" (no longer offered in the permission picker).
+For Windows, see I55 (2026-12-05).
+
+**D10 — A Project workspace knows several projects and learns from the
+flows.** (2026-12-05)
+A project whose folder lists other projects, its members, holds what is
+known about them, and is where the flows across them are started (PW-1 to
+PW-15, USE-2). In the maintainer's words. Its name: "Name it project
+Workspace". Its centre: "I am all for the new plan center on learning". What
+its first version must show: "the orchestrator agent does not need to parse
+EVERY single project to find the right stuff. It should know the project
+across repo in the workspace". What it replaces, a coordination repository
+kept by hand: "I need this leon project workspace to be a feature that
+prevents what I did by automatically doing better". Who else it serves: "a
+feature that will benefit user that works on micro services too". How it
+should feel: "the project workspace is the CIC of the ship. I am the captain
+and my crew is learning". Asked whether to measure before building: "Build
+stage 1 now, measure afterwards". Its words are in the glossary: Project
+workspace, Member, Map, Lesson, Decision, Profile, Feature note, Record.
+
+**D11 — Leon supports GitLab too.** (2026-12-05)
+In the maintainer's words: "I want Leon to support GitLab too. Like login
+auto discovering the projects and cloning on demande (project workspace or
+simple project) without impacting the github usage". Asked how far it goes:
+"Everything at once, merge requests, pipelines and issues included". Asked
+whether GitHub gets the same listing and cloning: "Yes: discover and clone
+from GitHub the same way, through gh" (HOST-1 to HOST-5, GL-1 to GL-4).
+
+**D12 — Leon runs on Windows too.** (2026-12-05)
+PLAT-1 lists Windows with macOS and Linux, in place of D9's "maybe" for
+it; Linux arm64 and remote/SSH stay as D9 has them. In the maintainer's
+words, once Windows was built: "keep Windows in PLAT-1". How Leon runs
+there: architecture.md.
 
 ## Accepted on 2026-11-17
 
@@ -463,3 +497,393 @@ keeping it inside leon repo. just document this well. but I feel the
 advantage of doing this (perf and portability) is worth the price", "the
 last frame seemed the best solution and the cost if it's simply coping a
 crate and edit it with only 3 lines, this seems doable".
+
+**I38 — A Project workspace's shared file and its bindings (PW-2, PW-3).**
+The members are listed in `.leon/workspace.toml` in the Project workspace's
+folder, P9's place for a project's Leon files: versioned, a name, an
+optional role and group each, never a path. Which folder a member is on a
+machine is kept by Leon on that machine. Proposed as `.leon/workspace.toml`
+or `workspace.toml` at the folder's root; a dialog alone or with a
+suggestion by folder name; a member as a working directory or only a
+repository's root; any folder or a git repository only. Chosen by the
+maintainer on 2026-12-04 and 2026-12-05: "`.leon/workspace.toml`: follows
+P9, one convention"; "A dialog from the Project's right-click menu"; "A
+working directory: a repository's root or a folder inside one, several
+possible per repository, with an optional group"; "Any folder can be a
+workspace; without git there is simply no diff to review".
+
+**I39 — How the map reaches the agent (PW-9, PW-10, PW-11).** With Leon's
+own rules (CTX-3), in the text each adapter already sends at every start of
+its CLI: Claude Code `--append-system-prompt`, Codex `developerInstructions`,
+Copilot CLI its system prompt when offered, else before the first message
+(I3, I18). Claude Code keeps the prompt it recorded on a conversation's
+first request across `--resume` until the conversation is compacted, and its
+system prompt still applies after compaction (its documentation, CLI
+reference and context window pages, read 2026-12-04); what Codex keeps
+after compaction, and what a changed text does on `thread/resume`: ⚠️ not
+verified. Proposed as a message before the first prompt or each CLI's
+system prompt; the maintainer on 2026-12-04: "Find the most efficient way
+according to the state of the art right now". CTX-3's sentence about the
+folder a conversation was started in: "Leave it; change it only if agents
+are seen confused". The budget, his numbers on 2026-12-05: 75 lines in the
+Project workspace's folder, 20 in a member's.
+
+**I40 — What a Project workspace knows is one Markdown file per item
+(PW-5, PW-6).** At the folder's root, in `projects/`, `lessons/`,
+`decisions/`, `features/` and `records/`: a short header (kind, what it is
+about, date, source, status), one line that says it all, then the detail;
+Leon builds what it gives from those lines. Claude Code's own memory has
+this shape: an index, "one line per memory, loaded at session start", and
+"one topic file per memory" read "on demand using its standard file tools"
+(its documentation, memory page, read 2026-12-04). Asked where what is kept
+should live, the maintainer on 2026-12-05: "the absolute best for the
+agents. Even if we have to craft one from scratch"; then, shown this shape:
+"Yes: one file per item at the folder's root". A profile, chosen: "Summary
+(what it is, Called, Owns, Uses), Where things are, Contracts, Uses with
+the file where the call is, Build and test, Guides, Learned". A decision
+file, chosen: "Title, date, status, context, the decision in your words,
+options considered, consequences; named by date and title".
+
+**I41 — Agents note, Leon writes, nothing waits (PW-13, PW-14).** One more
+tool on Leon's local MCP server (P10), `remember`, offered to the
+conversations of a Project workspace flow only. Leon writes the files
+itself and never runs git (D4). Proposed as Leon writing or an agent asked
+for each item; noting by the tool alone or with one more CLI call at each
+flow's end; lessons waiting for a yes, everything waiting, or nothing.
+Chosen by the maintainer on 2026-12-05: "Leon writes and also can be helped
+by an agent", that help "starts on your click"; "Agents note with remember
+while they work; an end-of-flow pass is added only if they note too
+little"; "Nothing waits: all kept at once, with 'Undo'", and for lessons,
+told a wrong one is given to every later session until undone: "Keep my
+choice: lessons are kept at once, shown in 'Learned' with 'Undo'". Where it
+shows: "In the flow's Info tab, under its to-dos, and on the Project
+workspace page". Who gets the tool: "Only conversations of a Project
+workspace flow".
+
+**I42 — Creating a Project workspace and its baseline (PW-4, PW-7,
+PW-8).** Both baselines are a prompt Leon ships, sent as the first message
+of an ordinary flow, on a CLI of the user's plan (D1); the agents are
+started with `start_agent` (P15). Chosen by the maintainer on 2026-12-05:
+"Three steps on its page (folder, members, baseline); Leon creates the
+folder's skeleton; no git command"; "Offer both 'Import what exists' and
+'Discover the projects'; never started by Leon itself"; ten agents at a
+time, his number.
+
+**I43 — The Project workspace's page is whole in its first version
+(PW-15).** Proposed as its members and what is known first, with work in
+progress and the numbers later; chosen by the maintainer on 2026-12-05:
+"The whole page in version 1, with work in progress and numbers over time".
+Its look is decided with design.md.
+
+**I44 — A flow's figures, from the menu and from a command (USE-2).**
+Proposed as "Copy stats" in a project's right-click menu or a `leon stats`
+command; chosen by the maintainer on 2026-12-05: "Both".
+
+**I46 — What the use of a hand-kept workspace changed (PW-6, PW-9, PW-12
+to PW-15).** The maintainer's own coordination repository was read
+with the history of the work done in it (31 sessions, 22 November to
+4 December 2026). Four things followed: what a flow changed is read from
+git, whatever the host, pull requests being an extra where there are some;
+agents write records from the first version, and the newest are named in
+the map; a lesson can be about a skill, and is then added to it; a profile
+says where its member runs. Proposed after that review; chosen by the
+maintainer on 2026-12-05: "Yes fold all of them in the plan and the
+features".
+
+**I47 — GitLab through the `glab` CLI (HOST-1).** As P7 for GitHub: every
+GitLab read and action runs `glab` with the user's own login, on any GitLab
+it is logged in to; Leon never reads the token. Checked by a real run of
+`glab` 1.131.0 on 2026-12-05: `glab auth status`; `glab repo list --member
+--output json`; `glab repo clone <repo> [<dir>]`, which uses the protocol
+set in `glab`; `glab mr list --output json` (state, draft, conflicts,
+source and target branch, labels); `glab mr update --draft` and `--ready`;
+`glab mr note`, `glab mr approve`, `glab mr issues`; `glab ci get --output
+json` (a branch's pipeline, its status and jobs); a merge request's threads
+read with `glab api projects/:id/merge_requests/:iid/discussions`.
+The user's merge requests across repositories were listed in the same run
+(GitLab's GraphQL through `glab api graphql`, recorded in
+`crates/leon-gitlab/fixtures/glab/1.131.0/my-merge-requests.json`).
+Resolving a thread: ⚠️ not verified. Chosen by the maintainer on 2026-12-05: "The
+same for GitLab: glab owns the login; Doctor shows its state and the
+command to run; neither host's CLI is required unless you use that host";
+"Any host glab is logged in to (gitlab.com or a company's own): Leon passes
+the repository's host, nothing more".
+
+**I48 — Repositories are listed and cloned from their host (HOST-2 to
+HOST-4, PW-2, PW-3).** Leon runs the host's own clone: with fetching a
+diff's base (I22), the second git command that writes, against D4. A
+repository is recognised by its `origin`, and a Project workspace's shared
+file keeps each member's repository address and its folder inside it.
+`gh repo clone <repository> [<directory>]`, and `gh repo list`, which lists
+only the repositories a user or an organization owns (the GitHub CLI's
+manual, read 2026-12-05); every repository the user is a member of on
+GitHub is listed with `gh api --paginate user/repos?affiliation=owner,
+collaborator,organization_member --jq '.[] | {full_name, description}'`,
+run with gh 2.106.1 on 2026-12-08. Chosen by the maintainer on 2026-12-05: "Leon
+runs the host CLI's clone (glab repo clone, gh repo clone), in a parent
+folder you pick, the last one remembered"; for what is listed, "Listing the
+projects you are a member of on the host", "Recognising what is already
+cloned", and in his words "Show my gitlab projects"; "Leon writes each
+member's repository address (read from its origin) and its folder inside
+the repository in the shared file; 'not on this machine' then offers
+'Clone'".
+
+**I49 — Where GitLab differs in Leon (HOST-5, GL-1 to GL-4).** Chosen by
+the maintainer on 2026-12-05. The words: "Each host's own word for the
+request ('pull request' on GitHub, 'merge request' on GitLab), one concept
+in the code; a host's repositories are called 'repositories' on both". The
+tools: "Keep the two names and let them take GitLab references too". My
+issues: "Issues assigned to you, grouped by repository, with their labels
+and milestone". A branch with no request: "Show the latest pipeline or
+checks of a folder's branch when it has no request, on both hosts". Actions
+one host alone has: "Also add 'Approve' for GitLab merge requests"; GitHub
+keeps its Copilot review, and approving a GitHub pull request was not
+asked.
+
+**I50 — Answers after the first build of the Project workspace and GitLab (PW-3, PW-14, USE-2, HOST-3).** Asked on 2026-12-05, once both were built, the maintainer answered. Renaming a member renames its profile: "yes rename it". `leon stats` on Windows, where the release build is a windowed program and prints nothing in a terminal: "doc it", its output is redirected to a file. The two git calls on the core loop when a Project workspace conversation starts outside every member's folder: "leave it". The folder last cloned into, kept in Leon's store (migration 28) and offered as "Into <folder>" or "Another folder…" because GPUI's folder picker cannot open at a given folder: "ok". Adding to a feature note through `remember`: "no", the agent edits its file. The choices made while building: "all fine" (tests against expected values rather than snapshots; "+ Add project" as a menu of three entries; a member's "Clone" registering it as a project; "Remove" for a member; an unreadable shared file shown as a short notice; GitLab issues shown whatever the sprint filter; a GitLab thread not on a line of code kept a thread; `remember` refusing an unknown member, group or skill and a fact about a member with no profile; only the map counted against its 75 lines; the page's numbers read when it opens; at most 200 repositories listed before a search).
+
+**I51 — Which account each host's CLI is logged in as, and "Log in" from
+Leon (HOST-1, HOST-2, DOCTOR-1).** Amends I47's "Doctor shows its state and
+the command to run": Doctor and the Repositories page show the accounts, and
+Leon runs the CLI's own login. In the maintainer's words, on 2026-12-05:
+"The login gitlab works but is a bit misterious nothing on the app say which
+account iam logged onto and gitlab and github do not seems to mix I want to
+be able to login in both. Make this very clear and seemless for the user";
+"I did not see a clear Login into gitlab or login into github so only gitlab
+was logged in cause of some kind of magic token. So I need to have a
+possibility to login into github to have both working on my session".
+Chosen, where: "Doctor's GitHub and GitLab sections name each account and
+server ("@you on github.com"). The Repositories page shows the same for each
+host above its list, with "Log in" for a host you're not logged in to".
+Chosen, how: "A "Log in" button runs the host CLI's own browser login. Leon
+shows the one-time code, opens the browser, and shows the account once
+you're done. For GitLab it asks which server, gitlab.com by default. The CLI
+keeps the login and Leon never sees a token", checked first for a run
+without a terminal; for a host whose CLI cannot, "Keep the terminal: Leon
+shows the command with a Copy button, and updates the account by itself
+once you've logged in". Asked, once built, whether the "Host login" lines
+(design.md) look right, whether GitLab keeps `glab auth login --web` rather
+than `--device` (a code, GitLab 17.9+), whether no "Log out" or account
+switch is fine, and whether a whole Doctor run after a login is acceptable:
+"yes ok for all".
+
+**I52 — Answers after the answer sheet's first build (CONV-25).** Asked on
+2026-12-06 with a recommendation for each, the maintainer answered: "Go with
+your recommendations on the 4 decisions". Copilot CLI's own `ask_user` tool:
+Copilot is started with it excluded, so its agents ask through Leon's
+`ask_questions`. A multi-select question of Claude Code's `AskUserQuestion`:
+one choice per click, several only by typing them. Questions still waiting
+after the user replies in the message box: they stay until answered or
+skipped, as CONV-25 says. Keyboard focus on the sheet's choices and on
+buttons: not part of CONV-25; app-wide, if ever.
+
+**I53 — Every item of what is known is read and edited on a page of its
+own (PW-20).** Asked by the maintainer on 2026-12-07: "I need to be able to
+consult and edit every lesson or else of the workspace". Proposed as every
+kind, lessons only, or all but the profiles; listed in the page's "What is
+known" or on a page of its own; the line and detail edited, or the whole
+file. Chosen by the maintainer on 2026-12-07: "Every kind: lessons,
+decisions, feature notes, records, and member profiles"; "A separate
+"Known" page per Project workspace, with one section per kind"; "The whole
+file, header included"; and, offered as extras, both "Retire" (its status
+`retired`, so agents stop getting it) and "Delete" (removes the file, after
+a confirmation). Asked once it was built, the same day: no "Retire" on a
+profile, "ok"; Retire and Delete refuse a file changed since it was listed,
+"keep"; a Learned row whose file was deleted there, "make it disappear";
+the `serde_json` advisories cargo-deny reported, "yes update serde_json".
+
+**I54 — Coding CLIs installed and updated by Leon with their official
+installers (DOCTOR-4).** A CLI's latest version is its repository's latest
+release, read as I26 does with `gh api repos/<owner/name>/releases/latest`,
+at launch, once a day and when Doctor runs again: `openai/codex`
+(`rust-v0.174.0`), `anthropics/claude-code` (`v2.1.337`),
+`github/copilot-cli` (`v1.0.121`), a real run on 2026-12-06. Without the
+GitHub CLI logged in, Doctor says it cannot check. The CLIs Leon manages are
+kept in `config.toml`, `[clis] managed = ["codex", …]`. On macOS and Linux,
+Leon runs a vendor's piped installer with `bash -o pipefail -c`, on the
+`PATH` it read from the login shell (I11), so a failed download fails the
+install (a plain `curl … | sh` exits 0 when curl fails); an updater that is
+a program (`claude update`, `copilot update`, winget) runs directly, as
+Doctor runs `--version`. On Windows, a line runs with `powershell
+-NoProfile -ExecutionPolicy Bypass -Command`, its output set to UTF-8 (when
+its output is piped, PowerShell 5.1 otherwise writes it in the OEM code
+page). The installers, read on 2026-12-06:
+
+- Claude Code: installed with `curl -fsSL https://claude.ai/install.sh |
+  bash` (Windows: `irm https://claude.ai/install.ps1 | iex`), always under
+  the user's home; updated with `claude update` (its `--help`).
+- Codex: installed and updated with `CODEX_NON_INTERACTIVE=1` and `curl
+  -fsSL https://chatgpt.com/codex/install.sh | sh` (Windows:
+  `$env:CODEX_NON_INTERACTIVE=1; irm https://chatgpt.com/codex/install.ps1 |
+  iex`, what `codex update` told the maintainer to run on Windows).
+- Copilot CLI: installed with `curl -fsSL https://gh.io/copilot-install |
+  bash`, updated with `copilot update`; on Windows its installer runs
+  `winget install GitHub.Copilot`, so Leon installs and updates it with
+  `winget install` and `winget upgrade GitHub.Copilot`, each with
+  `--accept-source-agreements --accept-package-agreements
+  --disable-interactivity` (winget 1.29's `--help`, 2026-12-06; the CLI
+  lines ⚠️ not verified by a run).
+
+After an install or an update, Leon reads `PATH` again, so a CLI installed
+in a new folder is found: from the login shell (I11) on macOS and Linux; on
+Windows, the `PATH` Leon started with, then each folder it lacks of the
+machine's and the user's `Path`, read through PowerShell
+(`[Environment]::GetEnvironmentVariable('Path', 'Machine')`, then `'User'`;
+a real run, 2026-12-06) (I66).
+Then it reads the CLI's version (I65). Conversations keep running during
+an update; on Windows, where a running program cannot be replaced, whether
+`claude update`, Codex's `install.ps1` or `winget upgrade` cope with a CLI
+an open conversation holds is ⚠️ not verified. What `winget upgrade` exits
+with when there is nothing to upgrade is ⚠️ not verified; an update that
+leaves the version as it was says another install may come first on
+`PATH`, or the updater may not offer the latest release yet. Asked by the
+maintainer on 2026-12-06: "Leon should alert and help update the clis",
+then "I want
+leon to install it's own CLIs so that he can manage easly. If this option is
+not chosen by the user then let his auto update juste detect it and tell
+him"; chosen the same day: "Leon runs the vendor's official installer",
+"In Doctor, per CLI", an "Update" button rather than updating as soon
+as a newer version is found, reading the Windows `Path` "through
+PowerShell", and the winget agreement flags. How the lines run on each
+system was then left to the lead ("I must go make every choices and take
+your recommendation", 2026-12-06), after a review found that a piped
+installer's failed download passed as an install.
+
+**I55 — Leon builds and runs on Windows (PLAT-1). Changes D9's "maybe" for
+Windows.** The same app as on macOS and Linux, built for
+`x86_64-pc-windows-msvc` and released as `leon.exe` in a zip. What differs
+there (finding the CLIs through `PATH` and `PATHEXT`, hidden console
+windows, a process tree ended with `taskkill /T`, named pipes, I56) is in
+architecture.md. Asked by the maintainer on 2026-12-04: "See this repo can
+we make a build for windows?"; on 2026-12-05, once it was built: "keep
+Windows in PLAT-1". Left to the lead, not chosen by the maintainer:
+`leon.exe` carries the C runtime (`+crt-static`, `.cargo/config.toml`), so
+it starts on a Windows without the Visual C++ Redistributable; its icon is
+embedded at build time by the `embed-resource` crate (MIT, a build
+dependency of `crates/leon` only). Leon's log is upstream's
+(`logs/leon.log` in the data folder, SETTINGS-6); a Windows release has no
+console, so its warnings, errors and panics go to that file too. I55 to I58
+were written on 2026-12-08, when a review found these choices unrecorded
+and the maintainer said: "fix every findings with commits".
+
+**I56 — On Windows, Leon's processes talk over named pipes (P10, I24).**
+The app tools' bridge and the app, and Leon and a conversation's holder,
+use a named pipe where macOS and Linux use a Unix socket
+(`leon_core::ipc`). Chosen by the maintainer on 2026-12-04: "Go with option
+1, named pipes, I'll record the decision". Left to the lead:
+- Each listener's pipe has a fresh name, `\\.\pipe\leon-` and 128 random
+  bits from the `getrandom` crate (MIT or Apache-2.0, already in the tree
+  through GPUI, a direct dependency of `leon-core` on Windows only). The
+  name is written in a file at the socket's path, so the paths Leon uses
+  stay the same on every system.
+- Only this machine's processes may connect, and a listener may only
+  identify a client, never act as it. The pipe keeps Windows' default
+  security, so another account can open it read-only; it cannot send a
+  line, and a client that sends none within a few seconds is dropped
+  (`ipc::FIRST_LINE`), so it cannot keep the pipe's instances taken. A Leon
+  from before this rule never greets a holder: a holder of this build drops
+  it after those seconds. Its turn's answer is still read from the holder's
+  files and its CLI is not ended, but Stop and the next message fail until
+  a Leon of this build connects.
+- Accepted risk, named by the `shortcut:` in `ipc/windows.rs`: after a
+  holder crashes, its file still names the pipe, and a pipe another account
+  creates under that name counts as the holder, so Leon would send it that
+  conversation's lines. Ruling it out means checking the pipe server's
+  owner, which needs the `windows-sys` crate and unsafe code: not done
+  until that is decided.
+
+**I57 — One Leon per data folder, on every system.** At start Leon takes an
+OS lock on `instance.lock` in its data folder, and a second instance stops
+with "another Leon instance is already running". The file stays after Leon
+quits; its lock goes with the process. Left to the lead, for Windows: a
+second Leon would otherwise write a new pipe name over the first one's
+(I56) and recover the same holders. It applies on macOS and Linux too,
+where a second instance already failed, later, on the tools socket in use.
+
+**I58 — GPUI's `gpui-pre-macos` crate is vendored in the repo, a
+confirmation's keyboard focus starting on Cancel (NAV-2, NAV-8).**
+`vendor/gpui-pre-macos/` holds the published 0.3.15 crate (Apache-2.0),
+unchanged but for two lines changed and one added in `fn prompt`
+(`src/window.rs`, marked `LEON PATCH`): the system dialog's focus starts on
+Cancel when it has one, so Space, with macOS's keyboard navigation on, no
+longer presses "Delete". `[patch.crates-io]` points Cargo at it, as for
+`gpui-pre` (I37), and the workspace excludes it; `LEON.md` there says what
+changed and how to upgrade it with `gpui-pre`. Asked by the maintainer on
+2026-12-05: "Ok fix the macOS dialog and save the stop hold, then build it
+so I can try". Left to the lead: vendoring the crate as the way to fix it,
+since upstream's `prompt` focuses the last button that is not Cancel
+whatever their order.
+
+**I60 — A line given from a Project workspace's files is cut at 200
+characters (PW-11).** The map and a member's view cut each line built from
+the files (a member's line, a lesson, a record, a profile's line; in the
+group form each member's entry) at 200 characters and say how many were
+cut with what was left out; Leon's own sentences stay whole. Asked by the
+maintainer on 2026-12-08: "fix every findings with commits". The review
+left the length to him; the option taken is the review's recommendation,
+200 characters.
+
+**I61 — A project added that is a Project workspace says so at once
+(PW-3).** When a project the user adds turns out to be a Project
+workspace, the notice names it, says how many lessons its agents are
+given and which members were bound to which folders; members are still
+bound without asking, and a project read at start says nothing. Asked by
+the maintainer on 2026-12-08: "fix every findings with commits". The
+review offered this notice or no binding by origin until the page was
+opened once; the option taken is the review's recommendation, the notice.
+It uses the existing flash, since `spec/design.md` has no notice that
+stays until dismissed.
+
+**I63 — GitLab is read by a crate of its own, `leon-gitlab`, beside
+`leon-github` behind the same port (HOST-1, D11, I47).** Asked by the
+maintainer on 2026-12-04: "Also I want Leon to support GitLab too. Like
+login auto discovering the projects and cloning on demande (project
+workspace or simple project) without impacting the github usage"; on
+2026-12-05, on the lead's list of choices: "6 all fine". Left to the lead:
+GitLab's adapter is the crate `leon-gitlab`, beside `leon-github`, and
+implements the same `GitHub` port, so GitHub's code stays as it was and
+each host keeps its CLI's flags, login and parsing in its own adapter. It
+depends only on `leon-core`, `leon-domain` and `serde_json`, already in the
+tree. Recorded on 2026-12-08, when a review found the crate built without a
+record and the maintainer said: "fix every findings with commits".
+
+**I64 — A host's logins in Doctor and in placing folders (HOST-1,
+DOCTOR-1).** Two choices a review of the hosts left to the maintainer on
+2026-12-08, who said: "fix every findings with commits"; the review's
+recommended option was taken for each. A server `glab` keeps a login for
+stays GitLab's when that login is refused: its folders' reads fail with
+`glab`'s own words and Doctor shows the refused login as a problem, rather
+than the merge request vanishing; my lists read only the servers whose
+login works. A GitHub login on a server other than github.com, which Leon
+never reads, is only said in Doctor, never a warning.
+
+**I65 — An install of a coding CLI counts as done only when the CLI is
+then found (DOCTOR-4).** After an install, as after an update, Leon reads
+the CLI's version once `PATH` is read again; a CLI not found then makes the
+install fail with "installed, but <CLI> is not found on PATH", and Leon
+does not manage it. A review on 2026-12-08 found that an install was judged
+by its exit code alone, while a piped PowerShell script exits 0 when the
+command it runs fails. Decided on 2026-12-08 under the maintainer's "fix
+every findings with commits": the option taken was the review's
+recommendation.
+
+**I66 — On Windows, `PATH` read again keeps what Leon started with
+(DOCTOR-4, I54).** After an install or update, the `PATH` Leon inherited
+at launch comes first, then each folder of the registry's machine and user
+`Path` it lacks (compared ignoring case): a folder only a developer shell
+or a virtual environment added stays found, ahead of the system's, and a
+newly installed CLI's folder is found too. A review on 2026-12-08 found
+such folders were lost until Leon restarted; a second review the same day
+found them pushed behind the system's, so agents ran the system's `python`
+or `node`. Decided on 2026-12-08 under the maintainer's "fix every
+findings with commits": the option taken was the reviews' recommendation.
+
+**I67 — Only a coding CLI not found is not installed (DOCTOR-4).** A CLI
+found whose `--version` fails, times out or tells no version gets no
+install or update row in Doctor, only its "Installed" problem, so Leon
+never offers to install a second copy beside a broken one; a row showing
+what Leon's own install or update just said stays, so that message is
+not lost. A review on
+2026-12-08 found such a CLI offered "Install with Leon". Decided on
+2026-12-08 under the maintainer's "fix every findings with commits": the
+option taken was the review's recommendation.

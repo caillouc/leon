@@ -13,8 +13,10 @@ already use (Claude Code, Codex, Copilot CLI) with your own logins. It never
 calls a model API. Each flow is one or more **conversations**, each one a
 real CLI conversation that Leon starts, feeds and listens to. Leon
 stores the transcripts, shows the git changes of the folder the agents work
-in, follows the branch's pull request through `gh`, and lets agents start and
-message other agents through a small tool server of its own.
+in, follows the branch's pull request through `gh` (or merge request through
+`glab` on GitLab), and lets agents start and message other agents through a
+small tool server of its own. A **Project workspace** is a project that
+knows several others and gives that knowledge to the agents its flows start.
 
 ## The pieces
 
@@ -23,7 +25,7 @@ message other agents through a small tool server of its own.
  │  UI thread (GPUI)  ⇄  core (tokio)           │       claude -p …        (Claude Code)
  │   renders            owns all state,        ─┼──▶    codex app-server   (Codex)
  │   snapshots,         talks to the outside    │       copilot --acp      (Copilot CLI)
- │   sends intents      through "ports"         │       git …, gh …
+ │   sends intents      through "ports"         │       git …, gh …, glab …
  │                      tools.sock  ◀───────────┼───   leon mcp  (one per CLI session:
  └──────────────────────────────────────────────┘        Leon's tools for agents)
 ```
@@ -33,7 +35,7 @@ message other agents through a small tool server of its own.
 | `leon-domain` | Plain types and rules: flow, transcript entry, diff, PR, doctor report. No I/O. |
 | `leon-core` | The only writer of state. Applies your intents and the CLIs' events, saves, publishes a snapshot. Defines the ports (traits) every outside system sits behind. |
 | `leon-backends` | Drives the CLIs: Claude Code (stream-json), Codex (app-server JSON-RPC), Copilot CLI (ACP). |
-| `leon-git`, `leon-github` | Run `git` and `gh`. |
+| `leon-git`, `leon-github`, `leon-gitlab` | Run `git`, `gh` and `glab`. |
 | `leon-store` | SQLite file: projects, flows, conversations, transcripts. |
 | `leon-catalog` | Reads agent files, skills, commands, `.mcp.json` from your folders. |
 | `leon-app-tools` | The tool server agents call (`start_agent`, `message_agent`…). |
@@ -107,7 +109,7 @@ on the flow's row, until you tick it off; `list_todos` reads them,
 `mark_todo_done` and `remove_todo` tick one off or remove it, in the agent's
 own flow only).
 
-## Git and GitHub
+## Git, GitHub and GitLab
 
 - **git** (`git` command, read-only): uncommitted changes, branch diff from
   the merge base, branch name. Re-read when you open a flow, click
@@ -115,6 +117,16 @@ own flow only).
 - **GitHub** (`gh` command, your login): the branch's PR (checks, reviewers,
   comments), your issues and PRs, "Request Copilot review", "Post comment".
   PR badges refresh every 2 minutes.
+- **GitLab** (`glab` command, your login, gitlab.com or a company's own):
+  the same for a folder whose `origin` is on GitLab, in GitLab's words
+  (merge request, `!12`, pipeline), plus "Approve". Each folder goes to the
+  host its `origin` points to. Neither CLI is needed unless one of your
+  projects is on its host.
+- **Repositories**: a page listing the repositories you are a member of on
+  each host, with who each CLI is logged in as and "Log in" (the CLI's own
+  login in the browser). Picking one adds it as a project, cloned first
+  with the host's own clone when it is not here; a repository is recognised
+  by its `origin`, never by its folder's name.
 - **My issues** are grouped by their GitHub Project column (Todo, In
   progress…), in the board's order. A click opens the issue on GitHub;
   "Start flow" opens the new-flow form in the project whose
@@ -129,6 +141,20 @@ own flow only).
 - Connectors (bottom left) shows, per CLI, its plugins, its own MCP servers
   and its account's connectors (Slack, Gmail…), read from the CLIs.
 
+## Project workspace
+
+A project whose folder has `.leon/workspace.toml` lists its **members**
+(other projects, by their repository's address and folder) and keeps what
+is known about them as Markdown files: `projects/` (a profile per member),
+`lessons/`, `decisions/`, `features/`, `records/`. The folder is meant to be
+versioned and shared; it never holds a path of your machine. On each
+machine a member is bound to a folder by itself when one of your projects
+has its repository as `origin`, else by hand or by "Clone". An agent
+started in the Project workspace gets a short **map** of the members and
+the lessons; one started in a member gets that member's view. Agents note
+lessons, decisions and records with `remember`; the "Known" page shows and
+edits every item.
+
 ## Where things live
 
 | What | Where |
@@ -137,6 +163,7 @@ own flow only).
 | Flows | `~/Library/Application Support/leon/state.db` (macOS), `~/.local/share/leon/` (Linux) |
 | Tool socket | `tools.sock` next to `state.db` |
 | Agents, skills, commands | `~/.agents/`, `~/.claude/`, your `[sources]` folders, the project's `.agents/`, `.claude/`, `.github/` |
+| A Project workspace | Its folder: `.leon/workspace.toml`, then `projects/`, `lessons/`, `decisions/`, `features/`, `records/` |
 
 ## The Doctor
 
@@ -144,8 +171,10 @@ Bottom of the left pane. Checks, in the background at start and on demand:
 Leon's version and OS, the config file and its problems, the data folder,
 your login-shell `PATH`, notifications, the tool socket, your source
 folders; then each CLI (installed, version against the one Leon was tested
-with, logged in), `git`, and `gh` (installed, logged in). Each problem says
-what to do, e.g. "Run `claude auth login` in a terminal".
+with, logged in), `git`, `gh` and `glab` (installed, logged in, on which
+server and as whom; a problem only while one of your projects is on that
+host). Each problem says what to do, e.g. "Run `claude auth login` in a
+terminal".
 
 It also asks GitHub (through `gh`) for Leon's latest release, at start, on
 "Run again" and once a day. A newer one shows first, with a blue dot on
@@ -174,7 +203,7 @@ accepted by you on 2026-11-17 and recorded in
 | 9 | A started agent uses the caller's CLI, model, effort and permission | Settings from the agent file | I7 | |
 | 10 | An answer to another agent raises no notification | Notify for every turn | I8 | You are notified when something is for you. |
 | 11 | CLIs idle for 10 minutes are stopped, resumed on the next message | Keep them all alive | I9 | Many conversations would otherwise keep many processes. |
-| 12 | Source folders: Claude gets `--plugin-dir`; Codex and Copilot get only their `.mcp.json` servers | Copy files into each CLI's folders | I10 | Skills from source folders do not reach Codex or Copilot. Checked live: Claude loads a folder's skills, manifest or not. |
+| 12 | Source folders: Claude gets `--plugin-dir`; Codex and Copilot get their `.mcp.json` servers, and the folders' skills through Leon's skills bridge | Copy files into each CLI's folders | I10, I15 | The bridge copies the skills a CLI does not read itself into Leon's data folder at each session start and hands them over (`--add-dir`, `skills/extraRoots/set`, `--plugin-dir`); never the CLIs' own folders. Checked live: Claude loads a folder's skills, manifest or not. |
 | 13 | The `PATH` is read once from your login shell | The inherited `PATH` | I11 | Started from the Finder, an app does not see `/opt/homebrew/bin`. |
 | 14 | "My issues" / "My open PRs" at the top of the left pane | Elsewhere | GH-2 | |
 | 15 | Pending review comments live in the window only (lost on restart) | Saved in the database | I12 | |
@@ -185,6 +214,7 @@ accepted by you on 2026-11-17 and recorded in
 | 20 | Issue priority also read from an organization issue field named "Priority" | Board fields only | ⚠️ to confirm | On a real account, priority lived there and not on the board. |
 | 21 | Connectors are read-only (each CLI's list commands, JSON) | Enable, disable, install from Leon | ⚠️ to confirm | Managing plugins changes your CLI setup; Codex has no command to enable or disable one. |
 | 22 | `cargo run` starts Leon (`default-members`) | `cargo run -p leon` | ⚠️ to confirm | Plain `cargo build` / `cargo test` now cover the app crate only; CI passes `--workspace`. |
+| 23 | GitLab through the `glab` CLI, on any GitLab it is logged in to, in a crate beside `leon-github` behind the same port | GitLab's API over HTTPS | I47, I63 | Same reasoning as row 1; `glab` 1.131.0 run on 2026-12-05. |
 
 ## Not built, and why
 
@@ -199,6 +229,8 @@ accepted by you on 2026-11-17 and recorded in
 ## Not verified yet
 
 - Copilot CLI: not installed here.
+- GitLab: resolving a merge request's thread (`glab mr note resolve`):
+  read in its `--help`, never run, since it writes.
 - Claude Code's suggested replies (CONV-10): the message format was read in
   Claude Code's own code, not seen in a live run yet.
 - Linux, and the GitHub Actions workflow (never run).

@@ -10,6 +10,7 @@ use leon_core::ports::{Image, PortError, image_mime as mime};
 use leon_domain::ConversationId;
 
 const CONTEXT: &str = "saving an image";
+const READ_CONTEXT: &str = "reading an image";
 
 /// Saves `image` as the next file of conversation `id`'s folder in `root`;
 /// one already there (saved while its message waited, I30) stays as it is.
@@ -18,6 +19,7 @@ pub(crate) fn save(root: &Path, id: ConversationId, image: &Image) -> Result<Pat
     if let Image::File(file) = image
         && file.parent() == Some(dir.as_path())
     {
+        validate(file)?;
         return Ok(file.clone());
     }
     std::fs::create_dir_all(&dir).map_err(|e| PortError::new(CONTEXT, e))?;
@@ -30,12 +32,7 @@ pub(crate) fn save(root: &Path, id: ConversationId, image: &Image) -> Result<Pat
             Ok(path)
         }
         Image::File(file) => {
-            mime(file).ok_or_else(|| {
-                PortError::new(
-                    CONTEXT,
-                    format!("{}: not a PNG, JPEG, GIF or WebP image", file.display()),
-                )
-            })?;
+            supported(file, CONTEXT)?;
             let ext = file.extension().and_then(|e| e.to_str()).unwrap_or("png");
             let path = saved(&ext.to_ascii_lowercase());
             std::fs::copy(file, &path)
@@ -50,20 +47,45 @@ pub(crate) fn folder(root: &Path, id: ConversationId) -> PathBuf {
     root.join(id.0.to_string())
 }
 
-/// An image file's MIME type and bytes in base64; `None`, logged, when it
-/// cannot be read.
-pub(crate) fn encoded(path: &Path) -> Option<(&'static str, String)> {
-    let mime = mime(path)?;
-    match std::fs::read(path) {
-        Ok(bytes) => Some((
-            mime,
-            base64::engine::general_purpose::STANDARD.encode(bytes),
-        )),
-        Err(error) => {
-            tracing::warn!(%error, path = %path.display(), "an image of the message could not be read");
-            None
-        }
-    }
+/// An image file's MIME type and bytes in base64.
+pub(crate) fn encoded(path: &Path) -> Result<(&'static str, String), PortError> {
+    let (mime, bytes) = read(path)?;
+    Ok((
+        mime,
+        base64::engine::general_purpose::STANDARD.encode(bytes),
+    ))
+}
+
+/// Checks that an already-saved image still has a supported type and can be
+/// opened before it is sent again; its bytes are read when it is sent.
+fn validate(path: &Path) -> Result<(), PortError> {
+    supported(path, READ_CONTEXT)?;
+    std::fs::File::open(path)
+        .map(drop)
+        .map_err(|error| unreadable(path, &error))
+}
+
+fn read(path: &Path) -> Result<(&'static str, Vec<u8>), PortError> {
+    let mime = supported(path, READ_CONTEXT)?;
+    let bytes = std::fs::read(path).map_err(|error| unreadable(path, &error))?;
+    Ok((mime, bytes))
+}
+
+/// `path`'s MIME type, when it is an image the CLIs take.
+fn supported(path: &Path, context: &'static str) -> Result<&'static str, PortError> {
+    mime(path).ok_or_else(|| {
+        PortError::new(
+            context,
+            format!("{}: not a PNG, JPEG, GIF or WebP image", path.display()),
+        )
+    })
+}
+
+fn unreadable(path: &Path, error: &std::io::Error) -> PortError {
+    PortError::new(
+        READ_CONTEXT,
+        format!("{}: could not read image: {error}", path.display()),
+    )
 }
 
 #[cfg(test)]
@@ -115,13 +137,18 @@ mod tests {
             save(root.path(), id, &Image::File(first.clone())).unwrap(),
             first
         );
+        let missing = root.path().join("7/missing.png");
+        assert!(save(root.path(), id, &Image::File(missing)).is_err());
+        let unsupported = root.path().join("7/notes.txt");
+        std::fs::write(&unsupported, b"not an image").unwrap();
+        assert!(save(root.path(), id, &Image::File(unsupported)).is_err());
         assert_eq!(
-            encoded(&first),
-            Some(("image/png", "cG5nIGJ5dGVz".to_owned()))
+            encoded(&first).unwrap(),
+            ("image/png", "cG5nIGJ5dGVz".to_owned())
         );
         let text = root.path().join("notes.txt");
         std::fs::write(&text, b"hi").unwrap();
         assert!(save(root.path(), id, &Image::File(text)).is_err());
-        assert_eq!(encoded(&PathBuf::from("/nowhere/1.png")), None);
+        assert!(encoded(&PathBuf::from("/nowhere/1.png")).is_err());
     }
 }

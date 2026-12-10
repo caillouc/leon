@@ -4,85 +4,108 @@
 
 use std::sync::Arc;
 
-use leon_domain::ConversationId;
+use leon_domain::{ConversationId, Entry};
 
 use crate::app::{Core, blocking};
-use crate::ports::{Image, WaitingFor};
+use crate::ports::{Image, PortError, WaitingFor};
 
 impl Core {
-    /// The user wrote to conversation `id` while it answers: the message
-    /// waits at place `at` (an edited one back where it was), else after
-    /// those already waiting; its pasted images are saved now so a restart
-    /// keeps them.
+    /// Attachments are saved before a message can enter the durable queue.
     pub(crate) fn queue(
         &mut self,
         id: ConversationId,
         at: Option<usize>,
         text: &str,
-        images: &[Image],
-    ) {
-        let backends = Arc::clone(&self.ports.backends);
-        let images: Vec<Image> = images
-            .iter()
-            .map(|image| match image {
-                Image::Pasted { .. } => Self::report(blocking(|| backends.save_image(id, image)))
-                    .map_or_else(|| image.clone(), Image::File),
-                Image::File(_) => image.clone(),
-            })
-            .collect();
+        files: Vec<std::path::PathBuf>,
+    ) -> Result<(), PortError> {
         let Some(s) = self.state.conversations.get_mut(&id) else {
-            return;
+            return Err(PortError::new("queuing a message", "conversation removed"));
         };
         let at = at.map_or(s.queued.len(), |at| at.min(s.queued.len()));
-        s.queued.insert(at, (text.trim().to_owned(), images));
-        self.save_waiting(id);
+        s.queued.insert(at, (text.trim().to_owned(), files));
+        if let Err(error) = self.persist_waiting(id) {
+            if let Some(s) = self.state.conversations.get_mut(&id) {
+                s.queued.remove(at);
+            }
+            return Err(error);
+        }
+        Ok(())
     }
 
-    /// Sends conversation `id` what waits for it: the user's queued
-    /// messages first, all as one, else the next agent's.
+    /// Check saved attachments before removing anything from the queue. A
+    /// missing file after restart leaves the message available for editing,
+    /// and lets other agents' messages go meanwhile (FLOW-1).
     pub(crate) fn send_next(&mut self, id: ConversationId) {
+        // Stopped by the user: it all waits for the user's next message.
+        let Some(s) = self
+            .state
+            .conversations
+            .get(&id)
+            .filter(|s| !s.conversation.stopped)
+        else {
+            return;
+        };
+        if !s.queued.is_empty() {
+            let images = s
+                .queued
+                .iter()
+                .flat_map(|(_, files)| files.iter().cloned().map(Image::File))
+                .collect::<Vec<_>>();
+            match self.save_images(id, &images) {
+                Ok(files) => return self.send_queued(id, files),
+                Err(error) => self.flash(format!("Message still queued. {error}")),
+            }
+        }
+        let Some(w) = self
+            .state
+            .conversations
+            .get_mut(&id)
+            .and_then(|s| s.inbox.pop_front())
+        else {
+            return;
+        };
+        if let Err(error) = self.persist_waiting(id) {
+            if let Some(s) = self.state.conversations.get_mut(&id) {
+                s.inbox.push_front(w);
+            }
+            self.flash(error.to_string());
+            return;
+        }
+        self.message(w.from, id, w.text, w.sent);
+    }
+
+    /// Sends the user's queued messages as one, with their saved `files`.
+    fn send_queued(&mut self, id: ConversationId, files: Vec<std::path::PathBuf>) {
         let Some(s) = self.state.conversations.get_mut(&id) else {
             return;
         };
         let queued = std::mem::take(&mut s.queued);
-        let next = if queued.is_empty() {
-            s.inbox.pop_front()
-        } else {
-            None
-        };
-        if queued.is_empty() && next.is_none() {
+        if let Err(error) = self.persist_waiting(id) {
+            if let Some(s) = self.state.conversations.get_mut(&id) {
+                s.queued = queued;
+            }
+            self.flash(error.to_string());
             return;
         }
-        self.save_waiting(id);
-        if let Some(w) = next {
-            self.message(w.from, id, w.text, w.sent);
-        } else {
-            let (texts, images): (Vec<String>, Vec<Vec<Image>>) = queued.into_iter().unzip();
-            self.send(id, &texts.join("\n\n"), &images.concat());
+        let texts = queued.into_iter().map(|(text, _)| text).collect::<Vec<_>>();
+        self.send_saved(id, &texts.join("\n\n"), files);
+    }
+
+    pub(crate) fn save_waiting(&mut self, id: ConversationId) {
+        if let Err(error) = self.persist_waiting(id) {
+            self.flash(error.to_string());
         }
     }
 
-    /// Saves what waits for conversation `id` now.
-    pub(crate) fn save_waiting(&self, id: ConversationId) {
+    fn persist_waiting(&self, id: ConversationId) -> Result<(), PortError> {
         let Some(s) = self.state.conversations.get(&id) else {
-            return;
+            return Ok(());
         };
         let waiting = WaitingFor {
-            queued: s
-                .queued
-                .iter()
-                .map(|(text, images)| {
-                    let files = images.iter().filter_map(|image| match image {
-                        Image::File(path) => Some(path.clone()),
-                        Image::Pasted { .. } => None,
-                    });
-                    (text.clone(), files.collect())
-                })
-                .collect(),
+            queued: s.queued.clone(),
             inbox: s.inbox.iter().cloned().collect(),
         };
-        let storage = Arc::clone(&self.ports.storage);
-        Self::report(blocking(|| storage.save_waiting(id, &waiting)));
+        blocking(|| self.ports.storage.save_waiting(id, &waiting))
     }
 
     /// At startup: each conversation gets back what waited for it.
@@ -93,11 +116,7 @@ impl Core {
             let Some(s) = self.state.conversations.get_mut(&id) else {
                 continue;
             };
-            s.queued = waiting
-                .queued
-                .into_iter()
-                .map(|(text, files)| (text, files.into_iter().map(Image::File).collect()))
-                .collect();
+            s.queued = waiting.queued;
             s.inbox = waiting.inbox.into();
         }
     }
@@ -116,5 +135,13 @@ impl Core {
         for id in idle {
             self.send_next(id);
         }
+    }
+
+    /// "Stopped by you", and what still works for the conversation, by
+    /// name: those answers wait with the rest (CONV-6, FLOW-1).
+    pub(crate) fn stopped_entry(&self, id: ConversationId) -> Entry {
+        let mut working = self.state.waiting_for(id);
+        working.sort_by_cached_key(|c| self.state.conversation_name(*c));
+        Entry::Stopped { working }
     }
 }

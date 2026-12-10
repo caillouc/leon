@@ -35,6 +35,17 @@ impl BackendKind {
             Self::CopilotCli => "Copilot CLI",
         }
     }
+
+    /// The GitHub repository whose latest release is its latest version
+    /// (DOCTOR-4, I54; tags `v2.1.337`, `rust-v0.174.0`, `v1.0.121`, read
+    /// on 2026-12-06).
+    pub fn releases(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "anthropics/claude-code",
+            Self::Codex => "openai/codex",
+            Self::CopilotCli => "github/copilot-cli",
+        }
+    }
 }
 
 #[cfg(test)]

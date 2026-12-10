@@ -1,0 +1,73 @@
+{
+  "url": "https://api.github.com/repos/anthropics/claude-code/releases/469465747",
+  "assets_url": "https://api.github.com/repos/anthropics/claude-code/releases/469465747/assets",
+  "upload_url": "https://uploads.github.com/repos/anthropics/claude-code/releases/469465747/assets{?name,label}",
+  "html_url": "https://github.com/anthropics/claude-code/releases/tag/v2.1.337",
+  "id": 469465747,
+  "author": {
+    "login": "octocat",
+    "id": 1,
+    "node_id": "MDQ6VXNlcjE=",
+    "type": "User",
+    "site_admin": false
+  },
+  "node_id": "RE_kwDON91aY84b-3qT",
+  "tag_name": "v2.1.337",
+  "target_commitish": "main",
+  "name": "v2.1.337",
+  "draft": false,
+  "immutable": true,
+  "prerelease": false,
+  "created_at": "2026-12-04T19:25:09Z",
+  "updated_at": "2026-12-04T19:25:32Z",
+  "published_at": "2026-12-04T19:25:32Z",
+  "assets": [
+    {
+      "url": "https://api.github.com/repos/anthropics/claude-code/releases/assets/833128443",
+      "id": 833128443,
+      "node_id": "RA_kwDON91aY84xqIf7",
+      "name": "claude-darwin-arm64.tar.gz",
+      "label": "",
+      "uploader": {
+        "login": "octocat",
+        "id": 1,
+        "node_id": "MDQ6VXNlcjE=",
+        "type": "User",
+        "site_admin": false
+      },
+      "content_type": "application/x-gtar",
+      "state": "uploaded",
+      "size": 183155051,
+      "digest": "sha256:707bc55bcef0f89d7d91e1c8c70184154f626d75b1a35927b434d2e551bc5af8",
+      "download_count": 1257,
+      "created_at": "2026-12-04T17:06:42Z",
+      "updated_at": "2026-12-04T17:06:55Z",
+      "browser_download_url": "https://github.com/anthropics/claude-code/releases/download/v2.1.337/claude-darwin-arm64.tar.gz"
+    },
+    {
+      "url": "https://api.github.com/repos/anthropics/claude-code/releases/assets/833128438",
+      "id": 833128438,
+      "node_id": "RA_kwDON91aY84xqIf2",
+      "name": "claude-darwin-x64.tar.gz",
+      "label": "",
+      "uploader": {
+        "login": "octocat",
+        "id": 1,
+        "node_id": "MDQ6VXNlcjE=",
+        "type": "User",
+        "site_admin": false
+      },
+      "content_type": "application/x-gtar",
+      "state": "uploaded",
+      "size": 190413135,
+      "digest": "sha256:80f058b035680512a491b2934ddfba5785a476d8d0d0d48f5d83c8f9329db795",
+      "download_count": 122,
+      "created_at": "2026-12-04T17:06:42Z",
+      "updated_at": "2026-12-04T17:06:52Z",
+      "browser_download_url": "https://github.com/anthropics/claude-code/releases/download/v2.1.337/claude-darwin-x64.tar.gz"
+    }
+  ],
+  "tarball_url": "https://api.github.com/repos/anthropics/claude-code/tarball/v2.1.337",
+  "zipball_url": "https://api.github.com/repos/anthropics/claude-code/zipball/v2.1.337",
+  "body": "## What's changed\n\n- Added `overflowY=\"scroll\"` for a mod's pane, unbound chords in `ui.key`, a spinner for a running `Progress`, and clickable file paths in a mod's Markdown\n- Added `/plugin install <git address>` in the terminal: type or paste a `git@`, `https://` or `owner/repo` address to instal"
+}

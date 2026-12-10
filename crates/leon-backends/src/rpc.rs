@@ -12,8 +12,8 @@ use crate::conn::{Opening, ended};
 pub(crate) trait Protocol: Send + 'static {
     /// A message from the CLI: events for Leon, messages to send back.
     fn handle(&mut self, msg: &Value) -> (Vec<BackendEvent>, Vec<Value>);
-    /// A command from Leon: messages to send.
-    fn command(&mut self, command: BackendCommand) -> Vec<Value>;
+    /// A command from Leon: events for Leon, messages to send.
+    fn command(&mut self, command: BackendCommand) -> (Vec<BackendEvent>, Vec<Value>);
 }
 
 /// Runs `protocol` on the CLI `opening` started or found again, `first`
@@ -47,22 +47,23 @@ pub(crate) fn session(
             if exited {
                 break;
             }
-            tokio::select! {
-                line = output.next_line() => if let Some(line) = line {
-                    let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
-                    let (new_events, replies) = protocol.handle(&msg);
-                    outgoing = replies;
-                    if new_events.into_iter().any(|e| events.send(e).is_err()) {
+            let (new_events, replies) = tokio::select! {
+                line = output.next_line() => {
+                    let Some(line) = line else {
+                        exited = true;
                         break;
-                    }
-                } else {
-                    exited = true;
-                    break;
-                },
+                    };
+                    let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
+                    protocol.handle(&msg)
+                }
                 command = command_rx.recv() => match command {
-                    Some(command) => outgoing = protocol.command(command),
+                    Some(command) => protocol.command(command),
                     None => break,
                 },
+            };
+            outgoing = replies;
+            if new_events.into_iter().any(|e| events.send(e).is_err()) {
+                break;
             }
         }
         if !exited {
@@ -84,3 +85,6 @@ pub(crate) fn session(
         events: event_rx,
     }
 }
+
+#[cfg(test)]
+mod tests;

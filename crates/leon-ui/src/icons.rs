@@ -32,6 +32,8 @@ pub(crate) enum Icon {
     PullRequestClosed,
     PullRequestDraft,
     Info,
+    /// A warning in Doctor: something to know or do, not an error.
+    Warning,
     Filter,
     Chat,
     /// A flow's diagram: "Open flow".
@@ -74,6 +76,7 @@ impl Icon {
             Self::PullRequestClosed => "icons/git-pull-request-closed.svg",
             Self::PullRequestDraft => "icons/git-pull-request-draft.svg",
             Self::Info => "icons/info.svg",
+            Self::Warning => "icons/triangle-alert.svg",
             Self::Filter => "icons/list-filter.svg",
             Self::Chat => "icons/message-square.svg",
             Self::Flow => "icons/workflow.svg",
@@ -142,7 +145,7 @@ impl AssetSource for Assets {
     }
 }
 
-const ALL: [Icon; 34] = [
+const ALL: [Icon; 35] = [
     Icon::ChevronDown,
     Icon::ChevronRight,
     Icon::Pending,
@@ -162,6 +165,7 @@ const ALL: [Icon; 34] = [
     Icon::PullRequestClosed,
     Icon::PullRequestDraft,
     Icon::Info,
+    Icon::Warning,
     Icon::Filter,
     Icon::Chat,
     Icon::Flow,
@@ -206,6 +210,7 @@ fn bytes(path: &str) -> Option<&'static [u8]> {
             include_bytes!("../../../assets/icons/git-pull-request-draft.svg")
         }
         "icons/info.svg" => include_bytes!("../../../assets/icons/info.svg"),
+        "icons/triangle-alert.svg" => include_bytes!("../../../assets/icons/triangle-alert.svg"),
         "icons/list-filter.svg" => include_bytes!("../../../assets/icons/list-filter.svg"),
         "icons/message-square.svg" => include_bytes!("../../../assets/icons/message-square.svg"),
         "icons/workflow.svg" => include_bytes!("../../../assets/icons/workflow.svg"),
@@ -229,15 +234,27 @@ fn bytes(path: &str) -> Option<&'static [u8]> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ALL, bytes};
+    use super::{ALL, Assets};
+    use gpui::AssetSource as _;
 
     #[test]
     fn every_icon_is_embedded() {
+        let paths = Assets.list("icons/").unwrap();
+        assert_eq!(paths.len(), ALL.len());
         for icon in ALL {
+            assert!(paths.iter().any(|path| path == icon.path()));
             assert!(
-                bytes(icon.path()).is_some_and(|b| b.starts_with(b"<svg")),
+                Assets
+                    .load(icon.path())
+                    .unwrap()
+                    .is_some_and(|b| b.starts_with(b"<svg")),
                 "{icon:?}"
             );
         }
+        assert_eq!(
+            Assets.list("other/").unwrap(),
+            Vec::<gpui::SharedString>::new()
+        );
+        assert!(Assets.load("icons/missing.svg").unwrap().is_none());
     }
 }

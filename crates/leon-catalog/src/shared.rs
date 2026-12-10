@@ -41,13 +41,8 @@ impl SharedFile {
         const C: &str = "saving the shared MCP list";
         let fail =
             |e: &dyn std::fmt::Display| PortError::new(C, format!("{}: {e}", self.path.display()));
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| fail(&e))?;
-        }
         let text = serde_json::to_string_pretty(json).map_err(|e| fail(&e))?;
-        let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(&tmp, text + "\n").map_err(|e| fail(&e))?;
-        std::fs::rename(&tmp, &self.path).map_err(|e| fail(&e))
+        leon_core::files::write_atomic(&self.path, (text + "\n").as_bytes()).map_err(|e| fail(&e))
     }
 
     /// The `mcpServers` object of `json`, created if missing.
@@ -147,5 +142,47 @@ mod tests {
         let path = dir.path().join("mcp.json");
         std::fs::write(&path, "{ not json").unwrap();
         assert!(SharedFile::new(path).list().is_err());
+    }
+
+    #[test]
+    fn path_and_read_errors_are_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = SharedFile::new(dir.path().join("mcp.json"));
+        assert_eq!(file.path(), dir.path().join("mcp.json"));
+
+        let unreadable = SharedFile::new(dir.path().to_owned());
+        assert!(unreadable.list().is_err());
+    }
+
+    #[test]
+    fn non_object_server_values_are_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mcp.json");
+        std::fs::write(&path, r#"{"mcpServers": "old", "keep": true}"#).unwrap();
+        let file = SharedFile::new(path.clone());
+
+        file.add(&server("files")).unwrap();
+        assert_eq!(file.list().unwrap(), vec![server("files")]);
+        assert!(std::fs::read_to_string(path).unwrap().contains("keep"));
+    }
+
+    #[test]
+    fn write_errors_are_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let parent = dir.path().join("file");
+        std::fs::write(&parent, "not a folder").unwrap();
+        let file = SharedFile::new(parent.join("mcp.json"));
+
+        assert!(file.add(&server("files")).is_err());
+    }
+
+    #[test]
+    fn creating_the_shared_file_reports_parent_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let parent = dir.path().join("file");
+        std::fs::write(&parent, "not a folder").unwrap();
+        let file = SharedFile::new(parent.join("mcp.json"));
+
+        assert!(file.write(&serde_json::json!({})).is_err());
     }
 }

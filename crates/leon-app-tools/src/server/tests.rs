@@ -1,4 +1,3 @@
-use std::path::PathBuf;
 use std::time::Duration;
 
 use leon_core::ports::{AppToolCall, AppToolRequest};
@@ -9,7 +8,7 @@ use tokio::io::{
 };
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
-use super::{connection, serve};
+use super::{answer, connection, serve, write_messages};
 
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -51,6 +50,11 @@ impl Client {
 
 /// A connection for `conversation`, and what the core receives from it.
 async fn connect(conversation: i64) -> (Client, UnboundedReceiver<AppToolRequest>) {
+    connect_with(&format!(r#"{{"session": {conversation}}}"#)).await
+}
+
+/// A connection opened with the bridge's line `hello`.
+async fn connect_with(hello: &str) -> (Client, UnboundedReceiver<AppToolRequest>) {
     let (core, requests) = unbounded_channel();
     let (client, server) = tokio::io::duplex(64 * 1024);
     tokio::spawn(connection(server, core));
@@ -59,10 +63,30 @@ async fn connect(conversation: i64) -> (Client, UnboundedReceiver<AppToolRequest
         lines: BufReader::new(read).lines(),
         write,
     };
-    client
-        .line(&format!(r#"{{"session": {conversation}}}"#))
-        .await;
+    client.line(hello).await;
     (client, requests)
+}
+
+/// The tools a bridge's conversation is offered: `remember` only when its
+/// line says so (PW-13).
+#[tokio::test]
+async fn the_tool_list_is_the_conversation_s() {
+    for (hello, remember) in [
+        (r#"{"session": 3}"#, false),
+        (r#"{"session": 3, "remember": true}"#, true),
+    ] {
+        let (mut client, _requests) = connect_with(hello).await;
+        client
+            .send(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }))
+            .await;
+        let answer = client.next().await.unwrap();
+        let listed = answer["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| tool["name"] == "remember");
+        assert_eq!(listed, remember, "{hello}");
+    }
 }
 
 async fn request(requests: &mut UnboundedReceiver<AppToolRequest>) -> AppToolRequest {
@@ -80,17 +104,22 @@ fn tool_result(id: i64, text: &str, is_error: bool) -> Value {
 
 #[tokio::test]
 async fn each_tool_call_reaches_the_core_with_the_conversation() {
+    // Absolute on every system (`/w` is not on Windows).
+    let (tree, other) = (
+        std::env::temp_dir().join("w").join("tree"),
+        std::env::temp_dir().join("w").join("other"),
+    );
     let cases = [
         (
             "start_agent",
             json!({
-                "agent": "coder", "prompt": "Fix it", "working_directory": "/w/tree",
+                "agent": "coder", "prompt": "Fix it", "working_directory": tree,
                 "for_user": true, "continues": "planner 2",
             }),
             AppToolCall::StartAgent {
                 agent: Some("coder".to_owned()),
                 prompt: "Fix it".to_owned(),
-                working_directory: Some(PathBuf::from("/w/tree")),
+                working_directory: Some(tree.clone()),
                 for_user: true,
                 continues: Some("planner 2".to_owned()),
             },
@@ -112,9 +141,44 @@ async fn each_tool_call_reaches_the_core_with_the_conversation() {
         ),
         (
             "set_working_directory",
-            json!({ "path": "/w/other" }),
+            json!({ "path": other }),
             AppToolCall::SetWorkingDirectory {
-                path: PathBuf::from("/w/other"),
+                path: other.clone(),
+            },
+        ),
+        (
+            "link_github",
+            json!({
+                "url": "https://github.com/acme/api/pull/2",
+                "after": ["https://github.com/acme/api/pull/1"]
+            }),
+            AppToolCall::LinkGithub {
+                url: "https://github.com/acme/api/pull/2".into(),
+                after: Some(vec!["https://github.com/acme/api/pull/1".into()]),
+            },
+        ),
+        ("list_github", json!({}), AppToolCall::ListGithub),
+        (
+            "add_todo",
+            json!({ "when": "After CI", "what": "Merge the PR" }),
+            AppToolCall::AddTodo {
+                when: "After CI".into(),
+                what: "Merge the PR".into(),
+            },
+        ),
+        ("list_todos", json!({}), AppToolCall::ListTodos),
+        (
+            "mark_todo_done",
+            json!({ "todo": "42" }),
+            AppToolCall::MarkTodoDone {
+                todo: leon_domain::TodoId(42),
+            },
+        ),
+        (
+            "remove_todo",
+            json!({ "todo": 43 }),
+            AppToolCall::RemoveTodo {
+                todo: leon_domain::TodoId(43),
             },
         ),
     ];
@@ -133,6 +197,35 @@ async fn each_tool_call_reaches_the_core_with_the_conversation() {
             Some(tool_result(1, &format!("{name} done"), false))
         );
     }
+}
+
+#[tokio::test]
+async fn server_handles_a_disconnected_client_while_writing_an_answer() {
+    let (server, client) = tokio::io::duplex(16);
+    let (_read, write) = tokio::io::split(server);
+    drop(client);
+    let (messages, queue) = tokio::sync::mpsc::unbounded_channel();
+    messages.send(json!({ "id": 1 })).unwrap();
+    drop(messages);
+    write_messages(write, queue, ConversationId(3)).await;
+
+    let (tools, mut requests) = unbounded_channel();
+    let (out, receiver) = tokio::sync::mpsc::unbounded_channel();
+    drop(receiver);
+    let task = tokio::spawn(answer(
+        ConversationId(3),
+        json!(2),
+        AppToolCall::ListGithub,
+        tools,
+        out,
+    ));
+    let request = tokio::time::timeout(WAIT, requests.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(request.call, AppToolCall::ListGithub);
+    request.reply.send(Ok("done".into())).unwrap();
+    task.await.unwrap();
 }
 
 #[tokio::test]
@@ -253,33 +346,44 @@ async fn closing_the_input_still_delivers_pending_answers() {
 
 #[tokio::test]
 async fn serve_creates_the_folder_and_replaces_a_stale_socket() {
-    use std::os::unix::fs::PermissionsExt;
-
     let temp = tempfile::tempdir().unwrap();
     let socket = temp.path().join("run").join("leon.sock");
     let (core, _requests) = unbounded_channel();
     serve(&tokio::runtime::Handle::current(), &socket, core.clone()).unwrap();
-    let mode = std::fs::metadata(socket.parent().unwrap())
-        .unwrap()
-        .permissions()
-        .mode();
-    assert_eq!(mode & 0o777, 0o700);
-    // A second Leon finds the first one still listening and stops.
-    let error = serve(&tokio::runtime::Handle::current(), &socket, core.clone()).unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .starts_with("another Leon is already running"),
-        "{error}"
-    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(socket.parent().unwrap())
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o700);
+    }
+    assert!(socket.parent().unwrap().is_dir());
+    // A second Leon finds the first one still listening and stops. On
+    // Windows a listener takes the path; `instance.lock` stops a second Leon.
+    #[cfg(unix)]
+    {
+        let error = serve(&tokio::runtime::Handle::current(), &socket, core.clone()).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .starts_with("another Leon is already running"),
+            "{error}"
+        );
+    }
 
-    // A socket file nobody listens on is left from a crash: it is replaced.
+    // What a crash leaves (a Unix socket's file, a Windows pipe's name)
+    // does not stop the next.
     let stale = temp.path().join("stale.sock");
-    drop(std::os::unix::net::UnixListener::bind(&stale).unwrap());
+    drop(leon_core::ipc::Listener::bind(&stale).unwrap());
     serve(&tokio::runtime::Handle::current(), &stale, core).unwrap();
-    assert!(tokio::net::UnixStream::connect(&stale).await.is_ok());
+    assert!(leon_core::ipc::connect(&stale).await.is_ok());
 }
 
+/// On Unix only a socket's file can be taken; on Windows the file at the
+/// path only names a pipe, and a listener writes its own.
+#[cfg(unix)]
 #[tokio::test]
 async fn serve_refuses_to_replace_a_file_that_is_not_a_socket() {
     let temp = tempfile::tempdir().unwrap();
@@ -292,4 +396,18 @@ async fn serve_refuses_to_replace_a_file_that_is_not_a_socket() {
         "{error}"
     );
     assert_eq!(std::fs::read_to_string(&socket).unwrap(), "keep me");
+}
+
+/// A client that says nothing (another account may open a Windows pipe
+/// read-only) is dropped after a few seconds: it keeps no pipe instance.
+#[tokio::test(start_paused = true)]
+async fn a_silent_connection_is_closed() {
+    let (core, _requests) = unbounded_channel();
+    let (client, server) = tokio::io::duplex(1024);
+    let serving = tokio::spawn(connection(server, core));
+    tokio::time::timeout(Duration::from_secs(60), serving)
+        .await
+        .unwrap()
+        .unwrap();
+    drop(client);
 }

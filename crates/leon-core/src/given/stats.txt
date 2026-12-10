@@ -1,0 +1,4 @@
+Project workspace League | stats | Standings
+Used by: atlas (clients/stats.go)
+All of it: /docs/league.
+Note what you learn with Leon's `remember` tool, with its source: a correction or a rule that would have saved time, a choice the user made, a fact verified about a member, a feature across members, a record of what was done.

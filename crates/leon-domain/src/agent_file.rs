@@ -107,7 +107,7 @@ mod tests {
     #[test]
     fn tools_lists_give_capabilities() {
         use Capability::{Edit, Execute, Read, Search, Web};
-        let cases: [(&[&str], Vec<Capability>); 5] = [
+        let cases: [(&[&str], Vec<Capability>); 6] = [
             (&[], vec![]),
             (&["read", "search", "execute"], vec![Read, Search, Execute]),
             // Claude Code's names, a rule, an MCP tool, case.
@@ -123,6 +123,10 @@ mod tests {
                 vec![Read, Search, Execute, Web],
             ),
             (&["EDIT", "Write", "MultiEdit"], vec![Edit]),
+            (
+                &["Task", "TodoWrite"],
+                vec![Capability::Agent, Capability::Todo],
+            ),
             (&["something-else"], vec![]),
         ];
         for (tools, expected) in cases {

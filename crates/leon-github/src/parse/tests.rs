@@ -43,6 +43,7 @@ fn recorded_open_pull_request() {
             },
         ],
         reviewers: vec!["reviewer-a".into(), "copilot-pull-request-reviewer".into()],
+        approved_by: vec![],
         comments: vec![],
         rollup: None,
         body: String::new(),
@@ -264,6 +265,7 @@ fn recorded_issue_on_three_boards() {
         labels: vec![],
         updated_at: 1_794_237_768_000,
         status: Some(option("Todo", 1, "BLUE")),
+        milestone: None,
         priority: Some(option("P1", 1, "RED")),
         iterations: vec![Iteration {
             field: "Sprint".into(),
@@ -413,6 +415,7 @@ fn recorded_search_issues() {
                 .to_vec(),
             updated_at: 1_794_941_023_000,
             status: None,
+            milestone: None,
             priority: None,
             iterations: vec![],
             assignees: vec![],
@@ -467,4 +470,105 @@ fn a_pull_requests_diff_from_github() {
     assert_eq!(readme.path, "README");
     assert_eq!((readme.added, readme.removed), (6, 1));
     assert_eq!(readme.status, leon_domain::FileStatus::Modified);
+}
+
+/// HOST-2: every repository the user is a member of, one object a line as
+/// `gh api --paginate … --jq` prints them, whatever page each was on.
+/// Recorded with gh 2.106.1 on 2026-12-08 (one repository, scrubbed); the
+/// lines after it are made up in the same shape.
+#[test]
+fn repositories_one_a_line() {
+    let recorded = include_str!("../../fixtures/gh/2.106.1/my-repositories.jsonl");
+    let made_up = concat!(
+        r#"{"description":null,"full_name":"acme/web"}"#,
+        "\n",
+        r#"{"description":"Tools","full_name":"other-org/tools"}"#,
+        "\n",
+        r#"{"description":"","full_name":"not-a-repo"}"#,
+        "\n",
+    );
+    let repos = super::repositories(&format!("{recorded}{made_up}")).unwrap();
+    let rows: Vec<(&str, &str)> = repos
+        .iter()
+        .map(|r| (r.repo.as_str(), r.description.as_str()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("octocat/hello-world", "My first repository on GitHub!"),
+            ("acme/web", ""),
+            ("other-org/tools", "Tools"),
+        ]
+    );
+    assert_eq!(super::repositories("").unwrap(), []);
+}
+
+#[test]
+fn search_skips_nodes_missing_required_fields() {
+    let json = json!({ "data": { "search": { "nodes": [
+        { "__typename": "Issue", "number": 7, "title": "Retry", "url": "u",
+          "repository": { "nameWithOwner": "o/r" } },
+        { "__typename": "Issue", "number": "bad", "title": "No number", "url": "u",
+          "repository": { "nameWithOwner": "o/r" } },
+        { "__typename": "PullRequest", "number": 8, "title": "No state", "url": "u",
+          "repository": { "nameWithOwner": "o/r" } },
+        { "__typename": "Other", "number": 9, "title": "Ignored", "url": "u",
+          "repository": { "nameWithOwner": "o/r" } }
+    ] } } });
+
+    let issues = search_issues(&json.to_string()).unwrap();
+    assert_eq!(
+        issues.iter().map(|issue| issue.number).collect::<Vec<_>>(),
+        [7]
+    );
+    assert_eq!(search_pull_requests(&json.to_string()).unwrap(), []);
+}
+
+#[test]
+fn check_rollups_map_each_summary_state() {
+    let node = |state: Option<&str>| {
+        let mut node = json!({ "number": 1, "title": "t", "url": "u",
+            "state": "OPEN", "isDraft": false, "headRefName": "b",
+            "baseRefName": "main", "repository": { "nameWithOwner": "o/r" } });
+        if let Some(state) = state {
+            node["commits"] = json!({ "nodes": [{ "commit": {
+                "statusCheckRollup": { "state": state }
+            } }] });
+        }
+        node
+    };
+
+    for (state, expected) in [
+        (Some("SUCCESS"), Some(CheckState::Pass)),
+        (Some("FAILURE"), Some(CheckState::Fail)),
+        (Some("ERROR"), Some(CheckState::Fail)),
+        (Some("PENDING"), Some(CheckState::Pending)),
+        (Some("UNKNOWN"), Some(CheckState::Pending)),
+        (None, None),
+    ] {
+        let json = json!({ "data": { "repository": {
+            "pullRequests": { "nodes": [node(state)] }
+        } } });
+        assert_eq!(
+            fixture_pr(&json.to_string(), "b").rollup,
+            expected,
+            "{state:?}"
+        );
+    }
+}
+
+#[test]
+fn line_counts_saturate_at_the_domain_limit() {
+    let mut node = json!({ "number": 1, "title": "t", "url": "u", "state": "OPEN",
+        "isDraft": false, "headRefName": "b", "baseRefName": "main",
+        "repository": { "nameWithOwner": "o/r" } });
+    node["additions"] = json!(u64::MAX);
+    node["deletions"] = json!(u64::MAX);
+    let json = json!({ "data": { "repository": {
+        "pullRequests": { "nodes": [node] }
+    } } });
+    assert_eq!(
+        fixture_pr(&json.to_string(), "b").lines,
+        Some((u32::MAX, u32::MAX))
+    );
 }

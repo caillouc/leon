@@ -1,0 +1,122 @@
+[
+  {
+    "id": 101,
+    "iid": 4,
+    "project_id": 10,
+    "title": "Issue 1",
+    "state": "opened",
+    "labels": [
+      {
+        "name": "ready",
+        "color": "#5cb85c",
+        "text_color": "#FFFFFF"
+      }
+    ],
+    "milestone": null,
+    "assignees": [
+      {
+        "username": "dev-b",
+        "state": "active"
+      }
+    ],
+    "updated_at": "2026-03-01T09:40:00Z",
+    "web_url": "https://gitlab.example.com/acme/repo-7/-/work_items/4",
+    "references": {
+      "short": "#4",
+      "relative": "#4",
+      "full": "acme/repo-7#4"
+    },
+    "confidential": false,
+    "issue_type": "issue"
+  },
+  {
+    "id": 102,
+    "iid": 3,
+    "project_id": 10,
+    "title": "Issue 2",
+    "state": "opened",
+    "labels": [
+      {
+        "name": "ready",
+        "color": "#5cb85c",
+        "text_color": "#FFFFFF"
+      }
+    ],
+    "milestone": null,
+    "assignees": [
+      {
+        "username": "dev-b",
+        "state": "active"
+      }
+    ],
+    "updated_at": "2026-03-01T09:20:00Z",
+    "web_url": "https://gitlab.example.com/acme/repo-7/-/work_items/3",
+    "references": {
+      "short": "#3",
+      "relative": "#3",
+      "full": "acme/repo-7#3"
+    },
+    "confidential": false,
+    "issue_type": "issue"
+  },
+  {
+    "id": 103,
+    "iid": 2,
+    "project_id": 10,
+    "title": "Issue 3",
+    "state": "opened",
+    "labels": [
+      {
+        "name": "ready",
+        "color": "#5cb85c",
+        "text_color": "#FFFFFF"
+      }
+    ],
+    "milestone": null,
+    "assignees": [
+      {
+        "username": "dev-b",
+        "state": "active"
+      }
+    ],
+    "updated_at": "2026-03-01T09:10:00Z",
+    "web_url": "https://gitlab.example.com/acme/repo-7/-/work_items/2",
+    "references": {
+      "short": "#2",
+      "relative": "#2",
+      "full": "acme/repo-7#2"
+    },
+    "confidential": false,
+    "issue_type": "issue"
+  },
+  {
+    "id": 104,
+    "iid": 1,
+    "project_id": 10,
+    "title": "Issue 4",
+    "state": "opened",
+    "labels": [
+      {
+        "name": "ready",
+        "color": "#5cb85c",
+        "text_color": "#FFFFFF"
+      }
+    ],
+    "milestone": null,
+    "assignees": [
+      {
+        "username": "dev-b",
+        "state": "active"
+      }
+    ],
+    "updated_at": "2026-03-01T09:00:00Z",
+    "web_url": "https://gitlab.example.com/acme/repo-7/-/work_items/1",
+    "references": {
+      "short": "#1",
+      "relative": "#1",
+      "full": "acme/repo-7#1"
+    },
+    "confidential": false,
+    "issue_type": "issue"
+  }
+]

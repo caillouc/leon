@@ -6,7 +6,7 @@
 
 use gpui::{AnyElement, Context, Div, FontWeight, IntoElement, SharedString, div, prelude::*};
 use leon_core::Intent;
-use leon_domain::{CheckState, FlowId, GhRef, Issue, PrState, PullRequest};
+use leon_domain::{Check, CheckState, FlowId, GhRef, Issue, PrState, PullRequest};
 
 use crate::diff_rows::counts;
 use crate::github::pr_icon;
@@ -52,7 +52,7 @@ impl Row {
             muted,
         } = self;
         let folded = meta.is_none();
-        let number = item.number;
+        let number = item.number_text();
         let group = SharedString::from(format!("gh-row-{}", item.text()));
         let heading = if folded {
             div()
@@ -99,7 +99,7 @@ impl Row {
                                     .flex_none()
                                     .text_size(rem(12.))
                                     .text_color(theme::fg_faint())
-                                    .child(format!("#{number}")),
+                                    .child(number),
                             ),
                     )
                     .children(
@@ -142,7 +142,10 @@ pub(crate) fn pr_row(pr: &PullRequest, fold: Fold, link: Option<AnyElement>) -> 
             .child(repo_text(&pr.repo))
             .child(into_base(pr))
             .children(pr.lines.map(|(added, removed)| counts(added, removed)))
-            .when(open, |d| d.children(ci(pr)))
+            .when(open, |d| {
+                let key = format!("ci-{}-{}", pr.repo, pr.number);
+                d.children(pr.checks_state().map(|state| ci(state, &pr.checks, &key)))
+            })
             // Conflicts with its base, as GitHub says (GH-3).
             .when(open && pr.conflicts, |d| {
                 d.child(chip(
@@ -228,11 +231,56 @@ impl Workspace {
     }
 }
 
-/// Its CI in one indicator, in its state's colour: failed, the failing
-/// jobs by name, each opening its run; running, how many are done;
-/// passing; skipped (CTX-1).
-fn ci(pr: &PullRequest) -> Option<AnyElement> {
-    let state = pr.checks_state()?;
+/// A branch of a flow's folder with no request: its name, and under it its
+/// repository and its latest pipeline or checks, as a request's show
+/// (HOST-5). Nothing to open: no click.
+pub(crate) fn branch_row(repo: Option<&str>, branch: &str, checks: &[Check]) -> AnyElement {
+    let key = format!("branch-ci-{}-{branch}", repo.unwrap_or_default());
+    let state = CheckState::worst(checks.iter().map(|c| c.state));
+    div()
+        .px_3()
+        .py(rem(10.))
+        .flex()
+        .items_start()
+        .gap_3()
+        .child(
+            div()
+                .flex_none()
+                .pt(rem(2.))
+                .child(icon(Icon::Branch, theme::fg_faint(), 16.)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(rem(5.))
+                .child(
+                    div()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(branch.to_owned()),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_x_3()
+                        .gap_y_1()
+                        .text_size(rem(12.))
+                        .text_color(theme::fg_muted())
+                        .children(repo.map(repo_text))
+                        .children(state.map(|state| ci(state, checks, &key))),
+                ),
+        )
+        .into_any_element()
+}
+
+/// CI in one indicator, in its state's colour: failed, the failing jobs by
+/// name, each opening its run; running, how many are done; passing;
+/// skipped (CTX-1). `key` tells its jobs apart in the window.
+fn ci(state: CheckState, checks: &[Check], key: &str) -> AnyElement {
     let color = check_color(state);
     let line = div()
         .flex()
@@ -240,35 +288,31 @@ fn ci(pr: &PullRequest) -> Option<AnyElement> {
         .gap_2()
         .text_color(color)
         .child(icon(crate::pr_page::check_glyph(state), color, 12.));
-    let all = pr.checks.len();
-    let done = pr
-        .checks
+    let all = checks.len();
+    let done = checks
         .iter()
         .filter(|c| c.state != CheckState::Pending)
         .count();
-    let key = format!("ci-{}-{}", pr.repo, pr.number);
-    Some(
-        match state {
-            CheckState::Fail if all > 0 => line.children(
-                pr.checks
-                    .iter()
-                    .filter(|c| c.state == CheckState::Fail)
-                    .enumerate()
-                    .map(|(ix, c)| job(format!("{key}-{ix}"), c)),
-            ),
-            CheckState::Pending if all > 0 => line.child(format!("{done}/{all} done")),
-            // Without the jobs, GitHub's summary of them.
-            CheckState::Fail => line.child("Checks failing"),
-            CheckState::Pending => line.child("Checks running"),
-            CheckState::Pass => line.child("Checks passing"),
-            CheckState::Skipped => line.child("Checks skipped"),
-        }
-        .into_any_element(),
-    )
+    match state {
+        CheckState::Fail if all > 0 => line.children(
+            checks
+                .iter()
+                .filter(|c| c.state == CheckState::Fail)
+                .enumerate()
+                .map(|(ix, c)| job(format!("{key}-{ix}"), c)),
+        ),
+        CheckState::Pending if all > 0 => line.child(format!("{done}/{all} done")),
+        // Without the jobs, GitHub's summary of them.
+        CheckState::Fail => line.child("Checks failing"),
+        CheckState::Pending => line.child("Checks running"),
+        CheckState::Pass => line.child("Checks passing"),
+        CheckState::Skipped => line.child("Checks skipped"),
+    }
+    .into_any_element()
 }
 
-/// A failed job's name, opening its run on GitHub when it has one.
-fn job(id: String, check: &leon_domain::Check) -> AnyElement {
+/// A failed job's name, opening its run on its host when it has one.
+fn job(id: String, check: &Check) -> AnyElement {
     let name = div().id(SharedString::from(id)).child(check.name.clone());
     match check.url.clone() {
         Some(url) => name
@@ -277,7 +321,7 @@ fn job(id: String, check: &leon_domain::Check) -> AnyElement {
             .on_click(move |_, _, cx| {
                 // Not also a click on the row, which opens the details.
                 cx.stop_propagation();
-                cx.open_url(&url);
+                crate::links::open_web(&url, cx);
             })
             .into_any_element(),
         None => name.into_any_element(),

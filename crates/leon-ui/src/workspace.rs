@@ -35,6 +35,12 @@ pub(crate) enum Screen {
     Settings,
     /// Every flow's to-dos (TODO-3).
     Todos,
+    /// The repositories the user is a member of (HOST-2).
+    Repositories,
+    /// A Project workspace's page (PW-15).
+    ProjectWorkspace(ProjectId),
+    /// Everything a Project workspace knows, file by file (PW-20).
+    Known(ProjectId),
 }
 
 /// The tab shown for a flow (FLOW-3): its diagram, one of its conversations,
@@ -100,8 +106,15 @@ pub struct Workspace {
     pub(crate) put: crate::attach::Put,
     /// What was being written in the conversations not shown (CONV-1).
     pub(crate) drafts: crate::drafts::Drafts,
-    /// A queued message being edited in the message box (CONV-19).
-    pub(crate) queued_edit: Option<crate::queued::QueuedEdit>,
+    /// The answers being written on each conversation's sheet (CONV-25).
+    pub(crate) sheets: crate::answer_sheet::Sheets,
+    /// The queued message being edited in each conversation's message box
+    /// (CONV-19).
+    pub(crate) queued_edit: HashMap<ConversationId, crate::queued::QueuedEdit>,
+    /// The `/` list drawn last, by message box and the text it was drawn
+    /// for; and the one Esc closed (QUAL-4).
+    pub(crate) slash_open: Option<(gpui::EntityId, String)>,
+    pub(crate) slash_closed: Option<(gpui::EntityId, String)>,
     /// The user's message being edited: sending goes back to before it
     /// (CONV-7, CONV-8).
     pub(crate) rewind: Option<(ConversationId, usize)>,
@@ -113,13 +126,20 @@ pub struct Workspace {
     pub(crate) open_details: crate::markdown::OpenDetails,
     pub(crate) gh: crate::github::GhState,
     pub(crate) tools_form: crate::tools_view::ToolsForm,
+    /// The Repositories page's search and picks (HOST-2).
+    pub(crate) repos: crate::repositories_page::RepoState,
+    /// The server typed for a GitLab login, and the page of the login
+    /// running that was opened (I51).
+    pub(crate) login_server: Entity<InputState>,
+    pub(crate) login_page: Option<String>,
     pub(crate) settings_form: crate::settings_fold::SettingsForm,
     pub(crate) flash: crate::flash::Flash,
-    /// Open the next new flow when it shows up.
-    pub(crate) pending_open: bool,
-    /// A flow and how many conversations it had when the user started one
-    /// in it: its tab opens when it shows up (FLOW-7).
-    pub(crate) pending_conversation: Option<(FlowId, usize)>,
+    /// The "Learned" item opened in full, to be read and edited (PW-14).
+    pub(crate) learned_edit: Option<crate::learned_edit::LearnedEdit>,
+    /// The form or attachment submission awaiting confirmation from the core.
+    pub(crate) pending: Option<crate::drafts::Pending>,
+    /// The Project workspace pages' own state (PW-15).
+    pub(crate) members: crate::workspace_page::PageState,
     /// The flow last said to be read (an agent's tab on screen).
     pub(crate) reading: Option<ConversationId>,
     /// A conversation opened with an answer not read yet: its transcript
@@ -168,22 +188,22 @@ impl Workspace {
         cx.set_global(crate::markdown::Core(core.clone()));
         crate::notify::on_click(cx.entity().downgrade(), window.window_handle(), cx);
         let mut snapshots = core.subscribe();
-        let updates = cx.spawn(async move |this, cx| {
+        let updates = cx.spawn_in(window, async move |this, cx| {
             while snapshots.changed().await.is_ok() {
                 let next = Arc::clone(&snapshots.borrow_and_update());
-                if this
-                    .update(cx, |view, cx| {
+                if !matches!(
+                    cx.update(|window, cx| this.update(cx, |view, cx| {
                         // How long applying an update takes (SETTINGS-6).
                         let started = std::time::Instant::now();
-                        view.on_snapshot(next, cx);
+                        view.on_snapshot(next, window, cx);
                         leon_core::perf::slow(
                             "applying an update",
                             started.elapsed(),
                             leon_core::perf::SLOW,
                         );
-                    })
-                    .is_err()
-                {
+                    })),
+                    Ok(Ok(()))
+                ) {
                     break;
                 }
             }
@@ -206,6 +226,8 @@ impl Workspace {
         let (right, right_subscriptions) = RightState::new(window, cx);
         let (todos, todo_subscriptions) = crate::todos_view::TodoState::new(window, cx);
         let tools_form = crate::tools_view::ToolsForm::new(window, cx);
+        let repos = crate::repositories_page::RepoState::new(window, cx);
+        let login_server = Self::new_login_server(window, cx);
         let settings_form = crate::settings_fold::SettingsForm::new(window, cx);
         let mut subscriptions = vec![
             cx.subscribe_in(
@@ -218,15 +240,11 @@ impl Workspace {
                     _ => {}
                 },
             ),
-            cx.subscribe_in(
-                &form_text,
-                window,
-                |this, _, event: &InputEvent, window, cx| {
-                    if let InputEvent::PressEnter { shift: false, .. } = event {
-                        this.submit_form(window, cx);
-                    }
-                },
-            ),
+            cx.subscribe_in(&form_text, window, |this, _, event: &InputEvent, _, cx| {
+                if let InputEvent::PressEnter { shift: false, .. } = event {
+                    this.submit_form(cx);
+                }
+            }),
             cx.subscribe_in(
                 &own_answer,
                 window,
@@ -256,10 +274,16 @@ impl Workspace {
         subscriptions.push(cx.observe_window_activation(window, |this, window, _| {
             if !window.is_window_active() {
                 crate::presence::leave(&this.present, &this.core);
+                return;
+            }
+            // Back in front: a login made in a terminal shows (I51).
+            let on_their_page = matches!(this.screen, Screen::Doctor | Screen::Repositories);
+            if crate::host_login::reads_on_focus(on_their_page, this.snapshot.login.as_ref()) {
+                this.core.send(Intent::ReadAccounts);
             }
         }));
         let snapshot = core.snapshot();
-        let defaults = snapshot.settings.defaults.clone();
+        let settings = snapshot.settings.defaults.settings();
         let gh = crate::github::GhState::new(window, cx);
         Self {
             core: core.clone(),
@@ -279,13 +303,7 @@ impl Workspace {
             project_drag: None,
             form: NewForm {
                 project: None,
-                settings: ConversationSettings {
-                    backend: defaults.backend,
-                    agent: None,
-                    model: defaults.model,
-                    effort: defaults.effort,
-                    permission: defaults.permission,
-                },
+                settings,
                 issue: None,
                 folder: None,
                 changed: false,
@@ -296,7 +314,10 @@ impl Workspace {
             open_runs: HashSet::new(),
             put: crate::attach::Put::default(),
             drafts: crate::drafts::Drafts::default(),
-            queued_edit: None,
+            queued_edit: HashMap::new(),
+            sheets: crate::answer_sheet::Sheets::default(),
+            slash_open: None,
+            slash_closed: None,
             rewind: None,
             lists: HashMap::new(),
             right,
@@ -305,10 +326,14 @@ impl Workspace {
             open_details: crate::markdown::OpenDetails::default(),
             gh,
             tools_form,
+            repos,
+            login_server,
+            login_page: None,
             settings_form,
             flash: crate::flash::Flash::default(),
-            pending_open: false,
-            pending_conversation: None,
+            learned_edit: None,
+            pending: None,
+            members: crate::workspace_page::PageState::default(),
             reading: None,
             open_at_mine: None,
             history: crate::history::History::default(),
@@ -329,13 +354,9 @@ impl Workspace {
         }
     }
 
-    fn on_snapshot(&mut self, next: Arc<Snapshot>, cx: &mut Context<Self>) {
+    fn on_snapshot(&mut self, next: Arc<Snapshot>, window: &mut Window, cx: &mut Context<Self>) {
         let first_load = !self.snapshot.loaded && next.loaded;
-        let new_flow = next
-            .flows
-            .iter()
-            .map(|c| c.flow.id)
-            .find(|id| self.snapshot.flow(*id).is_none());
+        let submitted = self.snapshot.submission.0 != next.submission.0;
         self.snapshot = next;
         let best = &self.game_kept.best;
         best.set(best.get().max(self.snapshot.game_best));
@@ -346,19 +367,11 @@ impl Workspace {
         ) {
             cx.quit();
         }
-        if let Some(id) = new_flow.filter(|_| self.pending_open) {
-            self.pending_open = false;
-            self.select(id, cx);
+        if submitted {
+            self.submission_finished(window, cx);
         }
-        if let Some((flow, before)) = self.pending_conversation
-            && let Some(view) = self.snapshot.flow(flow)
-            && view.conversations.len() > before
-        {
-            self.pending_conversation = None;
-            if let Some(newest) = view.conversations.last() {
-                self.tabs.insert(flow, Tab::Conversation(*newest));
-            }
-        }
+        self.learned_saved();
+        self.known_opened(window, cx);
         self.show_notifications(first_load, cx);
         self.apply_shortcuts(cx);
         // Leon alone takes the powers chosen at once (GAME-2).
@@ -367,9 +380,36 @@ impl Workspace {
             game.update(cx, |game, cx| game.set_alone_powers(powers, cx));
         }
         self.show_flash(cx);
-        if let Screen::Flow(id) = self.screen
-            && self.snapshot.flow(id).is_none()
+        self.open_login_page(cx);
+        // A Project workspace just created opens on its page (PW-4).
+        if let Some(created) = self.members.creating.as_ref()
+            && let Some(p) = self
+                .snapshot
+                .projects
+                .iter()
+                .find(|p| &p.path == created && self.snapshot.workspaces.contains_key(&p.id))
         {
+            let id = p.id;
+            self.members.creating = None;
+            self.screen = Screen::ProjectWorkspace(id);
+            self.core.send(Intent::View(None));
+            self.core.send(Intent::ReadNumbers(id));
+        }
+        let gone = match self.screen {
+            Screen::Flow(id) => self.snapshot.flow(id).is_none(),
+            Screen::ProjectWorkspace(id) | Screen::Known(id) => {
+                !self.snapshot.workspaces.contains_key(&id)
+            }
+            Screen::Nothing
+            | Screen::NewFlow
+            | Screen::GitHub(_)
+            | Screen::Doctor
+            | Screen::Tools
+            | Screen::Settings
+            | Screen::Todos
+            | Screen::Repositories => false,
+        };
+        if gone {
             self.screen = Screen::Nothing;
         }
         cx.notify();
@@ -377,6 +417,16 @@ impl Workspace {
 
     /// Shows a flow on its Flow tab (NAV-7, FLOW-4).
     pub(crate) fn select(&mut self, id: FlowId, cx: &mut Context<Self>) {
+        // A flow's own diff stays with it; a pull request's, opened from
+        // its drawer, keeps its own rule.
+        if self
+            .right
+            .drawer
+            .as_ref()
+            .is_some_and(|d| d.flow.is_some_and(|f| f != id))
+        {
+            self.right.drawer = None;
+        }
         self.screen = Screen::Flow(id);
         // On its Flow tab, or on the conversation the user started it with
         // (SETTINGS-3, FLOW-4); its other tabs stay.
@@ -445,18 +495,48 @@ impl Workspace {
         self.form_text.focus_handle(cx).focus(window, cx);
     }
 
-    pub(crate) fn add_project(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn add_project(cx: &mut Context<Self>) {
+        Self::pick_folder(
+            "Add project",
+            |this, path| this.core.send(Intent::AddProject(path)),
+            cx,
+        );
+    }
+
+    /// Creates a Project workspace in a folder the user picks or creates,
+    /// then opens its page (PW-4).
+    pub(crate) fn create_project_workspace(cx: &mut Context<Self>) {
+        Self::pick_folder(
+            "Create Project workspace",
+            |this, path| {
+                this.members.creating = Some(path.clone());
+                this.core.send(Intent::CreateWorkspace(path));
+            },
+            cx,
+        );
+    }
+
+    /// Asks for a folder with the system's picker, which can also create
+    /// one; `on_pick` gets it.
+    pub(crate) fn pick_folder(
+        prompt: &'static str,
+        on_pick: impl Fn(&mut Self, std::path::PathBuf) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Add project".into()),
+            prompt: Some(prompt.into()),
         });
-        let core = self.core.clone();
-        cx.spawn(async move |_, _| {
+        cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = paths.await {
                 for path in paths {
-                    core.send(Intent::AddProject(path));
+                    // The window gone, nothing waits for the folder.
+                    let _ = this.update(cx, |this, cx| {
+                        on_pick(this, path);
+                        cx.notify();
+                    });
                 }
             }
         })
@@ -517,6 +597,7 @@ impl Workspace {
         // Drawn again: the views shown say again what is solid (GAME-1).
         *self.game_kept.objects.borrow_mut() = crate::game::Shapes::default();
         self.flow.shown = None;
+        self.slash_open = None;
         if let Some(started) = self.started.take() {
             window.on_next_frame(move |_window, _cx| {
                 tracing::info!(startup_ms = started.elapsed().as_millis(), "first frame");
@@ -555,6 +636,9 @@ impl Workspace {
             Screen::Tools => self.render_tools(cx),
             Screen::Settings => self.render_settings(cx),
             Screen::Todos => self.render_todos(cx),
+            Screen::Repositories => self.render_repositories(cx),
+            Screen::ProjectWorkspace(id) => self.render_project_workspace(id, cx),
+            Screen::Known(id) => self.render_known(id, cx),
         };
         let root = self.shortcut_handlers(div(), cx);
         root.size_full()
@@ -613,7 +697,12 @@ impl Workspace {
                 d.child(Self::pane_handle(Side::Right, cx))
                     .child(self.render_right(window, cx))
             })
-            .children(self.render_detail(cx))
+            .children({
+                self.name_comment_host(window, cx);
+                self.render_detail(cx)
+            })
+            .children(self.render_member_folders(cx))
+            .children(self.render_learned_edit(cx))
             // Over the details: a pull request's changes open from its view.
             .children(self.render_drawer(window, cx))
             .children(self.render_row_menu(cx))

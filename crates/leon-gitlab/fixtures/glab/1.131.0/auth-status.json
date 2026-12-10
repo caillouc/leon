@@ -1,0 +1,14 @@
+{
+  "hosts": [
+    {
+      "host": "gitlab.example.com",
+      "state": "success",
+      "user": "dev-b",
+      "token_source": "keyring",
+      "git_protocol": "ssh",
+      "api_protocol": "https",
+      "api_endpoint": "https://gitlab.example.com/api/v4/",
+      "graphql_endpoint": "https://gitlab.example.com/api/graphql/"
+    }
+  ]
+}

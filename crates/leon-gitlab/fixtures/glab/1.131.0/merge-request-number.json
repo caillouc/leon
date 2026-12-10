@@ -1,0 +1,334 @@
+{
+  "data": {
+    "project": {
+      "mergeRequest": {
+        "iid": "24",
+        "title": "Change 24",
+        "webUrl": "https://gitlab.example.com/acme/repo-1/-/merge_requests/24",
+        "state": "merged",
+        "draft": false,
+        "conflicts": false,
+        "sourceBranch": "feature/change-1",
+        "targetBranch": "master",
+        "author": {
+          "username": "dev-a"
+        },
+        "labels": {
+          "nodes": []
+        },
+        "headPipeline": null,
+        "approvedBy": {
+          "nodes": []
+        },
+        "reviewers": {
+          "nodes": []
+        },
+        "diffStatsSummary": {
+          "additions": 72,
+          "deletions": 10
+        },
+        "description": "What it changes, and why.",
+        "discussions": {
+          "nodes": [
+            {
+              "id": "gid://gitlab/Discussion/0000000000000000000000000000000000000001",
+              "resolvable": false,
+              "resolved": false,
+              "userPermissions": {
+                "resolveNote": false
+              },
+              "notes": {
+                "nodes": [
+                  {
+                    "body": "changed the description",
+                    "system": true,
+                    "author": {
+                      "username": "dev-a"
+                    },
+                    "createdAt": "2026-03-01T09:50:00Z",
+                    "position": null
+                  }
+                ]
+              },
+              "truncatedDiffLines": null
+            },
+            {
+              "id": "gid://gitlab/Discussion/0000000000000000000000000000000000000002",
+              "resolvable": false,
+              "resolved": false,
+              "userPermissions": {
+                "resolveNote": false
+              },
+              "notes": {
+                "nodes": [
+                  {
+                    "body": "added 1 commit",
+                    "system": true,
+                    "author": {
+                      "username": "dev-a"
+                    },
+                    "createdAt": "2026-03-01T10:00:00Z",
+                    "position": null
+                  }
+                ]
+              },
+              "truncatedDiffLines": null
+            },
+            {
+              "id": "gid://gitlab/Discussion/0000000000000000000000000000000000000003",
+              "resolvable": true,
+              "resolved": true,
+              "userPermissions": {
+                "resolveNote": true
+              },
+              "notes": {
+                "nodes": [
+                  {
+                    "body": "Comment 3.1 on this line.",
+                    "system": false,
+                    "author": {
+                      "username": "dev-b"
+                    },
+                    "createdAt": "2026-03-01T10:10:00Z",
+                    "position": {
+                      "newPath": "src/app/auth.ts",
+                      "oldPath": "src/app/auth.ts",
+                      "newLine": 25,
+                      "oldLine": null
+                    }
+                  },
+                  {
+                    "body": "changed the description",
+                    "system": true,
+                    "author": {
+                      "username": "dev-a"
+                    },
+                    "createdAt": "2026-03-01T10:20:00Z",
+                    "position": {
+                      "newPath": "src/app/auth.ts",
+                      "oldPath": "src/app/auth.ts",
+                      "newLine": 25,
+                      "oldLine": null
+                    }
+                  }
+                ]
+              },
+              "truncatedDiffLines": [
+                {
+                  "text": "+    line(1);"
+                },
+                {
+                  "text": "+    line(2);"
+                },
+                {
+                  "text": "+    line(3);"
+                },
+                {
+                  "text": "+    line(4);"
+                },
+                {
+                  "text": "+    line(5);"
+                },
+                {
+                  "text": "+    line(6);"
+                },
+                {
+                  "text": "+    line(7);"
+                },
+                {
+                  "text": "+    line(8);"
+                },
+                {
+                  "text": "+    line(9);"
+                },
+                {
+                  "text": "+    line(10);"
+                },
+                {
+                  "text": "+    line(11);"
+                },
+                {
+                  "text": "+    line(12);"
+                },
+                {
+                  "text": "+    line(13);"
+                },
+                {
+                  "text": "+    line(14);"
+                },
+                {
+                  "text": "+    line(15);"
+                },
+                {
+                  "text": "+    line(16);"
+                }
+              ]
+            },
+            {
+              "id": "gid://gitlab/Discussion/0000000000000000000000000000000000000004",
+              "resolvable": true,
+              "resolved": false,
+              "userPermissions": {
+                "resolveNote": true
+              },
+              "notes": {
+                "nodes": [
+                  {
+                    "body": "Comment 4.1 on this line.",
+                    "system": false,
+                    "author": {
+                      "username": "dev-b"
+                    },
+                    "createdAt": "2026-03-01T10:30:00Z",
+                    "position": {
+                      "newPath": "src/app/auth.ts",
+                      "oldPath": "src/app/auth.ts",
+                      "newLine": 10,
+                      "oldLine": null
+                    }
+                  },
+                  {
+                    "body": "changed the description",
+                    "system": true,
+                    "author": {
+                      "username": "dev-a"
+                    },
+                    "createdAt": "2026-03-01T10:40:00Z",
+                    "position": {
+                      "newPath": "src/app/auth.ts",
+                      "oldPath": "src/app/auth.ts",
+                      "newLine": 10,
+                      "oldLine": null
+                    }
+                  }
+                ]
+              },
+              "truncatedDiffLines": [
+                {
+                  "text": "+    line(1);"
+                },
+                {
+                  "text": "+    line(2);"
+                },
+                {
+                  "text": "+    line(3);"
+                },
+                {
+                  "text": "+    line(4);"
+                },
+                {
+                  "text": "+    line(5);"
+                },
+                {
+                  "text": "+    line(6);"
+                },
+                {
+                  "text": "+    line(7);"
+                },
+                {
+                  "text": "+    line(8);"
+                },
+                {
+                  "text": "+    line(9);"
+                },
+                {
+                  "text": "+    line(10);"
+                }
+              ]
+            },
+            {
+              "id": "gid://gitlab/Discussion/0000000000000000000000000000000000000005",
+              "resolvable": true,
+              "resolved": false,
+              "userPermissions": {
+                "resolveNote": true
+              },
+              "notes": {
+                "nodes": [
+                  {
+                    "body": "Comment 5.1 on this line.",
+                    "system": false,
+                    "author": {
+                      "username": "dev-b"
+                    },
+                    "createdAt": "2026-03-01T10:30:00Z",
+                    "position": {
+                      "newPath": "src/app/auth.ts",
+                      "oldPath": "src/app/auth.ts",
+                      "newLine": 23,
+                      "oldLine": null
+                    }
+                  },
+                  {
+                    "body": "changed the description",
+                    "system": true,
+                    "author": {
+                      "username": "dev-a"
+                    },
+                    "createdAt": "2026-03-01T10:40:00Z",
+                    "position": {
+                      "newPath": "src/app/auth.ts",
+                      "oldPath": "src/app/auth.ts",
+                      "newLine": 23,
+                      "oldLine": null
+                    }
+                  }
+                ]
+              },
+              "truncatedDiffLines": [
+                {
+                  "text": "+    line(1);"
+                },
+                {
+                  "text": "+    line(2);"
+                },
+                {
+                  "text": "+    line(3);"
+                },
+                {
+                  "text": "+    line(4);"
+                },
+                {
+                  "text": "+    line(5);"
+                },
+                {
+                  "text": "+    line(6);"
+                },
+                {
+                  "text": "+    line(7);"
+                },
+                {
+                  "text": "+    line(8);"
+                },
+                {
+                  "text": "+    line(9);"
+                },
+                {
+                  "text": "+    line(10);"
+                },
+                {
+                  "text": "+    line(11);"
+                },
+                {
+                  "text": "+    line(12);"
+                },
+                {
+                  "text": "+    line(13);"
+                },
+                {
+                  "text": "+    line(14);"
+                },
+                {
+                  "text": "+    line(15);"
+                },
+                {
+                  "text": "+    line(16);"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  }
+}

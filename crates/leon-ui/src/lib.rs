@@ -11,7 +11,10 @@
 )]
 
 mod agent_color;
+mod answer_items;
+mod answer_sheet;
 mod attach;
+mod baseline_view;
 mod click_slop;
 mod clipboard;
 mod composer;
@@ -25,6 +28,7 @@ mod draft_markdown;
 mod drafts;
 mod drag_line;
 mod drawer;
+mod first_steps;
 mod flash;
 mod flow;
 mod flow_card;
@@ -42,19 +46,30 @@ mod gh_detail;
 mod gh_rows;
 mod github;
 mod history;
+mod host_login;
+mod host_words;
 mod icons;
 mod info_rail;
 mod info_refs;
 mod keys;
+mod known_doing;
+mod known_page;
+mod known_view;
+mod learned_edit;
+mod learned_info;
 mod left;
 mod leon_mouse;
 mod limits_view;
 mod links;
 mod live_lines;
 mod markdown;
+mod members_view;
 mod message_input;
+mod name_pill;
 mod nav;
 mod notify;
+mod numbers_view;
+mod page_model;
 mod panes;
 mod picker;
 mod pr_page;
@@ -68,6 +83,8 @@ mod preview_game;
 mod question_card;
 mod queued;
 mod quote_menu;
+mod repositories_model;
+mod repositories_page;
 mod reviewed;
 mod right;
 mod right_folders;
@@ -97,10 +114,17 @@ mod todo_undo;
 mod todos_view;
 mod tool_rows;
 mod tools_view;
+mod touched_info;
 mod transcript;
 mod update_view;
 mod widgets;
+mod work_view;
 mod workspace;
+mod workspace_page;
+#[cfg(all(test, feature = "preview"))]
+mod workspace_page_tests;
+#[cfg(all(test, feature = "preview"))]
+mod workspace_tests;
 
 use std::time::Instant;
 

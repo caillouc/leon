@@ -187,6 +187,61 @@ const MIGRATIONS: &[&str] = &[
         id INTEGER PRIMARY KEY CHECK (id = 1),
         best INTEGER NOT NULL
     ) STRICT;",
+    // 26: high-water marks keep flow and conversation ids stable after a
+    // delete, including when the database is reopened (NAV-8, CONV-1).
+    "CREATE TABLE id_sequences (
+        entity TEXT PRIMARY KEY,
+        next_id INTEGER NOT NULL CHECK (next_id > 0)
+    ) STRICT;
+    INSERT INTO id_sequences (entity, next_id)
+      SELECT 'flow', COALESCE(MAX(id), 0) + 1 FROM flows;
+    INSERT INTO id_sequences (entity, next_id)
+      SELECT 'conversation', COALESCE(MAX(id), 0) + 1 FROM conversations;",
+    // 27: whether the user stopped a conversation's turn, so what waits for
+    // it stays held after a restart until the user writes to it (CONV-6).
+    "ALTER TABLE conversations ADD COLUMN stopped INTEGER NOT NULL DEFAULT 0;",
+    // 28: which folder each member of a Project workspace is on this
+    // machine (PW-3); a Project workspace's go with it.
+    "CREATE TABLE member_folders (
+        workspace_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        member TEXT NOT NULL,
+        folder TEXT NOT NULL,
+        PRIMARY KEY (workspace_id, member)
+    ) STRICT;",
+    // 29: a flow's agents were given a Project workspace's map (PW-9),
+    // which its stats count (USE-2).
+    "ALTER TABLE flows ADD COLUMN map INTEGER NOT NULL DEFAULT 0;",
+    // 30: the folder repositories were last cloned into, offered again
+    // (HOST-3), one row.
+    "CREATE TABLE clone_parent (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        path TEXT NOT NULL
+    ) STRICT;",
+    // 31: what each flow of a Project workspace noted, where Leon kept it
+    // (the line it added, or the whole file it wrote), and whether the user
+    // undid it (PW-14); a flow's go with it.
+    "CREATE TABLE noted (
+        id INTEGER PRIMARY KEY,
+        flow_id INTEGER NOT NULL REFERENCES flows(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        line TEXT NOT NULL,
+        file TEXT NOT NULL,
+        written TEXT,
+        text TEXT,
+        noted_at INTEGER NOT NULL,
+        undone INTEGER NOT NULL DEFAULT 0
+    ) STRICT;",
+    // 32: the questions a conversation's agent asked the user, waiting for
+    // answers (CONV-25), by their number in its call; a conversation's go
+    // with it.
+    "CREATE TABLE asked_questions (
+        conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+        number INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        context TEXT,
+        choices TEXT NOT NULL DEFAULT '[]',
+        PRIMARY KEY (conversation_id, number)
+    ) STRICT;",
 ];
 
 /// Latest schema version this build knows.
@@ -324,6 +379,32 @@ mod tests {
     }
 
     #[test]
+    fn id_sequences_start_after_existing_rows_when_upgrading() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        for sql in &MIGRATIONS[..25] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 25).unwrap();
+        conn.execute_batch(
+            "INSERT INTO projects (id, name, path, added_at) VALUES (7, 'api', '/code/api', 0);
+             INSERT INTO flows (id, project_id, title, updated_at) VALUES (41, 7, 'Fix', 0);
+             INSERT INTO conversations (id, flow_id, backend, permission, working_dir)
+               VALUES (83, 41, 'codex', 'auto', '/code/api');",
+        )
+        .unwrap();
+        run(&mut conn).unwrap();
+        let next: Vec<(String, i64)> = conn
+            .prepare("SELECT entity, next_id FROM id_sequences ORDER BY entity")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(next, [("conversation".into(), 84), ("flow".into(), 42)]);
+    }
+
+    #[test]
     fn running_twice_is_harmless() {
         let mut conn = Connection::open_in_memory().unwrap();
         run(&mut conn).unwrap();
@@ -413,6 +494,76 @@ mod tests {
         conn.execute("DELETE FROM conversations WHERE id = 2", [])
             .unwrap();
         assert_eq!(continues(&conn), [(1, None), (3, None)]);
+    }
+
+    /// Conversations saved before keep their rows and are not stopped
+    /// (CONV-6).
+    #[test]
+    fn conversations_saved_before_are_not_stopped() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        for sql in &MIGRATIONS[..26] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 26).unwrap();
+        conn.execute_batch(
+            "INSERT INTO projects (id, name, path, added_at) VALUES (1, 'api', '/code/api', 0);
+            INSERT INTO flows (id, project_id, title, updated_at) VALUES (1, 1, 'Fix', 0);
+            INSERT INTO conversations (id, flow_id, backend, permission, working_dir, failed)
+              VALUES (1, 1, 'claude', 'auto', '/code/api', 1),
+                     (2, 1, 'codex', 'auto', '/code/api', 0);",
+        )
+        .unwrap();
+        run(&mut conn).unwrap();
+        let rows: Vec<(i64, String, bool, bool)> = conn
+            .prepare("SELECT id, backend, failed, stopped FROM conversations ORDER BY id")
+            .unwrap()
+            .query_map([], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            rows,
+            [
+                (1, "claude".into(), true, false),
+                (2, "codex".into(), false, false)
+            ]
+        );
+    }
+
+    /// A database saved before keeps its conversations, which then hold
+    /// questions that go with them (CONV-25).
+    #[test]
+    fn conversations_saved_before_hold_questions() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        for sql in &MIGRATIONS[..31] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 31).unwrap();
+        conn.execute_batch(
+            "INSERT INTO projects (id, name, path, added_at) VALUES (1, 'api', '/code/api', 0);
+            INSERT INTO flows (id, project_id, title, updated_at) VALUES (1, 1, 'Fix', 0);
+            INSERT INTO conversations (id, flow_id, backend, permission, working_dir)
+              VALUES (1, 1, 'claude', 'auto', '/code/api');",
+        )
+        .unwrap();
+        run(&mut conn).unwrap();
+        assert_eq!(version(&conn).unwrap(), 32);
+        conn.execute_batch(
+            "INSERT INTO asked_questions (conversation_id, number, title)
+              VALUES (1, 1, 'Which database?');",
+        )
+        .unwrap();
+        let count = |conn: &Connection| -> i64 {
+            conn.query_row("SELECT COUNT(*) FROM asked_questions", [], |row| row.get(0))
+                .unwrap()
+        };
+        assert_eq!(count(&conn), 1);
+        conn.execute("DELETE FROM conversations WHERE id = 1", [])
+            .unwrap();
+        assert_eq!(count(&conn), 0);
     }
 
     /// A mark goes with either of its links, and so with their flow
@@ -574,5 +725,103 @@ mod tests {
         // 2026-01-01, well before any run of this test.
         assert!(at[0].is_some_and(|t| t > 1_767_225_600_000), "{at:?}");
         assert_eq!(at[1], None);
+    }
+    /// Each table's columns and foreign keys, in order, to compare schemas
+    /// whatever text created them.
+    fn shape(conn: &Connection) -> Vec<String> {
+        let tables: Vec<String> = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let mut shape = Vec::new();
+        for table in tables {
+            for pragma in ["table_info", "foreign_key_list", "index_list"] {
+                let mut stmt = conn
+                    .prepare(&format!("SELECT * FROM pragma_{pragma}('{table}')"))
+                    .unwrap();
+                let width = stmt.column_count();
+                let rows = stmt
+                    .query_map([], |row| {
+                        (0..width)
+                            .map(|i| row.get::<_, rusqlite::types::Value>(i))
+                            .collect::<Result<Vec<_>, _>>()
+                    })
+                    .unwrap();
+                for row in rows {
+                    shape.push(format!("{table} {pragma} {:?}", row.unwrap()));
+                }
+            }
+        }
+        shape
+    }
+
+    /// A database a `windows-support` build left at 27 gets every table
+    /// and column the Project workspace adds.
+    #[test]
+    fn a_database_at_27_reaches_the_latest_version() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        for sql in &MIGRATIONS[..27] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 27).unwrap();
+        run(&mut conn).unwrap();
+        assert_eq!(version(&conn).unwrap(), latest());
+        let shape = shape(&conn);
+        for wanted in [
+            "member_folders table_info",
+            "clone_parent table_info",
+            "noted table_info",
+            "asked_questions table_info",
+            "conversations table_info",
+        ] {
+            assert!(shape.iter().any(|s| s.starts_with(wanted)), "{wanted}");
+        }
+        let map = |s: &&String| s.starts_with("flows table_info") && s.contains("\"map\"");
+        assert!(shape.iter().any(|s| map(&s)));
+        let mut fresh = Connection::open_in_memory().unwrap();
+        run(&mut fresh).unwrap();
+        assert_eq!(shape, self::shape(&fresh));
+    }
+
+    /// A build of the Project workspace before its migrations followed the
+    /// Windows ones numbered them in another order (26 `member_folders` to
+    /// 29 `noted`, then 30 `id_sequences`, 31 `conversations.stopped`, 32
+    /// `asked_questions`): a database it left at 32 opens unchanged, with
+    /// the schema a new one gets.
+    #[test]
+    fn a_database_numbered_in_the_old_order_has_the_same_schema() {
+        const OLD_ID_SEQUENCES: &str = "CREATE TABLE IF NOT EXISTS id_sequences (
+            entity TEXT PRIMARY KEY,
+            next_id INTEGER NOT NULL CHECK (next_id > 0)
+        ) STRICT;
+        INSERT INTO id_sequences (entity, next_id)
+          SELECT 'flow', COALESCE(MAX(id), 0) + 1 FROM flows WHERE true
+          ON CONFLICT (entity) DO UPDATE SET next_id = MAX(next_id, excluded.next_id);
+        INSERT INTO id_sequences (entity, next_id)
+          SELECT 'conversation', COALESCE(MAX(id), 0) + 1 FROM conversations WHERE true
+          ON CONFLICT (entity) DO UPDATE SET next_id = MAX(next_id, excluded.next_id);";
+        let mut old = Connection::open_in_memory().unwrap();
+        let old_order = MIGRATIONS[..25].iter().copied().chain([
+            MIGRATIONS[27],
+            MIGRATIONS[28],
+            MIGRATIONS[29],
+            MIGRATIONS[30],
+            OLD_ID_SEQUENCES,
+            MIGRATIONS[26],
+            MIGRATIONS[31],
+        ]);
+        for sql in old_order {
+            old.execute_batch(sql).unwrap();
+        }
+        old.pragma_update(None, "user_version", 32).unwrap();
+        assert_eq!(latest(), 32);
+        run(&mut old).unwrap();
+        assert_eq!(version(&old).unwrap(), 32);
+        let mut fresh = Connection::open_in_memory().unwrap();
+        run(&mut fresh).unwrap();
+        assert_eq!(shape(&old), shape(&fresh));
     }
 }

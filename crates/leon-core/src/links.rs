@@ -1,11 +1,10 @@
 //! Issues and pull requests linked to a flow (CTX-2): the issue it was
 //! started for, and those its agents link with Leon's `link_github` tool.
-//! Each is read from GitHub for Info when linked, at startup and at each
+//! Each is read from its host (GitHub or GitLab, GL-4) for Info when linked, at startup and at each
 //! tick, like the folders' pull requests. An agent also marks which must
 //! be done before which (GH-10).
 
 use std::collections::HashSet;
-use std::sync::Arc;
 
 use leon_domain::{FlowId, GhKind, GhRef, Refused, set_after};
 
@@ -23,7 +22,9 @@ impl Core {
         url: &str,
         after: Option<Vec<String>>,
     ) -> Result<String, String> {
-        let item = from_url(url)?;
+        let known = self.known_gitlab();
+        let known: Vec<&str> = known.iter().map(String::as_str).collect();
+        let item = self.readable_reference(url, &known)?;
         let text = item.text();
         let Some(urls) = after else {
             self.link(id, item);
@@ -31,7 +32,7 @@ impl Core {
         };
         let mut needs: Vec<GhRef> = Vec::new();
         for url in &urls {
-            let need = from_url(url)?;
+            let need = self.readable_reference(url, &known)?;
             if !needs.contains(&need) {
                 needs.push(need);
             }
@@ -48,8 +49,8 @@ impl Core {
             ),
             Refused::Mixed(other) => {
                 let kind = |item: &GhRef| match item.kind {
-                    GhKind::PullRequest => "a pull request",
-                    GhKind::Issue => "an issue",
+                    GhKind::PullRequest => format!("a {}", item.host().request()),
+                    GhKind::Issue => "an issue".to_owned(),
                 };
                 format!(
                     "{text} is {} and {} {}: a pull request only comes after pull requests, \
@@ -81,6 +82,21 @@ impl Core {
         ))
     }
 
+    /// What `url` names, on a host Leon reads, or why not for the agent.
+    fn readable_reference(&self, url: &str, known: &[&str]) -> Result<GhRef, String> {
+        let item = from_reference(url, known)?;
+        if self.readable(&item) {
+            return Ok(item);
+        }
+        let host = item.repo.split('/').next().unwrap_or_default();
+        Err(format!(
+            "{url} is on {host}, which the GitLab CLI is not logged in to: Leon cannot read \
+             it. The user can log in from Leon's Repositories page, or run `{}`, then link \
+             it again.",
+            leon_domain::Host::GitLab.login_command(host)
+        ))
+    }
+
     /// Links `item` to flow `id`, once, and reads it.
     pub(crate) fn link(&mut self, id: FlowId, item: GhRef) {
         let new = self
@@ -96,7 +112,7 @@ impl Core {
     }
 
     /// Reads every link of the flows not archived.
-    pub(crate) fn refresh_links(&self) {
+    pub(crate) fn refresh_links(&mut self) {
         let mut seen = HashSet::new();
         let links: Vec<GhRef> = self
             .state
@@ -117,15 +133,20 @@ impl Core {
     }
 
     /// Reads a linked issue or pull request in the background.
-    pub(crate) fn read_link(&self, item: GhRef) {
-        let github = Arc::clone(&self.ports.github);
+    pub(crate) fn read_link(&mut self, item: GhRef) {
+        if !self.links_in_flight.insert(item.clone()) {
+            self.links_dirty.insert(item);
+            return;
+        }
+        let hosts = self.hosts();
         let tx = self.internal_tx.clone();
         crate::jobs::spawn(move || {
+            let host = hosts.of(&item.repo);
             let read = match item.kind {
-                GhKind::Issue => github
+                GhKind::Issue => host
                     .issue(&item.repo, item.number)
                     .map(|issue| Internal::LinkedIssue(item.clone(), Box::new(issue))),
-                GhKind::PullRequest => github
+                GhKind::PullRequest => host
                     .pull_request_by_number(&item.repo, item.number)
                     .map(|pr| Internal::LinkedPr(item.clone(), Box::new(pr))),
             };
@@ -135,18 +156,28 @@ impl Core {
                 }
                 Err(error) => {
                     tracing::debug!(%error, item = %item.text(), "reading a linked item");
+                    let _ = tx.send(Internal::LinkReadDone(item));
                 }
             }
         });
     }
+
+    pub(crate) fn link_read_done(&mut self, item: GhRef) {
+        self.links_in_flight.remove(&item);
+        if self.links_dirty.remove(&item) {
+            self.read_link(item);
+        }
+    }
 }
 
-/// The issue or pull request `url` links to, or an error for the agent.
-fn from_url(url: &str) -> Result<GhRef, String> {
-    GhRef::from_url(url.trim()).ok_or_else(|| {
+/// The issue or request `url` links to or names (GL-4), among the GitLab
+/// repositories Leon knows, or an error for the agent.
+fn from_reference(url: &str, known: &[&str]) -> Result<GhRef, String> {
+    GhRef::from_reference(url, known).ok_or_else(|| {
         format!(
             "{url} is not the link of a GitHub issue or pull request, like \
-             https://github.com/owner/name/issues/12 or …/pull/12."
+             https://github.com/owner/name/issues/12 or …/pull/12, nor a GitLab issue or \
+             merge request, like its link or group/repo#12 and group/repo!12."
         )
     })
 }

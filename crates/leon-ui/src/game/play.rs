@@ -246,3 +246,60 @@ impl Play {
             || now < 0.5
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Play, Shapes};
+    use crate::game::{Key, Rect, test_support};
+    use gpui::Scene;
+
+    #[test]
+    fn a_jump_takes_weight_off_the_floor_until_landing() {
+        let mut play = Play::new(
+            (&Scene::default(), 1., (800., 500.)),
+            &Shapes::default(),
+            5,
+            (false, Some(super::Powers::default())),
+        );
+        play.ground = test_support::ground(&[]);
+        play.world.body = test_support::standing(350., test_support::ON_FLOOR, &play.ground);
+        assert!(play.weight().at.is_some());
+        play.world.press(Key::Jump);
+        play.advance(1. / 60.);
+        assert!(play.weight().at.is_none());
+        assert!(play.busy());
+        assert!(!play.hidden());
+        play.world.release(Key::Jump);
+        let mut landed = false;
+        for _ in 0..180 {
+            play.advance(1. / 60.);
+            let weight = play.weight();
+            if weight.landed > 0. {
+                assert!(weight.at.is_some());
+                landed = true;
+            }
+        }
+        assert!(landed);
+        assert!(!play.busy());
+        assert!(play.shape().scale > 0.);
+    }
+
+    #[test]
+    fn ground_is_rebuilt_only_when_a_box_moves_or_the_window_changes_size() {
+        let scene = Scene::default();
+        let mut shapes = Shapes {
+            area: Some(Rect::new(0., 0., 800., 500.)),
+            boxes: vec![(42, Rect::new(30., 160., 120., 40.))],
+            ..Shapes::default()
+        };
+        let size = (800., 500.);
+        let mut play = Play::new((&scene, 1., size), &shapes, 2, (true, None));
+        assert!(!play.read(&scene, 1., size, &shapes));
+        shapes.boxes[0].1.x += 50.;
+        assert!(play.read(&scene, 1., size, &shapes));
+        assert_eq!(play.ground.object(42), Some(shapes.boxes[0].1));
+        assert!(!play.read(&scene, 1., size, &shapes));
+        assert!(play.read(&scene, 1., (960., 600.), &shapes));
+        assert!(!play.read(&scene, 1., (960., 600.), &shapes));
+    }
+}

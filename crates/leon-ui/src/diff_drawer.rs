@@ -26,17 +26,24 @@ pub(crate) struct Drawer {
     pub source: DiffSource,
     /// The file to scroll to on the next render.
     pub scroll_to: Option<String>,
+    /// The flow whose diff it shows; `None` for a pull request's.
+    pub flow: Option<leon_domain::FlowId>,
 }
 
 impl Workspace {
     /// Opens the drawer at `path`, unfolding it if `diff.fold` folded it.
     pub(crate) fn open_drawer(&mut self, source: DiffSource, path: String, cx: &mut Context<Self>) {
-        if let Screen::Flow(id) = self.screen {
-            self.right.open.insert((id, source, path.clone()), true);
-        }
+        let flow = match self.screen {
+            Screen::Flow(id) => {
+                self.right.open.insert((id, source, path.clone()), true);
+                Some(id)
+            }
+            _ => None,
+        };
         self.right.drawer = Some(Drawer {
             source,
             scroll_to: Some(path),
+            flow,
         });
         cx.notify();
     }
@@ -84,6 +91,7 @@ impl Workspace {
         self.right.drawer = Some(Drawer {
             source: DiffSource::PullRequest,
             scroll_to: None,
+            flow: None,
         });
         cx.notify();
     }
@@ -155,13 +163,20 @@ impl Workspace {
         // A flow's own diff opens in the editor (GIT-7); a pull request's,
         // GitHub's, says it is read-only and why.
         let (open, read_only) = if source == DiffSource::PullRequest {
+            let host = self
+                .snapshot
+                .pr_diff
+                .as_ref()
+                .map_or(leon_domain::Host::GitHub, |d| d.pr.host());
             let why = div()
                 .text_size(crate::theme::rem(12.))
                 .text_color(theme::fg_muted())
-                .child(
-                    "Read-only: the pull request as GitHub shows it. To comment for an \
-                     agent, open the flow's Changes or Branch diff, where its files are.",
-                );
+                .child(format!(
+                    "Read-only: the {} as {} shows it. To comment for an agent, open the \
+                     flow's Changes or Branch diff, where its files are.",
+                    host.request(),
+                    host.name()
+                ));
             (None, Some(why))
         } else {
             (self.open_worktree(id, cx), None)
@@ -243,5 +258,107 @@ impl Workspace {
             self.right.files_width = width;
             cx.notify();
         }
+    }
+}
+
+#[cfg(all(test, feature = "preview"))]
+mod tests {
+    use gpui::TestAppContext;
+    use leon_core::Intent;
+    use leon_domain::{FlowId, GhRef};
+
+    use super::{Drawer, NO_FLOW};
+    use crate::diff_view::DiffSource;
+    use crate::workspace::Screen;
+    use crate::workspace_tests;
+
+    #[gpui::test]
+    fn opening_and_closing_a_pull_request_diff_round_trips_the_intents(cx: &mut TestAppContext) {
+        let (view, mut core, cx) = workspace_tests::workspace(cx, workspace_tests::one_flow());
+        let item = GhRef::pull_request("acme/api", 12);
+        cx.update(|_, cx| {
+            view.update(cx, |w, cx| {
+                w.open_pr_diff(item.clone(), cx);
+                assert_eq!(
+                    w.right.drawer,
+                    Some(Drawer {
+                        source: DiffSource::PullRequest,
+                        scroll_to: None,
+                        flow: None,
+                    })
+                );
+                w.close_drawer(cx);
+                assert!(w.right.drawer.is_none());
+            });
+        });
+        assert_eq!(
+            core.intents.try_recv().unwrap().1,
+            Intent::ShowPrDiff(Some(item))
+        );
+        assert_eq!(core.intents.try_recv().unwrap().1, Intent::ShowPrDiff(None));
+        assert!(core.intents.try_recv().is_err());
+    }
+
+    #[gpui::test]
+    fn a_flow_drawer_remembers_the_file_but_a_global_drawer_does_not(cx: &mut TestAppContext) {
+        let (view, _core, cx) = workspace_tests::workspace(cx, workspace_tests::one_flow());
+        cx.update(|_, cx| {
+            view.update(cx, |w, cx| {
+                let id = FlowId(1);
+                w.screen = Screen::Flow(id);
+                w.open_drawer(DiffSource::Branch, "src/lib.rs".into(), cx);
+                assert_eq!(
+                    w.right
+                        .open
+                        .get(&(id, DiffSource::Branch, "src/lib.rs".into())),
+                    Some(&true)
+                );
+                w.screen = Screen::Nothing;
+                w.open_drawer(DiffSource::Changes, "src/main.rs".into(), cx);
+                assert!(!w.right.open.contains_key(&(
+                    NO_FLOW,
+                    DiffSource::Changes,
+                    "src/main.rs".into()
+                )));
+                assert_eq!(
+                    w.right.drawer,
+                    Some(Drawer {
+                        source: DiffSource::Changes,
+                        scroll_to: Some("src/main.rs".into()),
+                        flow: None,
+                    })
+                );
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn selecting_another_flow_closes_its_diff_but_not_a_pull_requests(cx: &mut TestAppContext) {
+        let mut snapshot = workspace_tests::one_flow();
+        std::sync::Arc::make_mut(&mut snapshot.flows).push(crate::test_data::flow_view(
+            FlowId(2),
+            leon_domain::ProjectId(2),
+        ));
+        let (view, _core, cx) = workspace_tests::workspace(cx, snapshot);
+        cx.update(|_, cx| {
+            view.update(cx, |w, cx| {
+                w.select(FlowId(1), cx);
+                w.open_drawer(DiffSource::Changes, "src/lib.rs".into(), cx);
+                w.select(FlowId(1), cx);
+                assert!(w.right.drawer.is_some(), "the same flow keeps it");
+                // Back to it from another page: still its own.
+                w.screen = Screen::Settings;
+                w.select(FlowId(1), cx);
+                assert!(w.right.drawer.is_some(), "back from Settings");
+                w.select(FlowId(2), cx);
+                assert!(w.right.drawer.is_none());
+                w.open_pr_diff(GhRef::pull_request("acme/api", 12), cx);
+                w.select(FlowId(1), cx);
+                assert_eq!(
+                    w.right.drawer.as_ref().map(|d| d.source),
+                    Some(DiffSource::PullRequest)
+                );
+            });
+        });
     }
 }

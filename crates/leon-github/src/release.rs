@@ -1,7 +1,8 @@
-//! Leon's own releases (DOCTOR-3, I26): the latest one, read with `gh api
-//! repos/<owner/name>/releases/latest` (GitHub leaves out drafts and
-//! pre-releases), and one of its files downloaded with `gh release download`
-//! (gh 2.101.0, both run on the v0.4.2 release, 2026-11-23).
+//! Latest releases: Leon's own (DOCTOR-3, I26) and the coding CLIs'
+//! (DOCTOR-4, I54), read with `gh api repos/<owner/name>/releases/latest`
+//! (GitHub leaves out drafts and pre-releases), and one of Leon's files
+//! downloaded with `gh release download` (gh 2.101.0, both run on the v0.4.2
+//! release, 2026-11-23; the CLIs' read with gh 2.106.1, 2026-12-06).
 
 use std::path::Path;
 
@@ -30,8 +31,9 @@ pub(crate) fn download(repo: &str, version: &str, name: &str, dir: &Path) -> Vec
     ]
 }
 
-/// The release in `gh api`'s answer: its version from its tag, its page, its
-/// `.dmg` and that file's SHA-256 (`digest`, "sha256:<hex>").
+/// The release in `gh api`'s answer: its version from its tag ("v0.4.2",
+/// "rust-v0.174.0"), its page, its `.dmg` and that file's SHA-256
+/// (`digest`, "sha256:<hex>").
 pub(crate) fn parse(json: &str) -> Result<Release, String> {
     let v: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
     let tag = v["tag_name"].as_str().ok_or("no tag in GitHub's answer")?;
@@ -43,7 +45,9 @@ pub(crate) fn parse(json: &str) -> Result<Release, String> {
         })
     });
     Ok(Release {
-        version: tag.trim_start_matches('v').to_owned(),
+        version: tag
+            .trim_start_matches(|c: char| !c.is_ascii_digit())
+            .to_owned(),
         page: v["html_url"].as_str().unwrap_or_default().to_owned(),
         dmg: dmg.and_then(|a| a["name"].as_str()).map(str::to_owned),
         sha256: dmg
@@ -85,5 +89,30 @@ mod tests {
             Ok(("1.0.0".into(), None))
         );
         assert!(parse(r#"{"message":"Not Found"}"#).is_err());
+    }
+
+    /// Each coding CLI's latest release, as `gh api` gave it on 2026-12-06:
+    /// its version whatever its tag's prefix, and no disk image.
+    #[test]
+    fn a_cli_release_gives_its_version_from_its_tag() {
+        let cases = [
+            (
+                include_str!("../fixtures/gh/2.106.1/release-latest-codex.json"),
+                "0.174.0",
+            ),
+            (
+                include_str!("../fixtures/gh/2.106.1/release-latest-claude.json"),
+                "2.1.337",
+            ),
+            (
+                include_str!("../fixtures/gh/2.106.1/release-latest-copilot.json"),
+                "1.0.121",
+            ),
+        ];
+        for (json, version) in cases {
+            let release = parse(json).unwrap();
+            assert_eq!(release.version, version);
+            assert_eq!(release.dmg, None, "{version}");
+        }
     }
 }

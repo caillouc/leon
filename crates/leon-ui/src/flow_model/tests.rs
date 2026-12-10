@@ -1,62 +1,13 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::Arc;
 
-use leon_core::{ConversationView, Question, TranscriptView};
-use leon_domain::{
-    BackendKind, Conversation, ConversationId, ConversationSettings, Entry, FlowId, Status,
-    TimedEntry,
-};
+use leon_core::{ConversationView, Question};
+use leon_domain::{ConversationId, Entry};
 
 use super::{EdgeKind, FlowModel, Node, Pt, Rect, Step, View, bends, build};
+use crate::test_data::{conversation, transcript};
 
 mod handoffs;
 mod weight;
-
-fn conversation(id: i64, started_by: Option<i64>) -> ConversationView {
-    ConversationView {
-        conversation: Conversation {
-            id: ConversationId(id),
-            flow: FlowId(1),
-            started_by: started_by.map(ConversationId),
-            continues: None,
-            settings: ConversationSettings {
-                backend: BackendKind::Codex,
-                agent: None,
-                model: None,
-                effort: None,
-                permission: "auto".into(),
-            },
-            working_dir: PathBuf::from("/code"),
-            cli_session: None,
-            unread: false,
-            folder: None,
-            tab_closed: false,
-            failed: false,
-        },
-        status: Status::Idle,
-        subagents: leon_core::Subagents::default(),
-        plan: Vec::new(),
-        question: None,
-        suggestions: Vec::new(),
-        waiting_for: Vec::new(),
-        name: format!("conversation {id}"),
-        folder: None,
-        queued: Vec::new(),
-    }
-}
-
-fn transcript(entries: Vec<Entry>) -> Arc<TranscriptView> {
-    Arc::new(TranscriptView {
-        entries: Arc::new(
-            (0..)
-                .zip(entries)
-                .map(|(at, entry)| TimedEntry { at, entry })
-                .collect(),
-        ),
-        partial: None,
-    })
-}
 
 fn texts(model: &super::FlowModel, from: Node, to: Node, kind: EdgeKind) -> Vec<String> {
     model
@@ -64,6 +15,31 @@ fn texts(model: &super::FlowModel, from: Node, to: Node, kind: EdgeKind) -> Vec<
         .iter()
         .find(|e| e.from == from && e.to == to && e.kind == kind)
         .map_or_default(|e| e.items.iter().map(|i| i.text.clone()).collect())
+}
+
+/// A box waiting for its agent's questions says how many (CONV-25).
+#[test]
+fn a_box_says_how_many_questions_wait() {
+    let ask = |n: u32| {
+        (1..=n)
+            .map(|number| leon_domain::AskedQuestion {
+                number,
+                title: format!("Question {number}?"),
+                context: None,
+                choices: Vec::new(),
+            })
+            .collect()
+    };
+    let cases = [
+        (0, "Done"),
+        (1, "1 question for you"),
+        (6, "6 questions for you"),
+    ];
+    for (n, text) in cases {
+        let mut s = conversation(1, None);
+        s.asked = ask(n);
+        assert_eq!(super::status_text(&s, &[]), text, "{n} asked");
+    }
 }
 
 #[test]

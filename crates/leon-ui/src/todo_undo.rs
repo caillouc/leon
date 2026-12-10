@@ -98,3 +98,57 @@ impl Workspace {
         )
     }
 }
+
+#[cfg(all(test, feature = "preview"))]
+mod preview_tests {
+    use std::sync::Arc;
+
+    use crate::test_data::todo;
+    use gpui::TestAppContext;
+    use leon_core::Intent;
+    use leon_domain::TodoId;
+
+    use super::Did;
+    use crate::workspace_tests::{one_flow, workspace};
+
+    #[gpui::test]
+    fn ticking_and_removing_a_todo_send_the_matching_intent_and_offer_undo(
+        cx: &mut TestAppContext,
+    ) {
+        let mut snapshot = one_flow();
+        Arc::make_mut(&mut snapshot.todos).push(todo(7));
+        let (view, mut core, cx) = workspace(cx, snapshot);
+        cx.update(|_, cx| {
+            view.update(cx, |w, cx| {
+                w.do_todo(TodoId(7), Did::Done, cx);
+                assert_eq!(
+                    core.intents.try_recv().unwrap().1,
+                    Intent::SetTodoDone(TodoId(7), true)
+                );
+                assert!(w.todos.undo.last.is_some());
+
+                w.do_todo(TodoId(7), Did::Removed, cx);
+                assert_eq!(
+                    core.intents.try_recv().unwrap().1,
+                    Intent::RemoveTodo(TodoId(7))
+                );
+                assert_eq!(
+                    w.todos.undo.last.as_ref().map(|(_, did, _)| *did),
+                    Some(Did::Removed)
+                );
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn an_unknown_todo_is_ignored(cx: &mut TestAppContext) {
+        let (view, mut core, cx) = workspace(cx, one_flow());
+        cx.update(|_, cx| {
+            view.update(cx, |w, cx| {
+                w.do_todo(TodoId(99), Did::Done, cx);
+                assert!(core.intents.try_recv().is_err());
+                assert!(w.todos.undo.last.is_none());
+            });
+        });
+    }
+}

@@ -38,17 +38,25 @@ pub struct Snapshot {
     pub folded_groups: Arc<std::collections::HashSet<String>>,
     /// The game's best streak of flags, kept across restarts (GAME-1).
     pub game_best: u32,
+    /// The folder repositories were last cloned into, offered again
+    /// (HOST-3).
+    pub clone_parent: Option<std::path::PathBuf>,
     /// Every flow's to-dos, in the order added (TODO-1).
     pub todos: Arc<Vec<leon_domain::Todo>>,
+    /// What every flow noted, in the order noted, undone or not (PW-14).
+    pub noted: Arc<Vec<leon_domain::Noted>>,
     /// The files marked reviewed in a diff, each with its diff's
     /// fingerprint then (GIT-8).
     pub reviewed: Arc<Vec<leon_domain::Reviewed>>,
     /// What each backend's pickers offer (CONV-4).
     pub options: Arc<HashMap<BackendKind, BackendOptions>>,
-    /// Git state of each folder of a flow (GIT-*, CONV-14, CTX-2).
+    /// Git state of each folder of a flow (GIT-*, CONV-24, CTX-2).
     pub git: Arc<HashMap<PathBuf, GitView>>,
     /// Pull request of each folder's branch (NAV-6, GH-1, CTX-2).
     pub prs: Arc<HashMap<PathBuf, PullRequest>>,
+    /// The latest pipeline's jobs or checks of each folder's branch that
+    /// has no request (HOST-5).
+    pub branch_checks: Arc<HashMap<PathBuf, Vec<leon_domain::Check>>>,
     /// Issues linked to flows, as GitHub last gave them (CTX-2).
     pub linked_issues: Arc<HashMap<GhRef, Issue>>,
     /// Pull requests linked to flows, as GitHub last gave them (CTX-2).
@@ -61,6 +69,26 @@ pub struct Snapshot {
     pub github_error: Option<String>,
     /// The GitHub lists are being read again: Refresh says so (GH-2, GH-3).
     pub github_loading: bool,
+    /// The repositories the user is a member of on each host whose CLI is
+    /// logged in, `None` until read (HOST-2).
+    pub repositories: Option<Arc<Vec<leon_domain::Repository>>>,
+    /// Why a host some project is on could not list its repositories.
+    pub repositories_error: Option<String>,
+    /// The GitLab hosts `glab` is logged in to: an item on another opens
+    /// in the browser (HOST-1).
+    pub gitlab_hosts: Arc<Vec<String>>,
+    /// The merge requests the user approved from Leon this run: shown
+    /// approved at once (GL-2).
+    pub approved: Arc<std::collections::HashSet<GhRef>>,
+    /// The repositories being cloned, or whose clone failed, by repository
+    /// as Leon writes it (HOST-3); one cloned is gone from here, a project.
+    pub cloning: Arc<HashMap<String, Cloning>>,
+    /// What each host's CLI said of its logins, last read with Doctor or
+    /// the Repositories page; a host not read yet is absent (HOST-1).
+    pub accounts: Arc<Vec<(leon_domain::Host, leon_domain::Logins)>>,
+    /// A host CLI's login in the browser started from Leon, while it runs
+    /// or once it failed (I51).
+    pub login: Option<Login>,
     /// The issue or pull request whose details are shown (GH-2, GH-3).
     pub detail: Option<Detail>,
     /// A pull request's changes as GitHub shows them, for the diff drawer
@@ -71,6 +99,21 @@ pub struct Snapshot {
     /// The latest short message to show the user (an action's result), with
     /// a unique id.
     pub flash: Option<(u64, String)>,
+    /// Latest form or attachment submission. Its sequence advances on failure
+    /// too, so the single pending draft can be retried even across skipped frames.
+    pub submission: (u64, Option<ConversationId>),
+    /// Text a background job made for the clipboard ("Copy stats",
+    /// USE-2), with the id of the flash message saying so: the UI copies
+    /// each once.
+    pub copy: Option<(u64, Arc<str>)>,
+    /// The user's latest save from the item dialog, of what a flow noted
+    /// (PW-14) or of a file of what a Project workspace knows (PW-20): its
+    /// sequence, advancing on each, and why it was not saved, when it was
+    /// not.
+    pub item_saved: (u64, Option<String>),
+    /// The latest file of what a Project workspace knows the user opened,
+    /// read whole (PW-20): its sequence, advancing on each, and the file.
+    pub known_text: (u64, Option<Arc<KnownText>>),
     /// The last doctor report (sections) and when it was made.
     pub doctor: Option<(i64, Arc<Vec<leon_domain::DoctorSection>>)>,
     /// The doctor's checks are running.
@@ -98,18 +141,75 @@ pub struct Snapshot {
     pub usage: Arc<Vec<leon_domain::PlanUsage>>,
     /// The editors installed, where files and worktrees open (GIT-7).
     pub editors: Arc<Vec<leon_domain::Editor>>,
-    /// The GitHub repository (`owner/name`) of each project, from its
-    /// `origin`: an issue starts a flow in its repository's project.
+    /// The repository of each project on its host, from its `origin`: an
+    /// issue starts a flow in its repository's project (HOST-1).
     pub project_repos: Arc<HashMap<ProjectId, String>>,
+    /// The Project workspaces, by project: the projects whose folder holds
+    /// a shared file Leon reads (PW-1, PW-2).
+    pub workspaces: Arc<HashMap<ProjectId, leon_domain::ProjectWorkspace>>,
+    /// Which folder each member of a Project workspace is on this machine
+    /// (PW-3); a member without one is not on this machine.
+    pub bindings: Arc<Vec<leon_domain::Binding>>,
+    /// The checkout holding each bound member's folder, by that folder, as
+    /// git said when it was bound; none for a folder in no checkout or one
+    /// without `origin` (HOST-2, HOST-4).
+    pub checkouts: Arc<HashMap<PathBuf, Checkout>>,
+    /// How many commits each member got since its profile was written, by
+    /// Project workspace and member (PW-15): none without git, a profile,
+    /// its date or the member's folder here.
+    pub profile_ages: Arc<HashMap<(ProjectId, String), u32>>,
+    /// Each Project workspace flow's members, in the shared file's order,
+    /// with how far the flow went in them, once read (PW-12).
+    pub touched: Arc<HashMap<leon_domain::FlowId, Vec<(String, crate::Touch)>>>,
+    /// The figures of each flow of a project whose Project workspace's page
+    /// asked for them, oldest first, as "Copy stats" reads them, or why
+    /// they could not be read (USE-2, PW-15).
+    pub numbers: Arc<HashMap<ProjectId, Result<Vec<leon_domain::FlowStats>, String>>>,
+    /// What each Project workspace's conversations are given: the map's
+    /// lines and what the budgets left out (PW-11, PW-15).
+    pub budgets: Arc<HashMap<ProjectId, crate::Budget>>,
     /// Desktop notifications to show (NOTIF-1), oldest first. Each has a
     /// unique id so the UI shows it once.
     pub notifications: Arc<Vec<Notification>>,
 }
 
+/// A file of what a Project workspace knows, read whole, header included,
+/// for the user to edit (PW-20).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KnownText {
+    /// The Project workspace.
+    pub workspace: ProjectId,
+    /// The file, from its folder (`lessons/….md`).
+    pub file: String,
+    /// Its text, byte for byte; `None` when it could not be read (a flash
+    /// says why).
+    pub text: Option<String>,
+}
+
+/// The working tree holding a folder, and its repository address from its
+/// `origin` (HOST-4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Checkout {
+    /// The working tree's root.
+    pub root: PathBuf,
+    /// Its `origin`'s repository address (`leon_domain::repo_address`).
+    pub address: String,
+}
+
 impl ConversationView {
-    /// Its status as shown: [`Subagents::shown`].
+    /// Its status as shown: [`Subagents::shown`], needing the user while
+    /// its agent's questions wait (CONV-25).
     pub fn shown_status(&self) -> Status {
-        self.subagents.shown(self.status)
+        shown_status(self.status, &self.subagents, self.asked.len())
+    }
+}
+
+/// A conversation's status as shown, from its own, its subagents' and how
+/// many of its agent's questions wait.
+pub(crate) fn shown_status(status: Status, subagents: &Subagents, asked: usize) -> Status {
+    match subagents.shown(status) {
+        Status::Idle if asked > 0 => Status::NeedsInput,
+        shown => shown,
     }
 }
 
@@ -146,6 +246,45 @@ impl Snapshot {
         prs.sort_by_key(|p| p.state);
         prs
     }
+
+    /// A flow's folders whose branch has no request, with that branch's
+    /// latest pipeline or checks (HOST-5), each folder once, in folder
+    /// order.
+    pub fn branch_checks_of(&self, c: &FlowView) -> Vec<(&PathBuf, &[leon_domain::Check])> {
+        let mut found: Vec<(&PathBuf, &[leon_domain::Check])> = Vec::new();
+        for folder in c.folders.iter().chain(&c.flow.folders) {
+            if let Some((folder, checks)) = self.branch_checks.get_key_value(folder)
+                && !found.iter().any(|(f, _)| *f == folder)
+            {
+                found.push((folder, checks));
+            }
+        }
+        found
+    }
+}
+
+/// A host CLI's login in the browser, started from Leon (I51).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Login {
+    /// The host whose CLI logs in.
+    pub host: leon_domain::Host,
+    /// The server logged in to.
+    pub server: String,
+    /// The one-time code to give the page, once the CLI said it.
+    pub code: Option<String>,
+    /// The page to log in on, once the CLI said it: the UI opens it.
+    pub page: Option<String>,
+    /// Why it failed; `None` while it runs.
+    pub failed: Option<String>,
+}
+
+/// A repository's clone (HOST-3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Cloning {
+    /// Running.
+    Running,
+    /// Failed, with why.
+    Failed(String),
 }
 
 /// A GitHub action under way, from its click to its result (GH-5..8): its
@@ -154,6 +293,8 @@ impl Snapshot {
 pub enum Acting {
     /// Asking Copilot to review a pull request.
     CopilotReview(GhRef),
+    /// Approving a merge request (GL-2).
+    Approve(GhRef),
     /// Marking a pull request a draft, or ready.
     Draft(GhRef),
     /// Posting a comment on a pull request or an issue.
@@ -240,6 +381,9 @@ pub struct ConversationView {
     /// The user's messages waiting for the answer to end, each with its
     /// images (CONV-19).
     pub queued: Vec<(String, Vec<crate::ports::Image>)>,
+    /// The questions its agent asked the user, waiting for answers
+    /// (CONV-25).
+    pub asked: Vec<leon_domain::AskedQuestion>,
 }
 
 /// A question from the CLI, shown as a card (CONV-9).
@@ -283,9 +427,10 @@ pub struct Notification {
 /// Git state of a folder.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct GitView {
-    /// `owner/name` of its GitHub repository, from `origin` (CTX-2).
+    /// Its repository on its host, from `origin` (CTX-2, HOST-1):
+    /// `owner/name` on GitHub, `<host>/<path>` on GitLab.
     pub repo: Option<String>,
-    /// Current branch (CONV-14).
+    /// Current branch (CONV-24).
     pub branch: Option<String>,
     /// The repository's own checkout, not a worktree of it: the right pane
     /// names it "main · <branch>" (CTX-2).
@@ -355,6 +500,7 @@ mod tests {
             checks: vec![],
             rollup: None,
             reviewers: vec![],
+            approved_by: vec![],
             comments: vec![],
             body: String::new(),
             threads: vec![],
@@ -400,6 +546,7 @@ mod tests {
                 links: vec![],
                 after: Vec::new(),
                 todo_position: 0,
+                map: false,
             },
             status: Status::Idle,
             conversations: vec![],

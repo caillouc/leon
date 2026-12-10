@@ -55,8 +55,8 @@ impl Default for Panes {
 
 impl Panes {
     /// Whether the right pane shows on flow `flow`: as left open or closed,
-    /// but on a flow with nothing in it (`bare`: no pull request, issue or
-    /// open to-do) only once the user opened it there.
+    /// but on a flow with nothing in it (`bare`: nothing for Info,
+    /// [`crate::right::nothing_for_info`]) only once the user opened it there.
     pub(crate) fn right_shown(&self, flow: FlowId, bare: bool) -> bool {
         self.right_open && (!bare || self.opened_on.contains(&flow))
     }
@@ -192,5 +192,59 @@ mod tests {
         panes.set_right(other, true);
         assert!(!panes.right_shown(bare, true));
         assert!(panes.right_shown(other, false));
+    }
+
+    /// What Info has keeps a flow from being bare: a pull request, an issue
+    /// or an open to-do (CTX-1), Projects touched (PW-12), something
+    /// Learned and not undone (PW-14).
+    #[test]
+    fn a_flow_is_bare_only_with_nothing_for_info() {
+        use std::collections::HashMap;
+        use std::sync::Arc;
+
+        use leon_core::{Snapshot, Touch};
+
+        use crate::right::nothing_for_info;
+        use crate::test_data::flow_view;
+
+        type Fill = fn(&mut Snapshot);
+        fn learned(undone: bool) -> Arc<Vec<leon_domain::Noted>> {
+            Arc::new(vec![leon_domain::Noted {
+                id: leon_domain::NotedId(1),
+                flow: FlowId(1),
+                kind: leon_domain::NoteKind::Lesson,
+                line: "Run the migrations first.".to_owned(),
+                file: "lessons/migrations.md".to_owned(),
+                written: None,
+                text: None,
+                at: 0,
+                undone,
+            }])
+        }
+        let id = FlowId(1);
+        let empty = Snapshot {
+            flows: vec![flow_view(id, leon_domain::ProjectId(1))].into(),
+            ..Snapshot::default()
+        };
+        let cases: [(&str, Fill, bool); 4] = [
+            ("nothing", |_| {}, true),
+            (
+                "Projects touched",
+                |s| {
+                    s.touched = Arc::new(HashMap::from([(
+                        FlowId(1),
+                        vec![("api".to_owned(), Touch::Checked)],
+                    )]));
+                },
+                false,
+            ),
+            ("Learned", |s| s.noted = learned(false), false),
+            ("Learned, undone", |s| s.noted = learned(true), true),
+        ];
+        for (what, fill, bare) in cases {
+            let mut snapshot = empty.clone();
+            fill(&mut snapshot);
+            assert_eq!(nothing_for_info(&snapshot, id), bare, "{what}");
+        }
     }
 }

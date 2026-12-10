@@ -59,6 +59,13 @@ pub enum Shot {
     MyIssues,
     /// The doctor's report.
     Doctor,
+    /// The doctor with this report, Leon's own update and this zoom in
+    /// percent (DOCTOR-4, SETTINGS-2).
+    DoctorReport(
+        std::sync::Arc<Vec<leon_domain::DoctorSection>>,
+        leon_domain::Update,
+        u16,
+    ),
     /// Every flow's to-dos (TODO-3).
     Todos,
     /// A left-pane row's right-click menu.
@@ -88,6 +95,23 @@ pub enum Shot {
     /// A shot with the game open over it, played a few frames (GAME-1);
     /// with the ground it reads outlined when `true` (a debug shot).
     Game(Box<Shot>, bool),
+    /// A shot with the mouse resting at a point (in pixels), no button
+    /// pressed: what shows on hover.
+    Hover(Box<Shot>, (f32, f32)),
+    /// A flow's first conversation, its answer sheet partly answered: the
+    /// first question's first choice picked, words for the second, the
+    /// keyboard in question `u32`'s box, scrolled to it; asked these
+    /// questions, when given, in place of its own (CONV-25).
+    Sheet(FlowId, Option<Vec<leon_domain::AskedQuestion>>, u32),
+    /// A flow's first conversation, its CLI asking this question (CONV-9).
+    Asking(FlowId, Box<leon_core::Question>),
+    /// A flow's Info with what it learned (PW-14); with an item's id, that
+    /// item open in the Learned dialog, and with words, the dialog saying
+    /// they are why it was not saved.
+    Learned(FlowId, Option<leon_domain::NotedId>, Option<&'static str>),
+    /// A Project workspace's What is known (PW-20); with a file and its
+    /// text, that file open whole in the item dialog.
+    Known(leon_domain::ProjectId, Option<(&'static str, String)>),
 }
 
 impl Workspace {
@@ -97,7 +121,28 @@ impl Workspace {
         }
     }
 
+    /// Opens flow `id` on its first conversation, changed by `change`.
+    fn change_first(
+        &mut self,
+        id: FlowId,
+        change: impl FnOnce(&mut leon_core::ConversationView),
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<leon_domain::ConversationId> {
+        self.select(id, cx);
+        self.open_first_conversation(id);
+        let Some(Tab::Conversation(c)) = self.tabs.get(&id).copied() else {
+            return None;
+        };
+        let snapshot = std::sync::Arc::make_mut(&mut self.snapshot);
+        if let Some(s) = std::sync::Arc::make_mut(&mut snapshot.conversations).get_mut(&c) {
+            change(s);
+        }
+        Some(c)
+    }
+
     fn preview(&mut self, shot: &Shot, window: &mut gpui::Window, cx: &mut gpui::Context<Self>) {
+        // What an earlier shot changed in it goes.
+        self.snapshot = self.core.snapshot();
         self.open_picker = None;
         self.row_menu = None;
         self.right.draft = None;
@@ -105,6 +150,7 @@ impl Workspace {
         self.right.tabs.clear();
         self.panes.right_open = true;
         self.right.drawer = None;
+        self.learned_edit = None;
         self.game = None;
         crate::message_input::write_in(&self.composer, String::new(), window, cx);
         // A details drawer from an earlier shot does not stay open.
@@ -232,6 +278,7 @@ impl Workspace {
                 self.right.drawer = Some(crate::diff_drawer::Drawer {
                     source: DiffSource::PullRequest,
                     scroll_to: None,
+                    flow: None,
                 });
             }
             Shot::Detail(detail) => {
@@ -245,6 +292,14 @@ impl Workspace {
                 });
             }
             Shot::Doctor => self.screen = Screen::Doctor,
+            Shot::DoctorReport(sections, update, zoom) => {
+                self.screen = Screen::Doctor;
+                let mut snapshot = (*self.snapshot).clone();
+                snapshot.doctor = Some((0, sections.clone()));
+                snapshot.leon.update = update.clone();
+                snapshot.settings.zoom = leon_domain::Zoom(*zoom);
+                self.snapshot = std::sync::Arc::new(snapshot);
+            }
             Shot::Todos => self.screen = Screen::Todos,
             Shot::Tools => self.screen = Screen::Tools,
             Shot::ToolsAsking(pending) => {
@@ -255,7 +310,23 @@ impl Workspace {
                 });
             }
             Shot::Settings => self.open_screen(Screen::Settings, window, cx),
-            Shot::Drag(shot, _) | Shot::Game(shot, _) => self.preview(shot, window, cx),
+            Shot::Drag(shot, _) | Shot::Game(shot, _) | Shot::Hover(shot, _) => {
+                self.preview(shot, window, cx);
+            }
+            Shot::Sheet(id, asked, focus) => {
+                let ask = |s: &mut leon_core::ConversationView| {
+                    if let Some(asked) = asked {
+                        s.asked.clone_from(asked);
+                    }
+                };
+                if let Some(c) = self.change_first(*id, ask, cx) {
+                    self.preview_sheet(c, *focus, window, cx);
+                }
+            }
+            Shot::Asking(id, q) => {
+                let ask = |s: &mut leon_core::ConversationView| s.question = Some((**q).clone());
+                self.change_first(*id, ask, cx);
+            }
             Shot::Rename(id) => {
                 self.select(*id, cx);
                 self.start_rename(*id, window, cx);
@@ -272,6 +343,25 @@ impl Workspace {
                     crate::row_menu::MenuFor::Flow(*id),
                     gpui::point(gpui::px(200.), gpui::px(520.)),
                 ));
+            }
+            Shot::Known(id, open) => {
+                self.screen = Screen::Known(*id);
+                if let Some((file, text)) = open {
+                    self.open_known((*id, file), text.clone(), window, cx);
+                }
+            }
+            Shot::Learned(id, open, error) => {
+                self.select(*id, cx);
+                self.right.tabs.insert(*id, RightTab::Info);
+                let row = crate::learned_info::flow_learned(&self.snapshot, *id)
+                    .into_iter()
+                    .find(|r| Some(r.id) == *open);
+                if let Some(row) = row {
+                    self.open_learned(&row, window, cx);
+                }
+                if let (Some(e), Some(error)) = (self.learned_edit.as_mut(), error) {
+                    e.error = Some((*error).to_owned());
+                }
             }
         }
         self.core.send(Intent::View(None));
@@ -321,7 +411,8 @@ pub(crate) fn open(
         focus: false,
         // Never on screen: macOS pulls a window placed off every screen
         // back to the nearest edge, where the user would see it.
-        show: false,
+        // Windows renders a hidden window as a 1×1 image: shown, off screen.
+        show: cfg!(target_os = "windows"),
         ..WindowOptions::default()
     };
     let mut workspace = None;
@@ -371,6 +462,23 @@ async fn drag(window: AnyWindowHandle, path: &[(f32, f32)], cx: &mut AsyncApp) {
     }
 }
 
+/// Rests the mouse at `(x, y)`, no button pressed, a frame later.
+async fn hover(window: AnyWindowHandle, (x, y): (f32, f32), cx: &mut AsyncApp) {
+    let event = PlatformInput::MouseMove(MouseMoveEvent {
+        position: point(px(x), px(y)),
+        pressed_button: None,
+        modifiers: Modifiers::default(),
+    });
+    cx.update_window(window, |_, window, cx| {
+        window.draw(cx).clear(cx);
+        window.dispatch_event(event, cx);
+    })
+    .ok();
+    cx.background_executor()
+        .timer(Duration::from_millis(16))
+        .await;
+}
+
 /// Opens an offscreen window, saves each shot as `<out>/<name>.png`, then
 /// quits the app.
 pub fn capture(core: &CoreHandle, shots: Vec<(String, Shot)>, out: PathBuf, cx: &mut App) {
@@ -382,6 +490,9 @@ pub fn capture(core: &CoreHandle, shots: Vec<(String, Shot)>, out: PathBuf, cx: 
             show(window.into(), &view, &shot, cx).await;
             if let Shot::Drag(_, path) = &shot {
                 drag(window.into(), path, cx).await;
+            }
+            if let Shot::Hover(_, at) = &shot {
+                hover(window.into(), *at, cx).await;
             }
             if let Shot::Game(_, ground) = &shot {
                 crate::preview_game::start(window.into(), &view, *ground, cx).await;

@@ -9,11 +9,12 @@
 //! file came before the folder's project was ready, and Zed put it in the
 //! window's current project, the main checkout.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use leon_core::ports::{Editors, PortError, SearchPath};
+use leon_core::programs::{hide_console, resolve, runnable};
 use leon_domain::Editor;
 
 /// [`Editors`] on this machine, looked up with the `PATH` that `path` gives.
@@ -28,14 +29,10 @@ impl LocalEditors {
 
     /// The editor's command-line tool, if installed.
     fn program(&self, editor: Editor) -> Option<PathBuf> {
-        let search = (self.path)()
-            .cloned()
-            .or_else(|| std::env::var_os("PATH"))
-            .unwrap_or_default();
         let (names, apps) = places(editor);
         names
             .iter()
-            .find_map(|name| on_path(&search, name))
+            .find_map(|name| resolve((self.path)().as_deref(), name))
             .or_else(|| {
                 cfg!(target_os = "macos")
                     .then(|| apps.iter().map(PathBuf::from).find(|p| runnable(p)))
@@ -58,18 +55,6 @@ fn places(editor: Editor) -> (&'static [&'static str], &'static [&'static str]) 
             &["/Applications/Zed.app/Contents/MacOS/cli"],
         ),
     }
-}
-
-/// `name` in one of `search`'s folders, runnable.
-fn on_path(search: &OsStr, name: &str) -> Option<PathBuf> {
-    std::env::split_paths(search)
-        .map(|dir| dir.join(name))
-        .find(|p| runnable(p))
-}
-
-fn runnable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt as _;
-    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
 /// The editor's arguments opening `folder`, and `file` in it.
@@ -96,7 +81,8 @@ impl LocalEditors {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        if let Some(path) = (self.path)() {
+        hide_console(&mut command);
+        if let Some(path) = (self.path)().as_deref() {
             command.env("PATH", path);
         }
         command
@@ -133,11 +119,11 @@ impl Editors for LocalEditors {
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
     use leon_domain::Editor;
 
-    use super::{args, on_path};
+    use super::args;
 
     /// One call each: Zed gets the folder and its file together, in the
     /// window already open, so the file cannot go to another project.
@@ -173,20 +159,5 @@ mod tests {
         for (editor, file, expected) in cases {
             assert_eq!(args(editor, folder, file), expected, "{editor:?}");
         }
-    }
-
-    /// Found in a `PATH` folder when runnable; a plain file is not a tool.
-    #[test]
-    fn an_editor_is_found_on_the_path() {
-        use std::os::unix::fs::PermissionsExt as _;
-        let dir = tempfile::tempdir().unwrap();
-        let zed = dir.path().join("zed");
-        std::fs::write(&zed, "#!/bin/sh\n").unwrap();
-        std::fs::set_permissions(&zed, std::fs::Permissions::from_mode(0o755)).unwrap();
-        std::fs::write(dir.path().join("code"), "not runnable").unwrap();
-        let search =
-            std::env::join_paths([PathBuf::from("/nowhere"), dir.path().to_owned()]).unwrap();
-        assert_eq!(on_path(&search, "zed"), Some(zed));
-        assert_eq!(on_path(&search, "code"), None);
     }
 }

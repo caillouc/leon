@@ -23,7 +23,9 @@ impl Workspace {
                 Update::Unchecked | Update::UpToDate => return None,
                 Update::Unknown(error) => (
                     "Updates".into(),
-                    faint(format!("Leon could not check for a newer version: {error}")),
+                    faint(format!(
+                        "Could not check for newer versions of Leon and the coding CLIs: {error}"
+                    )),
                     Vec::new(),
                 ),
                 Update::Available(r) => (
@@ -76,12 +78,7 @@ impl Workspace {
                 ),
             };
         Some(
-            div()
-                .rounded_xl()
-                .border_1()
-                .border_color(theme::border())
-                .bg(theme::panel())
-                .overflow_hidden()
+            crate::doctor::card()
                 .child(
                     div()
                         .px_4()
@@ -124,7 +121,7 @@ fn notes(release: &Release, cx: &mut Context<Workspace>) -> AnyElement {
     button(
         "update-notes",
         "Release notes",
-        cx.listener(move |_, _, _, cx| cx.open_url(&page)),
+        cx.listener(move |_, _, _, cx| crate::links::open_web(&page, cx)),
     )
     .into_any_element()
 }

@@ -1,0 +1,8 @@
+fragment mrDetails on MergeRequest {
+  description
+  headPipeline { jobs(retried: false) { nodes { name status allowFailure webPath } } }
+  discussions { nodes { id resolvable resolved userPermissions { resolveNote }
+    notes { nodes { body system author { username } createdAt position { newPath oldPath newLine oldLine } } }
+    truncatedDiffLines { text }
+  } }
+}

@@ -100,6 +100,8 @@ pub const COLUMN: f32 = 860.;
 /// Monospace font for code, paths and diffs.
 pub const MONO: &str = if cfg!(target_os = "macos") {
     "Menlo"
+} else if cfg!(windows) {
+    "Consolas"
 } else {
     "DejaVu Sans Mono"
 };

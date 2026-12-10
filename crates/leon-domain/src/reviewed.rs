@@ -170,4 +170,34 @@ mod tests {
         }
         assert_eq!(DiffTab::from_key("pr"), None);
     }
+
+    #[test]
+    fn fingerprints_include_file_status_and_line_kind() {
+        let base = file("a.rs", "x");
+        for status in [
+            FileStatus::Added,
+            FileStatus::Deleted,
+            FileStatus::Renamed,
+            FileStatus::Untracked,
+        ] {
+            let changed = FileDiff {
+                status,
+                ..base.clone()
+            };
+            assert_ne!(changed.fingerprint(), base.fingerprint(), "{status:?}");
+        }
+        let removed = FileDiff {
+            hunks: vec![crate::Hunk {
+                header: "@@ -1 +0,0 @@".into(),
+                lines: vec![crate::DiffLine {
+                    kind: LineKind::Removed,
+                    old: Some(1),
+                    new: None,
+                    text: "fn main() {}".into(),
+                }],
+            }],
+            ..base
+        };
+        assert_ne!(removed.fingerprint(), file("a.rs", "x").fingerprint());
+    }
 }

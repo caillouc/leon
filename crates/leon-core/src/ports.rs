@@ -3,9 +3,9 @@
 use std::path::{Path, PathBuf};
 
 use leon_domain::{
-    BackendKind, Conversation, ConversationId, ConversationSettings, DoctorCheck, DoctorSection,
-    FileDiff, Flow, FlowId, Issue, McpServer, Project, ProjectId, PullRequest, TimedEntry, Todo,
-    TodoId, Usage,
+    AskedQuestion, BackendKind, Conversation, ConversationId, ConversationSettings, DoctorCheck,
+    DoctorSection, FileDiff, Flow, FlowId, Issue, McpServer, Project, ProjectId, PullRequest,
+    TimedEntry, Todo, TodoId, Usage,
 };
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
@@ -93,6 +93,12 @@ pub trait Storage: Send + Sync + 'static {
     /// Keeps what waits for conversation `id`, in place of what did before;
     /// nothing left, its rows go.
     fn save_waiting(&self, id: ConversationId, waiting: &WaitingFor) -> Result<(), PortError>;
+    /// The questions each conversation's agent asked the user, still
+    /// waiting (CONV-25).
+    fn asked(&self) -> Result<Vec<(ConversationId, Vec<AskedQuestion>)>, PortError>;
+    /// Keeps the questions waiting for conversation `id`, in place of those
+    /// before; none left, its rows go.
+    fn save_asked(&self, id: ConversationId, asked: &[AskedQuestion]) -> Result<(), PortError>;
     /// The files marked reviewed in a diff (GIT-8).
     fn reviewed_files(&self) -> Result<Vec<leon_domain::Reviewed>, PortError>;
     /// Marks `file` reviewed, in place of an older mark of it, or takes its
@@ -116,15 +122,38 @@ pub trait Storage: Send + Sync + 'static {
     fn restore_todo(&self, todo: &Todo) -> Result<(), PortError>;
     /// Changes a to-do's `(when, what)`.
     fn edit_todo(&self, id: TodoId, when_what: (&str, &str)) -> Result<(), PortError>;
+    /// What every flow noted, in the order noted, undone or not (PW-14).
+    fn noted(&self) -> Result<Vec<leon_domain::Noted>, PortError>;
+    /// Keeps what a flow noted; returns it with its id.
+    fn add_noted(&self, noted: leon_domain::Noted) -> Result<leon_domain::Noted, PortError>;
+    /// Marks what a flow noted undone (PW-14).
+    fn set_undone(&self, id: leon_domain::NotedId) -> Result<(), PortError>;
+    /// Keeps what a flow noted as it is now: its line, its file, the line
+    /// it added and Leon's own file of it (edited by the user, PW-14; its
+    /// member renamed, PW-3).
+    fn update_noted(&self, noted: &leon_domain::Noted) -> Result<(), PortError>;
     /// The game's best streak of flags (GAME-1); 0 before the first.
     fn game_best(&self) -> Result<u32, PortError>;
     /// Keeps `best` as the game's best streak.
     fn save_game_best(&self, best: u32) -> Result<(), PortError>;
+    /// The folder repositories were last cloned into (HOST-3).
+    fn clone_parent(&self) -> Result<Option<PathBuf>, PortError>;
+    /// Keeps `parent` as the folder repositories were last cloned into.
+    fn save_clone_parent(&self, parent: &Path) -> Result<(), PortError>;
     /// Folds or unfolds a GitHub list's group.
     fn set_folded_group(&self, key: &str, folded: bool) -> Result<(), PortError>;
     /// Removes a project from Leon with its flows, their conversations
-    /// and transcripts. The folder stays on disk.
+    /// and transcripts, and unbinds it: its own members' folders, and the
+    /// members bound to its folder or a folder in it (PW-3). The folder
+    /// stays on disk.
     fn remove_project(&self, id: ProjectId) -> Result<(), PortError>;
+    /// Which folder each member of a Project workspace is on this machine
+    /// (PW-3).
+    fn bindings(&self) -> Result<Vec<leon_domain::Binding>, PortError>;
+    /// Binds a member to a folder, in place of its folder before.
+    fn bind(&self, binding: &leon_domain::Binding) -> Result<(), PortError>;
+    /// Unbinds member `member` of Project workspace `workspace`.
+    fn unbind(&self, workspace: ProjectId, member: &str) -> Result<(), PortError>;
     /// Every flow, most recent first.
     fn list_flows(&self) -> Result<Vec<Flow>, PortError>;
     /// Every conversation, oldest first.
@@ -135,8 +164,10 @@ pub trait Storage: Send + Sync + 'static {
     fn update_flow(&self, flow: &Flow) -> Result<(), PortError>;
     /// Deletes a flow, its conversations and their transcripts.
     fn delete_flow(&self, id: FlowId) -> Result<(), PortError>;
-    /// Creates an conversation.
+    /// Creates a conversation.
     fn create_conversation(&self, new: &NewConversation) -> Result<Conversation, PortError>;
+    /// Rolls back a new conversation whose first attachments could not be saved.
+    fn delete_conversation(&self, id: ConversationId) -> Result<(), PortError>;
     /// Saves settings, working directory and CLI session id.
     fn update_conversation(&self, conversation: &Conversation) -> Result<(), PortError>;
     /// Appends one transcript entry.
@@ -264,6 +295,44 @@ pub trait ConfigFile: Send + Sync + 'static {
     fn save(&self, settings: &leon_domain::Settings) -> Result<(), PortError>;
 }
 
+/// A Project workspace's own files in its folder (PW-1, PW-2, PW-4, PW-5).
+/// Calls may block.
+pub trait WorkspaceFiles: Send + Sync + 'static {
+    /// The Project workspace in `folder`: `None` without a shared file (an
+    /// ordinary project), else it with what it knows (each file it cannot
+    /// read named in `unreadable`), or why it cannot be read (a file from a
+    /// newer Leon, or one it cannot read).
+    fn read(&self, folder: &Path) -> Option<Result<leon_domain::ProjectWorkspace, String>>;
+    /// Writes `members` into the shared file, keeping the rest of it.
+    fn write_members(
+        &self,
+        folder: &Path,
+        members: &[leon_domain::Member],
+    ) -> Result<(), PortError>;
+    /// Puts the shared file, named `name`, a starter `AGENTS.md` and the
+    /// empty folders of what is known (PW-5) in `folder`; what is there
+    /// already stays.
+    fn create(&self, folder: &Path, name: &str) -> Result<(), PortError>;
+    /// Writes new item `item` at its file in `folder`, which must be in its
+    /// kind's folder (PW-5); refused when a file is there already, readable
+    /// or not, or when that folder resolves outside `folder`.
+    fn write_item(&self, folder: &Path, item: &leon_domain::Item) -> Result<(), PortError>;
+    /// Removes item `file` (`lessons/….md`) from `folder`, nothing when it
+    /// is gone already (PW-14).
+    fn remove_item(&self, folder: &Path, file: &str) -> Result<(), PortError>;
+    /// The text, byte for byte, of file `file` of the Project workspace in
+    /// `folder`, `/`-separated from it: an item (`projects/<name>.md`,
+    /// `lessons/….md`…) or a skill's file under `.agents/skills/`; refused
+    /// when it resolves outside the folder (PW-14, PW-3).
+    fn read_text(&self, folder: &Path, file: &str) -> Result<String, PortError>;
+    /// Writes `text` whole in that file, through a link to it, never in
+    /// its place.
+    fn write_text(&self, folder: &Path, file: &str, text: &str) -> Result<(), PortError>;
+    /// Renames profile `from` to `to` (`projects/<name>.md`), refused when
+    /// `to` exists (a member renamed, PW-3).
+    fn rename_profile(&self, folder: &Path, from: &str, to: &str) -> Result<(), PortError>;
+}
+
 /// Where agent definitions come from (EXT-1, P3).
 pub trait Catalog: Send + Sync + 'static {
     /// Agents available in `project`, user-level and project-level, sorted by
@@ -308,8 +377,9 @@ pub struct SessionSpec {
     /// What every agent is told, in every CLI (EXT-8).
     pub instructions: Option<SharedInstructions>,
     /// What the app tells every agent about its tools (CTX-3), when it
-    /// gives them.
-    pub app_instructions: Option<&'static str>,
+    /// gives them, then what a conversation of a Project workspace is given:
+    /// the map or a member's view (PW-9, PW-10).
+    pub app_instructions: Option<String>,
 }
 
 /// Something the CLI did, normalized across backends.
@@ -590,6 +660,31 @@ pub trait Backends: Send + Sync + 'static {
         let _ = backend;
         None
     }
+    /// The version of `backend`'s CLI installed ("0.174.0"), from its
+    /// `--version`; `None` when it is not found; an error when it is but
+    /// its `--version` failed, timed out or told no version (DOCTOR-4).
+    /// Blocks.
+    fn version(&self, backend: BackendKind) -> Result<Option<String>, PortError> {
+        let _ = backend;
+        Ok(None)
+    }
+    /// Runs `backend`'s vendor installer: what it printed, or, when it
+    /// failed, that as the error (DOCTOR-4, I54). Blocks: up to minutes.
+    fn install(&self, backend: BackendKind) -> Result<String, PortError> {
+        Err(PortError::new(
+            "installing a CLI",
+            format!("{} has no installer here", backend.display_name()),
+        ))
+    }
+    /// Updates `backend` the way its installer supports: what it printed,
+    /// or, when it failed, that as the error (DOCTOR-4, I54). Blocks: up to
+    /// minutes.
+    fn update(&self, backend: BackendKind) -> Result<String, PortError> {
+        Err(PortError::new(
+            "updating a CLI",
+            format!("{} has no update here", backend.display_name()),
+        ))
+    }
     /// Saves an image of a message to conversation `id` with the
     /// conversation's files, and returns its path (CONV-18, I27). Blocks
     /// briefly.
@@ -623,17 +718,18 @@ pub struct Attached {
 }
 
 /// The `PATH` adapters start programs with: the user's login-shell `PATH`,
-/// looked up once on first use, or `None` to keep the inherited one. An app
-/// started from the Finder inherits a minimal `PATH` that misses
-/// `/opt/homebrew/bin` or `~/.local/bin`.
-pub type SearchPath = fn() -> Option<&'static std::ffi::OsString>;
+/// looked up on first use, or `None` to keep the inherited one; read again
+/// after a CLI's install or update, on Windows as the machine's and the
+/// user's `Path` (I54). An app started from the Finder inherits a minimal
+/// `PATH` that misses `/opt/homebrew/bin` or `~/.local/bin`.
+pub type SearchPath = fn() -> Option<std::sync::Arc<std::ffi::OsString>>;
 
 /// No `PATH` change: the inherited `PATH` (tests, terminals).
-pub fn inherited_path() -> Option<&'static std::ffi::OsString> {
+pub fn inherited_path() -> Option<std::sync::Arc<std::ffi::OsString>> {
     None
 }
 
-/// Reads a working directory's git state (GIT-1..3, CONV-14). The app never
+/// Reads a working directory's git state (GIT-1..3, CONV-24). The app never
 /// changes a repository (D4): the one write is [`Git::fetch`], which only
 /// brings a remote-tracking branch up to date (I22). Calls may block.
 pub trait Git: Send + Sync + 'static {
@@ -657,27 +753,66 @@ pub trait Git: Send + Sync + 'static {
     fn fetch(&self, dir: &Path, branch: &str) -> Result<(), PortError>;
     /// Doctor: git installed and its version. Blocks.
     fn doctor(&self) -> DoctorSection;
-    /// `owner/name` of the GitHub repository `origin` points to, if any.
-    fn github_repo(&self, dir: &Path) -> Option<String>;
+    /// The URL of its `origin` remote, if any (HOST-1).
+    fn origin(&self, dir: &Path) -> Option<String>;
     /// Root of the working tree — a repository or one of its worktrees —
     /// holding `path`, a file or a folder that may be gone (deleted);
     /// `None` outside a repository (CTX-2).
     fn working_tree(&self, path: &Path) -> Option<PathBuf>;
+    /// How many commits of `HEAD` changed something in `dir` after day
+    /// `day` ended, in local time (a profile's age, PW-15); `None` outside
+    /// a repository or before its first commit.
+    fn commits_since(&self, dir: &Path, day: leon_domain::Day) -> Option<u32>;
+    /// `dir`'s folder in the working tree holding it, `/`-separated, as
+    /// git names it whatever the links on the way; `None` at the tree's
+    /// root or outside a repository (PW-3).
+    fn folder_in_tree(&self, dir: &Path) -> Option<String>;
+    /// What changed in `dir` while a flow ran, from `since` to `until`
+    /// (Unix milliseconds; `None`: up to now): how many commits of `HEAD`
+    /// in that time changed something there, and whether a file there is
+    /// not committed, untracked ones too, and was modified in that time
+    /// (PW-12, PW-15); `None` outside a repository. By time, never by
+    /// author: agents commit as the user.
+    fn changed_during(&self, dir: &Path, during: (i64, Option<i64>)) -> Option<(u32, bool)>;
 }
 
-/// Talks to GitHub with the user's own login (P7). Calls may block.
+/// Talks to one repository host with the user's own login (P7, HOST-1):
+/// GitHub through `gh`, GitLab through `glab`. A request is a pull request
+/// or a merge request; an action one host alone has (a Copilot review, an
+/// approval) fails on the other by default (I49). Calls may block.
 pub trait GitHub: Send + Sync + 'static {
-    /// The pull request whose head is `branch` in the repository at `dir`
-    /// (NAV-6, GH-1), open ones first; `None` when there is none.
-    fn pull_request(&self, dir: &Path, branch: &str) -> Result<Option<PullRequest>, PortError>;
-    /// Open issues assigned to the user (GH-2).
+    /// Whether a remote on `host` (a host name) is on this service: for
+    /// GitLab, one its CLI has a login for, working or refused, which may
+    /// block once to ask it. github.com needs no asking.
+    fn is_host(&self, host: &str) -> bool {
+        let _ = host;
+        false
+    }
+    /// The request whose head is `branch` in the repository at `dir`, `repo`
+    /// when Leon read it from `origin` (NAV-6, GH-1), open ones first;
+    /// `None` when there is none.
+    fn pull_request(
+        &self,
+        dir: &Path,
+        repo: Option<&str>,
+        branch: &str,
+    ) -> Result<Option<PullRequest>, PortError>;
+    /// The latest pipeline's jobs or checks of `branch`, in the repository
+    /// at `dir` (`repo` as for [`Self::pull_request`]); empty without any
+    /// (HOST-5).
+    fn branch_checks(
+        &self,
+        dir: &Path,
+        repo: Option<&str>,
+        branch: &str,
+    ) -> Result<Vec<leon_domain::Check>, PortError>;
+    /// Open issues assigned to the user (GH-2, GL-3).
     fn my_issues(&self) -> Result<Vec<Issue>, PortError>;
-    /// Open pull requests the user opened (GH-3).
+    /// Open requests the user opened (GH-3).
     fn my_pull_requests(&self) -> Result<Vec<PullRequest>, PortError>;
-    /// One pull request with its checks, reviewers and comments (GH-3).
+    /// One request with its checks, reviewers and comments (GH-3).
     fn pull_request_by_number(&self, repo: &str, number: u64) -> Result<PullRequest, PortError>;
-    /// A pull request's changes as GitHub's "Files changed" shows them
-    /// (GH-3).
+    /// A request's changes as its host shows them (GH-3).
     fn pull_request_diff(
         &self,
         repo: &str,
@@ -685,19 +820,42 @@ pub trait GitHub: Send + Sync + 'static {
     ) -> Result<Vec<leon_domain::FileDiff>, PortError>;
     /// One issue with its board fields, assignees, body and comments (GH-2).
     fn issue(&self, repo: &str, number: u64) -> Result<Issue, PortError>;
-    /// Asks Copilot to review a pull request (GH-5).
-    fn request_copilot_review(&self, repo: &str, number: u64) -> Result<(), PortError>;
-    /// Posts a comment on a pull request or an issue (GH-6).
-    fn comment(&self, repo: &str, number: u64, body: &str) -> Result<(), PortError>;
-    /// Marks a pull request as a draft (`true`) or ready for review (GH-7).
+    /// Asks Copilot to review a pull request (GH-5): GitHub's alone.
+    fn request_copilot_review(&self, repo: &str, number: u64) -> Result<(), PortError> {
+        let _ = (repo, number);
+        Err(PortError::new(
+            "requesting a Copilot review",
+            "only on GitHub",
+        ))
+    }
+    /// Approves a merge request (GL-2): GitLab's alone.
+    fn approve(&self, repo: &str, number: u64) -> Result<(), PortError> {
+        let _ = (repo, number);
+        Err(PortError::new("approving", "only on GitLab"))
+    }
+    /// Posts a comment on a request or an issue (GH-6).
+    fn comment(&self, item: &leon_domain::GhRef, body: &str) -> Result<(), PortError>;
+    /// Marks a request as a draft (`true`) or ready for review (GH-7).
     fn set_draft(&self, repo: &str, number: u64, draft: bool) -> Result<(), PortError>;
-    /// Answers a review thread, by its node id (GH-8).
-    fn reply_to_thread(&self, thread: &str, body: &str) -> Result<(), PortError>;
-    /// Resolves a review thread, by its node id (GH-8).
-    fn resolve_thread(&self, thread: &str) -> Result<(), PortError>;
+    /// Answers review thread `thread` (its id) of request `number` (GH-8).
+    fn reply_to_thread(
+        &self,
+        repo: &str,
+        number: u64,
+        thread: &str,
+        body: &str,
+    ) -> Result<(), PortError>;
+    /// Resolves review thread `thread` of request `number` (GH-8).
+    fn resolve_thread(&self, repo: &str, number: u64, thread: &str) -> Result<(), PortError>;
     /// The latest release of `repo` (`owner/name`), drafts and
-    /// pre-releases left out (DOCTOR-3).
-    fn latest_release(&self, repo: &str) -> Result<leon_domain::Release, PortError>;
+    /// pre-releases left out (DOCTOR-3): Leon's own, on GitHub.
+    fn latest_release(&self, repo: &str) -> Result<leon_domain::Release, PortError> {
+        let _ = repo;
+        Err(PortError::new(
+            "reading Leon's latest release",
+            "only on GitHub",
+        ))
+    }
     /// Downloads file `name` of release `version` of `repo` into `dir` and
     /// returns its path (DOCTOR-3). Blocks.
     fn download_release(
@@ -706,9 +864,38 @@ pub trait GitHub: Send + Sync + 'static {
         version: &str,
         name: &str,
         dir: &Path,
-    ) -> Result<PathBuf, PortError>;
-    /// Doctor: `gh` installed, its version, logged in. Blocks.
-    fn doctor(&self) -> DoctorSection;
+    ) -> Result<PathBuf, PortError> {
+        let _ = (repo, version, name, dir);
+        Err(PortError::new("downloading Leon", "only on GitHub"))
+    }
+    /// The repositories the user is a member of on this host, on each
+    /// one its CLI is logged in to (HOST-2). Blocks.
+    fn my_repositories(&self) -> Result<Vec<leon_domain::Repository>, PortError>;
+    /// Clones `repo` (as Leon writes it: `owner/name`, `<host>/<path>`)
+    /// into folder `into` with the host's own clone, with the protocol and
+    /// login set in its CLI, and returns that folder (HOST-3). With
+    /// [`Git::fetch`], the only git command Leon runs that writes. Blocks
+    /// as long as the clone runs.
+    fn clone_repository(&self, repo: &str, into: &Path) -> Result<PathBuf, PortError>;
+    /// Doctor: its CLI installed and its version; not installed is a
+    /// problem only while one of the user's projects is on this host
+    /// (`needed`, DOCTOR-1). Its logins are [`Self::accounts`]'. Blocks.
+    fn doctor(&self, needed: bool) -> DoctorSection;
+    /// Who its CLI is logged in as, on each server, and where each login
+    /// comes from (HOST-1, DOCTOR-1); `Logins::Missing` without its CLI.
+    /// Blocks.
+    fn accounts(&self) -> leon_domain::Logins;
+    /// Logs its CLI in to `server` with the CLI's own login in the browser
+    /// (I51): the CLI keeps the login, Leon never sees a token. `said` gets
+    /// what the user needs as the CLI says it (a one-time code, the page to
+    /// open); `cancel` set ends the CLI. Blocks until the CLI ends, which
+    /// may take minutes.
+    fn log_in(
+        &self,
+        server: &str,
+        cancel: &std::sync::atomic::AtomicBool,
+        said: &mut dyn FnMut(leon_domain::LoginSaid),
+    ) -> Result<(), PortError>;
 }
 
 /// The user's editors, where files and worktrees open (GIT-7).
@@ -815,6 +1002,10 @@ pub enum AppToolCall {
         /// Its id.
         todo: TodoId,
     },
+    /// Note what was learned in the flow's Project workspace (PW-13).
+    Remember(leon_domain::Note),
+    /// Ask the user questions, answered later in a message (CONV-25).
+    AskQuestions(Vec<AskedQuestion>),
 }
 
 /// An [`AppToolCall`] from a conversation, with where to send the result text
@@ -832,8 +1023,9 @@ pub struct AppToolRequest {
 /// How a CLI reaches the app's MCP server (P10).
 pub trait AppTools: Send + Sync + 'static {
     /// The MCP server to give one conversation; its tool calls arrive as
-    /// [`AppToolRequest`]s from that conversation.
-    fn server(&self, conversation: ConversationId) -> McpServer;
+    /// [`AppToolRequest`]s from that conversation. `remember` adds that
+    /// tool: a conversation of a Project workspace flow (PW-13).
+    fn server(&self, conversation: ConversationId, remember: bool) -> McpServer;
     /// Doctor: whether agents can reach the app's tools. Blocks.
     fn doctor(&self) -> DoctorCheck;
     /// What every conversation is told about these tools: when to call

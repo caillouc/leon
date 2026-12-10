@@ -94,6 +94,94 @@ async fn a_turn_streams_then_lands_in_the_transcript() {
     assert!(s.flows[0].flow.unread);
 }
 
+/// A tool failure is retained with its output, so a failed command is not
+/// mistaken for a successful one in the transcript (CONV-1).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_tool_result_is_saved_for_review() {
+    let h = harness();
+    let id = new_flow(&h, BackendKind::Codex).await;
+    next_command(&h, 0).await;
+    emit(
+        &h,
+        0,
+        BackendEvent::Tool {
+            id: "t1".into(),
+            name: "Ran".into(),
+            detail: "cargo test".into(),
+            purpose: None,
+        },
+    );
+    emit(
+        &h,
+        0,
+        BackendEvent::ToolDone {
+            id: "t1".into(),
+            output: "permission denied".into(),
+            failed: true,
+        },
+    );
+    let s = until(&h.core, "failed tool", |s| {
+        entries(s, id).iter().any(|entry| {
+            matches!(
+                entry,
+                Entry::Tool {
+                    id,
+                    output: Some(output),
+                    failed: true,
+                    ..
+                } if id == "t1" && output == "permission denied"
+            )
+        })
+    })
+    .await;
+    assert!(h.storage.entries.lock().unwrap()[&id].iter().any(|entry| {
+        matches!(&entry.entry, Entry::Tool { id, failed: true, .. } if id == "t1")
+    }));
+    assert_eq!(s.conversations[&id].status, Status::Running);
+}
+
+/// Informational events update the live conversation without changing its
+/// turn, and duplicate suggestions stay collapsed (CONV-10, CONV-14).
+#[tokio::test(flavor = "multi_thread")]
+async fn live_plan_suggestion_notice_and_subagents_are_kept() {
+    use leon_domain::{PlanStep, StepStatus};
+
+    let h = harness();
+    let id = new_flow(&h, BackendKind::Codex).await;
+    next_command(&h, 0).await;
+    emit(&h, 0, BackendEvent::Notice("Working from the cache".into()));
+    emit(&h, 0, BackendEvent::Suggestion("Run the tests".into()));
+    emit(&h, 0, BackendEvent::Suggestion("Run the tests".into()));
+    emit(
+        &h,
+        0,
+        BackendEvent::Plan(vec![PlanStep::new("Run the tests", StepStatus::InProgress)]),
+    );
+    emit(
+        &h,
+        0,
+        BackendEvent::Subagents(crate::Subagents {
+            started: 2,
+            running: 1,
+            doing: vec!["Running tests".into()],
+            commands: Vec::new(),
+        }),
+    );
+    let s = until(&h.core, "live details", |s| {
+        let Some(conversation) = s.conversations.get(&id) else {
+            return false;
+        };
+        conversation.suggestions == ["Run the tests"]
+            && conversation.plan == [PlanStep::new("Run the tests", StepStatus::InProgress)]
+            && conversation.subagents.running == 1
+            && entries(s, id).contains(&Entry::Notice {
+                text: "Working from the cache".into(),
+            })
+    })
+    .await;
+    assert_eq!(s.conversations[&id].status, Status::Running);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_answer_read_on_its_agents_tab_is_read() {
     let h = harness();
@@ -540,7 +628,6 @@ async fn images_go_with_the_message() {
                 bytes: std::sync::Arc::from(&b"png"[..]),
                 ext: "png",
             },
-            Image::File(PathBuf::from("/tmp/broken")),
             Image::File(PathBuf::from("/Users/me/shot.jpg")),
         ],
     });
@@ -685,10 +772,99 @@ async fn a_message_sent_while_the_agent_answers_goes_when_it_ends() {
     );
 }
 
-/// Leon stopping a CLI (here: new settings, read at its next start) ends
-/// what it ran inside: its subagents no longer count as running (CONV-13).
+/// A queued user message is sent after a failed turn as well as after a
+/// successful one, so a CLI rejection does not strand the user's follow-up
+/// (CONV-19).
 #[tokio::test(flavor = "multi_thread")]
-async fn a_cli_stopped_by_leon_ends_its_subagents() {
+async fn a_failed_turn_sends_the_queued_message_next() {
+    use crate::ports::{Image, Prompt};
+
+    let h = harness();
+    let id = new_flow(&h, BackendKind::Codex).await;
+    next_command(&h, 0).await;
+    h.core.send(Intent::Send {
+        conversation: id,
+        text: "Please retry".into(),
+        images: vec![Image::Pasted {
+            bytes: std::sync::Arc::from(&b"png"[..]),
+            ext: "png",
+        }],
+    });
+    until(&h.core, "queued", |s| {
+        s.conversations[&id].queued.len() == 1
+    })
+    .await;
+
+    emit(
+        &h,
+        0,
+        BackendEvent::Failed("Authentication required".into()),
+    );
+    emit(
+        &h,
+        0,
+        BackendEvent::TurnEnded {
+            stopped: false,
+            usage: None,
+        },
+    );
+    assert_eq!(
+        next_command(&h, 0).await,
+        BackendCommand::Send(Prompt {
+            text: "Please retry".into(),
+            images: vec![PathBuf::from(format!("/data/images/{}/1.png", id.0))],
+        })
+    );
+    let s = until(&h.core, "retry running", |s| {
+        s.conversations[&id].status == Status::Running && s.conversations[&id].queued.is_empty()
+    })
+    .await;
+    assert!(!s.conversations[&id].conversation.failed);
+    assert!(
+        entries(&s, id)
+            .iter()
+            .any(|entry| { matches!(entry, Entry::User { text } if text == "Please retry") })
+    );
+    assert_eq!(h.storage.waiting().unwrap(), []);
+}
+
+/// If the process holding a CLI vanishes mid-turn, the conversation is
+/// failed and the user gets a terminal entry to recover from (CONV-17, NAV-4).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cli_disappearing_mid_turn_is_reported_as_failure() {
+    let h = harness();
+    let id = new_flow(&h, BackendKind::Codex).await;
+    next_command(&h, 0).await;
+
+    // Dropping the only event sender models the holder process exiting.
+    let (replacement, _receiver) = tokio::sync::mpsc::unbounded_channel();
+    let events = std::mem::replace(
+        &mut h.backends.started.lock().unwrap()[0].events,
+        replacement,
+    );
+    drop(events);
+
+    let s = until(&h.core, "CLI failure", |s| {
+        s.conversations[&id].status == Status::Error
+            && entries(s, id).iter().any(
+                |entry| matches!(entry, Entry::Error { text } if text == "The CLI stopped before finishing."),
+            )
+            && entries(s, id)
+                .iter()
+                .any(|entry| matches!(entry, Entry::TurnEnd { .. }))
+    })
+    .await;
+    assert!(s.conversations[&id].conversation.failed);
+    assert!(s.flows[0].flow.unread);
+}
+
+/// Settings changed in a turn are read at the CLI's next start: the turn
+/// goes on to its end, on what it began with; then Leon stops the CLI,
+/// and what it ran inside ends with it: its subagents no longer count as
+/// running, and the next message, queued meanwhile, starts the CLI again
+/// on the new settings (CONV-5, CONV-13).
+#[tokio::test(flavor = "multi_thread")]
+async fn settings_changed_in_a_turn_restart_the_cli_when_it_ends() {
     let h = harness();
     let id = new_flow(&h, BackendKind::ClaudeCode).await;
     next_command(&h, 0).await;
@@ -712,9 +888,81 @@ async fn a_cli_stopped_by_leon_ends_its_subagents() {
         conversation: id,
         settings: other,
     });
+    h.core.send(Intent::Send {
+        conversation: id,
+        text: "Go on".into(),
+        images: Vec::new(),
+    });
+    let s = until(&h.core, "queued", |s| {
+        !s.conversations[&id].queued.is_empty()
+    })
+    .await;
+    assert_eq!(s.conversations[&id].status, Status::Running);
+    assert_eq!(s.conversations[&id].subagents.running, 1);
+    assert!(matches!(
+        entries(&s, id).last(),
+        Some(Entry::Notice { text }) if text.starts_with("From your next message")
+    ));
+    emit(
+        &h,
+        0,
+        BackendEvent::TurnEnded {
+            stopped: false,
+            usage: None,
+        },
+    );
+    started(&h, 2).await;
+    let spec = h.backends.started.lock().unwrap()[1].spec.clone();
+    assert_eq!(spec.settings.effort.as_deref(), Some("low"));
+    assert_eq!(
+        next_command(&h, 1).await,
+        BackendCommand::Send("Go on".into())
+    );
     let s = until(&h.core, "ended", |s| {
         s.conversations[&id].subagents.running == 0
     })
     .await;
     assert_eq!(s.conversations[&id].subagents.doing, Vec::<String>::new());
+}
+
+/// A retired CLI may close after a replacement has started. Its terminal
+/// event must not stop or fail the replacement turn (CONV-3, CONV-7).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_retired_cli_exit_does_not_stop_the_replacement_turn() {
+    let h = harness();
+    let id = new_flow(&h, BackendKind::Codex).await;
+    emit(
+        &h,
+        0,
+        BackendEvent::TurnEnded {
+            stopped: false,
+            usage: None,
+        },
+    );
+    until(&h.core, "idle", |s| s.flows[0].status == Status::Idle).await;
+
+    h.core.send(Intent::ChangeSettings {
+        conversation: id,
+        settings: settings(BackendKind::ClaudeCode),
+    });
+    h.core.send(Intent::Send {
+        conversation: id,
+        text: "Continue".into(),
+        images: Vec::new(),
+    });
+    started(&h, 2).await;
+    let _ = next_command(&h, 1).await;
+    until(&h.core, "replacement turn", |s| {
+        s.conversations[&id].status == Status::Running
+    })
+    .await;
+
+    drop(h.backends.started.lock().unwrap().remove(0));
+    let mut snapshot = h.core.subscribe();
+    let _ = tokio::time::timeout(
+        Duration::from_millis(500),
+        snapshot.wait_for(|s| s.conversations[&id].status != Status::Running),
+    )
+    .await;
+    assert_eq!(snapshot.borrow().conversations[&id].status, Status::Running);
 }

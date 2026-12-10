@@ -4,7 +4,7 @@
 use gpui::{
     AnyElement, Context, Div, Entity, Focusable, IntoElement, SharedString, Window, div, prelude::*,
 };
-use gpui_component::input::{IndentInline, Textarea, TextareaState};
+use gpui_component::input::{IndentInline, OutdentInline, Textarea, TextareaState};
 use leon_core::Intent;
 use leon_domain::{ConversationId, Shortcut, Status};
 
@@ -71,6 +71,10 @@ impl Workspace {
         if let Some(q) = &s.question {
             column = column.child(self.question_card(conversation, q, cx));
         }
+        let sheet = self.question_sheet(&s, window, cx);
+        // The sheet says what the status line would: it needs the user.
+        let sheet_shown = sheet.is_some();
+        column = column.children(sheet);
         if let Some((_, entry)) = self.rewind.filter(|(id, _)| *id == conversation) {
             let warning = self.rewind_warning(&s, entry);
             column = column.child(
@@ -116,7 +120,7 @@ impl Workspace {
                     .gap(crate::theme::rem(4.))
                     .children(live),
             );
-        } else if let Some(line) = Self::status_line(&s) {
+        } else if !sheet_shown && let Some(line) = Self::status_line(&s) {
             column = column.child(
                 div()
                     .text_size(crate::theme::rem(12.))
@@ -194,17 +198,22 @@ impl Workspace {
             .then(|| Self::suggestion_tab(&self.composer, suggestion.as_deref(), cx))
             .flatten();
         // Tab: the first `/` command while the list shows, else the
-        // suggestion in an empty box, else a tab.
-        let input_box = Self::paste_aware(div(), &self.composer, cx).capture_action(cx.listener(
-            move |this, _: &IndentInline, window, cx| {
+        // suggestion in an empty box, else a tab. Shift+Tab: back to the
+        // answer sheet's last answer while it shows (CONV-25).
+        let input_box = Self::paste_aware(div(), &self.composer, cx)
+            .capture_action(cx.listener(move |this, _: &IndentInline, window, cx| {
                 let composer = this.composer.clone();
                 if this.complete_slash(&composer, project, window, cx) {
                     cx.stop_propagation();
                 } else if let Some(text) = &suggestion {
                     this.accept_suggestion(text, window, cx);
                 }
-            },
-        ));
+            }))
+            .capture_action(cx.listener(move |this, _: &OutdentInline, window, cx| {
+                if this.focus_answer(conversation, None, true, window, cx) {
+                    cx.stop_propagation();
+                }
+            }));
         let agent = div()
             .px_2()
             .text_size(crate::theme::rem(12.))
@@ -244,10 +253,17 @@ impl Workspace {
             return;
         }
         let images = crate::attach::images_in(&content, &self.put.images);
-        self.put = crate::attach::Put::default();
-        if self.requeue(conversation, text.clone(), images.clone(), window, cx) {
+        let confirm = !images.is_empty();
+        // One send waits for confirmation at a time; others go out at once.
+        if confirm && self.pending.is_some() {
             return;
         }
+        let queued = self.queued_edit.remove(&conversation);
+        let rewind = if queued.is_none() {
+            self.rewind.take_if(|(id, _)| *id == conversation)
+        } else {
+            None
+        };
         // A card waiting: what is typed answers it (CONV-9).
         let question = self
             .snapshot
@@ -256,28 +272,44 @@ impl Workspace {
             .and_then(|s| s.question.as_ref())
             .filter(|_| images.is_empty())
             .map(|q| q.id.clone());
-        match (self.rewind.take(), question) {
-            (Some((id, entry)), _) if id == conversation => {
-                self.core.send(Intent::Rewind {
-                    conversation,
-                    entry,
-                    text,
-                    images,
-                });
+        let intent = if let Some(edit) = &queued {
+            Intent::Requeue {
+                conversation,
+                at: edit.at,
+                text,
+                images,
             }
-            (_, Some(question)) => self.core.send(Intent::Answer {
+        } else if let Some((_, entry)) = rewind {
+            Intent::Rewind {
+                conversation,
+                entry,
+                text,
+                images,
+            }
+        } else if let Some(question) = question {
+            Intent::Answer {
                 conversation,
                 question,
                 answer: text,
-            }),
-            _ => self.core.send(Intent::Send {
+            }
+        } else {
+            Intent::Send {
                 conversation,
                 text,
                 images,
-            }),
+            }
+        };
+        self.core.send(intent);
+        if confirm {
+            self.pending = Some(crate::drafts::Pending::Message {
+                conversation,
+                content,
+                rewind,
+                queued,
+            });
+        } else {
+            self.finish_send(queued, window, cx);
         }
-        self.composer
-            .update(cx, |state, cx| state.set_value("", window, cx));
     }
 
     /// What sending an edited message of `s` will do (CONV-7, CONV-8): what

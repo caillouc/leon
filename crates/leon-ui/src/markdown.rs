@@ -266,7 +266,7 @@ pub(crate) fn fence(line: &str) -> Option<&str> {
 
 /// Whether `line` closes a block opened by `start`: the same character, at
 /// least as many, and nothing after.
-fn closes(start: &str, line: &str) -> bool {
+pub(crate) fn closes(start: &str, line: &str) -> bool {
     fence(line)
         .is_some_and(|f| f.starts_with(start) && line.trim_start()[f.len()..].trim().is_empty())
 }
@@ -307,7 +307,7 @@ pub(crate) fn hard_breaks(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Part, first_lines, hard_breaks, parts};
+    use super::{Part, fence, first_lines, hard_breaks, parts};
 
     #[test]
     fn typed_line_breaks_stay_outside_code() {
@@ -396,5 +396,19 @@ mod tests {
             }]
         );
         assert_eq!(parts("plain"), [Part::Text("plain".into())]);
+    }
+
+    #[test]
+    fn code_fences_need_three_marks_and_start_the_line() {
+        let cases = [
+            ("```rust", Some("```")),
+            ("  ~~~~ markdown", Some("~~~~")),
+            ("``", None),
+            ("text ```", None),
+            ("", None),
+        ];
+        for (line, expected) in cases {
+            assert_eq!(fence(line), expected, "{line:?}");
+        }
     }
 }

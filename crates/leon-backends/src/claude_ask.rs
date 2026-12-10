@@ -166,6 +166,9 @@ impl Asks {
 }
 
 /// `AskUserQuestion`'s questions with their options.
+// shortcut: `multiSelect` is dropped: one click answers with one label and
+// moves on; several only typed, as words. Carry it once a card can pick
+// several and the answer's format for them is verified.
 fn questions(input: &Value) -> Vec<Asked> {
     input["questions"].as_array().map_or_default(|list| {
         list.iter()

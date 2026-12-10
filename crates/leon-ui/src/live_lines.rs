@@ -7,6 +7,7 @@ use leon_core::ConversationView;
 use leon_domain::{RunningTool, Status, running_tools};
 
 use crate::left::ago;
+use crate::name_pill::{Part, said};
 use crate::spinner::{spinner, status_mark};
 use crate::theme;
 use crate::workspace::Workspace;
@@ -70,11 +71,22 @@ impl Workspace {
     }
 
     /// The agents that owe conversation `s` an answer, a line each with
-    /// their own state (FLOW-1, CONV-16).
+    /// their own state (FLOW-1, CONV-16), each name its pill (FLOW-2).
     pub(crate) fn waiting_lines(&self, s: &ConversationView) -> Vec<Div> {
+        let speakers = self.speakers(s.conversation.id);
         self.waited(s)
             .map(|other| {
                 let (state, _) = state_word(other);
+                let id = format!(
+                    "live-wait-{}-{}",
+                    s.conversation.id.0, other.conversation.id.0
+                );
+                let parts = [
+                    Part::Words("Waiting for "),
+                    Part::Name(other.conversation.id),
+                    Part::Words(" · "),
+                    Part::Words(state),
+                ];
                 div()
                     .flex()
                     .items_center()
@@ -82,20 +94,10 @@ impl Workspace {
                     .text_size(crate::theme::rem(12.))
                     .text_color(theme::fg_muted())
                     .child(status_mark(
-                        SharedString::from(format!(
-                            "spin-live-wait-{}-{}",
-                            s.conversation.id.0, other.conversation.id.0
-                        )),
+                        SharedString::from(format!("spin-{id}")),
                         other.shown_status(),
                     ))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .child(format!("Waiting for {} · {state}", other.name.clone())),
-                    )
+                    .child(said(&id, &parts, &speakers).min_w_0())
             })
             .collect()
     }
