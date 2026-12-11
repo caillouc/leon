@@ -3,6 +3,12 @@
 Each release, what changed for you: one short line per change, the newest
 release first.
 
+## v1.0.0
+
+- **Leon 1.0**: the first stable release.
+- **Icon**: a new app icon, Leon the game's square in Napoleon's bicorne.
+- **Start page**: the same Leon, in its bicorne, above the message box.
+
 ## v0.14.1
 
 - **Right pane**: closed on a flow with no pull request, issue or open to-do, until you open it there.

@@ -221,7 +221,7 @@ fn bytes(path: &str) -> Option<&'static [u8]> {
         "icons/folder.svg" => include_bytes!("../../../assets/icons/folder.svg"),
         "icons/folder-open.svg" => include_bytes!("../../../assets/icons/folder-open.svg"),
         // Leon's logo, for the new-flow page.
-        "leon-hat.png" => include_bytes!("../../../assets/leon-hat.png"),
+        "leon-logo.png" => include_bytes!("../../../assets/leon-logo.png"),
         "icons/panel-right.svg" => include_bytes!("../../../assets/icons/panel-right.svg"),
         _ => return None,
     })

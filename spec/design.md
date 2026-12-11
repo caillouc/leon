@@ -34,8 +34,8 @@ maintainer first.
   Bases: conversation and its message box 860 (`theme::COLUMN`), Settings
   760, Doctor 820, Connectors 820, GitHub lists 880, the new-flow page 680.
 - **Start pages** (a new flow, after GitHub Copilot's app): vertically
-  centred, Leon's bicorne (the app icon's hat alone, `leon-hat.png`, 160
-  wide, 64 above the box), then the message box, then quiet pickers and the agent's
+  centred, Leon in its bicorne (the app icon without its tile, `leon-logo.png`, 96
+  square, 64 above the box), then the message box, then quiet pickers and the agent's
   description under it. No labelled form.
 - **The right pane** shows on a flow only; every other screen (Settings,
   Doctor, Connectors, the GitHub lists, the To do page, a new flow) leaves it
@@ -246,8 +246,8 @@ Use these; do not restyle them in place.
   shows at the end and the count moves left of it. A repository or
   worktree (the right pane's repository line, an agent box's place) is a
   `folder` too; the branch icon is only for branches (a PR's "branch →
-  base"). Leon's own logo, the bicorne of its app icon (`assets/leon.svg`) alone
-  (`assets/leon-hat.png`), only on start pages.
+  base"). Leon's own logo, its app icon (`assets/leon.svg`) without the tile
+  (`assets/leon-logo.png`), only on start pages.
 
 ## Motion
 

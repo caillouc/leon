@@ -14,9 +14,9 @@ use crate::theme;
 use crate::widgets::{empty, primary, with_key};
 use crate::workspace::{Screen, Tab, Workspace};
 
-/// Leon's logo at the top of the page: the bicorne of its app icon, alone
-/// (assets/leon.svg), 1056 × 402.
-const LOGO: &str = "leon-hat.png";
+/// Leon's logo at the top of the page: Leon in its bicorne, the app icon
+/// (assets/leon.svg) without its tile, square.
+const LOGO: &str = "leon-logo.png";
 /// The page's column (design.md, Layout).
 const FORM: f32 = 680.;
 
@@ -219,8 +219,7 @@ impl Workspace {
             .gap_5()
             .child(
                 img(LOGO)
-                    .w(crate::theme::rem(160.))
-                    .h(crate::theme::rem(61.))
+                    .size(crate::theme::rem(96.))
                     .flex_none()
                     // Well above the box, not sitting on it.
                     .mb(crate::theme::rem(64.)),

@@ -8,7 +8,7 @@ exclude = ["vendor/gpui-pre"]
 default-members = ["crates/leon"]
 
 [workspace.package]
-version = "0.14.1"
+version = "1.0.0"
 edition = "2024"
 rust-version = "1.100"
 license = "AGPL-3.0-only"
