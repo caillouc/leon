@@ -191,7 +191,7 @@ impl State {
     /// A flow's worktrees: the folders its agents worked in, and before
     /// any, the folder it started in unless that is a repository's own
     /// checkout, which shows only once an agent works there (CTX-2).
-    fn worktrees(&self, flow: FlowId) -> Vec<PathBuf> {
+    pub(crate) fn worktrees(&self, flow: FlowId) -> Vec<PathBuf> {
         let joined = self.flows.iter().find(|c| c.id == flow).map(|c| &c.folders);
         self.folders_of(flow)
             .into_iter()
@@ -287,16 +287,23 @@ impl State {
             .filter(|l| l.kind == leon_domain::GhKind::Issue)
             .cloned()
             .collect();
-        let closed = folders
-            .iter()
-            .filter_map(|f| self.prs.get(f))
-            .flat_map(|pr| &pr.closes);
-        for issue in closed {
+        for issue in self.closed_by(folders) {
             if !issues.contains(issue) {
                 issues.push(issue.clone());
             }
         }
         issues
+    }
+
+    /// The issues the pull requests of `folders` close.
+    pub(crate) fn closed_by<'a>(
+        &'a self,
+        folders: &'a [PathBuf],
+    ) -> impl Iterator<Item = &'a GhRef> {
+        folders
+            .iter()
+            .filter_map(|f| self.prs.get(f))
+            .flat_map(|pr| &pr.closes)
     }
 
     pub(crate) fn conversations_of(&self, flow: FlowId) -> Vec<ConversationId> {

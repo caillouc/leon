@@ -60,6 +60,13 @@ async fn folders_join_a_flow_where_its_agents_change_files() {
             leon_domain::GhRef::issue("acme/web", 5)
         ]
     );
+    // Leon reads the issues those pull requests close, as it reads a
+    // linked one, so they show with their title, not only their number.
+    let issues = c.issues.clone();
+    until(&h.core, "the closed issues read", |s| {
+        issues.iter().all(|i| s.linked_issues.contains_key(i))
+    })
+    .await;
     // The branch diff of a folder whose pull request goes to `master` starts
     // there, not at the remote's default branch, as GitHub shows it (GIT-3).
     let s = until(&h.core, "diff since master", |s| {

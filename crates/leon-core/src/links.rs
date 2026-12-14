@@ -95,7 +95,8 @@ impl Core {
         self.read_link(item);
     }
 
-    /// Reads every link of the flows not archived.
+    /// Reads every link of the flows not archived, and the issues their
+    /// pull requests close.
     pub(crate) fn refresh_links(&self) {
         let mut seen = HashSet::new();
         let links: Vec<GhRef> = self
@@ -103,7 +104,11 @@ impl Core {
             .flows
             .iter()
             .filter(|c| c.archived.is_none())
-            .flat_map(|c| c.links.iter().cloned())
+            .flat_map(|c| {
+                let folders = self.state.worktrees(c.id);
+                let closed: Vec<GhRef> = self.state.closed_by(&folders).cloned().collect();
+                c.links.iter().cloned().chain(closed)
+            })
             .filter(|item| seen.insert(item.clone()))
             .collect();
         for item in links {

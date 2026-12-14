@@ -3,6 +3,10 @@
 Each release, what changed for you: one short line per change, the newest
 release first.
 
+## v1.0.3
+
+- **Info**: the issues a flow's pull requests close now show their title, status and labels, not only their repository and number.
+
 ## v1.0.2
 
 - **Files in a message**: paste or drop a PDF, a folder or any other file on the message box to put its full path in the message, for the agent to open.

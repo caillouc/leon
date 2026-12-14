@@ -47,6 +47,13 @@ impl Core {
         match pr {
             Some(pr) => {
                 self.fresh_pr(&pr);
+                // The issues it closes show in the flow's Info: read those
+                // Leon has not read yet (CTX-2).
+                for issue in &pr.closes {
+                    if !self.state.linked_issues.contains_key(issue) {
+                        self.read_link(issue.clone());
+                    }
+                }
                 Arc::make_mut(&mut self.state.prs).insert(dir.clone(), pr);
             }
             None => {
