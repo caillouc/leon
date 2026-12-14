@@ -3,8 +3,9 @@
 //! clipboard.
 
 use gpui::{
-    Anchor, AnyElement, Context, DispatchPhase, IntoElement, MouseButton, MouseUpEvent, Pixels,
-    Point, ScrollEvent, Window, anchored, canvas, deferred, div, point, prelude::*, px,
+    Anchor, AnyElement, Context, DispatchPhase, IntoElement, MouseButton, MouseDownEvent,
+    MouseUpEvent, Pixels, Point, ScrollEvent, Window, anchored, canvas, deferred, div, point,
+    prelude::*, px,
 };
 use gpui_base::TextSelection;
 
@@ -36,6 +37,12 @@ fn quote_after(draft: &str, quote: &str) -> String {
         "\n\n"
     };
     format!("{gap}{quoted}\n")
+}
+
+/// Whether a press outside the menu closes it: a right click leaves it
+/// open, since the selection it acts on stays.
+fn closes(press: &MouseDownEvent) -> bool {
+    press.button != MouseButton::Right
 }
 
 impl Workspace {
@@ -142,7 +149,11 @@ impl Workspace {
             .child(copy)
             // A pick does not also click what is under the menu.
             .occlude()
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_quote_menu(cx)));
+            .on_mouse_down_out(cx.listener(|this, press, _, cx| {
+                if closes(press) {
+                    this.close_quote_menu(cx);
+                }
+            }));
         Some(
             deferred(
                 anchored()
@@ -159,7 +170,25 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::quote_after;
+    use gpui::{MouseButton, MouseDownEvent};
+
+    use super::{closes, quote_after};
+
+    #[test]
+    fn only_a_press_other_than_a_right_click_closes_the_menu() {
+        let cases = [
+            (MouseButton::Left, true),
+            (MouseButton::Middle, true),
+            (MouseButton::Right, false),
+        ];
+        for (button, closed) in cases {
+            let press = MouseDownEvent {
+                button,
+                ..MouseDownEvent::default()
+            };
+            assert_eq!(closes(&press), closed, "{button:?}");
+        }
+    }
 
     #[test]
     fn the_quote_goes_after_the_draft_then_a_line_break() {

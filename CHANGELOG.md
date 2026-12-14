@@ -3,6 +3,10 @@
 Each release, what changed for you: one short line per change, the newest
 release first.
 
+## v1.0.1
+
+- **Selection menu**: a right click no longer closes the Comment / Copy menu over selected text.
+
 ## v1.0.0
 
 - **Leon 1.0**: the first stable release.
