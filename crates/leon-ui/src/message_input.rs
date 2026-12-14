@@ -1,6 +1,6 @@
 //! What the composer and the new-flow form share: long pasted text
-//! kept as a folded chip (CONV-12), images pasted or dropped (CONV-18,
-//! `attach.rs`) and the `/` list of skills and commands (CONV-11).
+//! kept as a folded chip (CONV-12), images and other files pasted or
+//! dropped (CONV-18, CONV-24, `attach.rs`) and the `/` list of skills and commands (CONV-11).
 
 use gpui::{
     AnyElement, App, ContentMask, Context, Entity, ExternalPaths, Focusable, IntoElement,
@@ -72,10 +72,10 @@ impl Workspace {
         let Some(clipboard) = cx.read_from_clipboard() else {
             return;
         };
-        // An image, or image files copied, go in as images (CONV-18).
-        let images = crate::attach::clipboard_images(clipboard.entries());
-        if !images.is_empty() {
-            self.put_images(input, images, window, cx);
+        // An image or files copied go in: images as images (CONV-18), any
+        // other file as its path (CONV-24).
+        let files = crate::attach::clipboard_files(clipboard.entries());
+        if self.put_files(input, files, window, cx) {
             cx.stop_propagation();
             return;
         }
@@ -106,7 +106,7 @@ impl Workspace {
             .capture_action(
                 cx.listener(move |this, _: &Paste, window, cx| this.on_paste(&pasted, window, cx)),
             )
-            // Image files dropped on it go in the message (CONV-18).
+            // Files dropped on it go in the message (CONV-18, CONV-24).
             .drag_over::<ExternalPaths>(|style, _, _, _| style.border_color(theme::accent()))
             .on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
                 this.on_drop(&dropped, paths, window, cx);

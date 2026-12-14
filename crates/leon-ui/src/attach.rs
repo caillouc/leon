@@ -1,7 +1,8 @@
 //! What the user puts in a message besides typing it: long pastes folded
 //! into boxes (CONV-12) and images, pasted or dropped on the message box
 //! (CONV-18). Each stands in the text as a token, "[Image #1]" for an
-//! image; removing the token removes what it stands for.
+//! image; removing the token removes what it stands for. Any other file
+//! pasted or dropped goes in as its path (CONV-24).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -91,42 +92,71 @@ fn pasted_ext(format: ImageFormat) -> Option<&'static str> {
     }
 }
 
-/// The image files among `paths`; any other file is left out.
-fn image_files(paths: &[PathBuf]) -> Vec<Image> {
-    paths
-        .iter()
-        .filter(|p| image_mime(p).is_some())
-        .map(|p| Image::File(p.clone()))
-        .collect()
+/// What files give a message: the images the CLIs take, and the paths of
+/// the other files, for the agent to open (CONV-24).
+type Files = (Vec<Image>, Vec<PathBuf>);
+
+/// `paths` split into images and other files.
+fn files(paths: &[PathBuf]) -> Files {
+    let (images, others): (Vec<&PathBuf>, Vec<&PathBuf>) =
+        paths.iter().partition(|p| image_mime(p).is_some());
+    (
+        images.into_iter().map(|p| Image::File(p.clone())).collect(),
+        others.into_iter().cloned().collect(),
+    )
 }
 
-/// The images a clipboard's content holds: an image, or image files copied.
-pub(crate) fn clipboard_images(entries: &[ClipboardEntry]) -> Vec<Image> {
-    entries
-        .iter()
-        .flat_map(|entry| match entry {
-            ClipboardEntry::Image(image) => pasted_ext(image.format)
-                .map(|ext| Image::Pasted {
+/// What a clipboard's content gives: an image, or files copied.
+pub(crate) fn clipboard_files(entries: &[ClipboardEntry]) -> Files {
+    let (mut images, mut others) = (Vec::new(), Vec::new());
+    for entry in entries {
+        match entry {
+            ClipboardEntry::Image(image) => {
+                images.extend(pasted_ext(image.format).map(|ext| Image::Pasted {
                     bytes: Arc::from(image.bytes.as_slice()),
                     ext,
-                })
-                .into_iter()
-                .collect(),
-            ClipboardEntry::ExternalPaths(paths) => image_files(paths.paths()),
-            ClipboardEntry::String(_) => Vec::new(),
+                }));
+            }
+            ClipboardEntry::ExternalPaths(paths) => {
+                let (more, rest) = files(paths.paths());
+                images.extend(more);
+                others.extend(rest);
+            }
+            ClipboardEntry::String(_) => {}
+        }
+    }
+    (images, others)
+}
+
+/// The text `paths` go in as: each full path, quoted when it holds a
+/// space, then a space to go on typing.
+fn paths_text(paths: &[PathBuf]) -> String {
+    paths
+        .iter()
+        .map(|p| {
+            let path = p.display().to_string();
+            if path.contains(char::is_whitespace) {
+                format!("\"{path}\" ")
+            } else {
+                format!("{path} ")
+            }
         })
         .collect()
 }
 
 impl Workspace {
-    /// Puts `images` in `input` where the caret is, each as its token.
-    pub(crate) fn put_images(
+    /// Puts `files` in `input` where the caret is: each image as its token,
+    /// then the other files' paths. Whether there was any.
+    pub(crate) fn put_files(
         &mut self,
         input: &Entity<TextareaState>,
-        images: Vec<Image>,
+        (images, others): Files,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
+        if images.is_empty() && others.is_empty() {
+            return false;
+        }
         for image in images {
             let token = image_token(self.put.images.len());
             match input.update(cx, |state, cx| state.replace_with_token(token, window, cx)) {
@@ -134,10 +164,16 @@ impl Workspace {
                 Err(error) => tracing::debug!(?error, "could not put an image in the message"),
             }
         }
+        if !others.is_empty() {
+            input.update(cx, |state, cx| {
+                state.insert(paths_text(&others), window, cx);
+            });
+        }
         cx.notify();
+        true
     }
 
-    /// Files dropped on `input`'s box: its images go in the message.
+    /// Files dropped on `input`'s box go in the message.
     pub(crate) fn on_drop(
         &mut self,
         input: &Entity<TextareaState>,
@@ -145,11 +181,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let images = image_files(paths.paths());
-        if !images.is_empty() {
-            input.focus_handle(cx).focus(window, cx);
-            self.put_images(input, images, window, cx);
-        }
+        input.focus_handle(cx).focus(window, cx);
+        self.put_files(input, files(paths.paths()), window, cx);
     }
 }
 
@@ -168,29 +201,46 @@ mod tests {
     use gpui_component::input::InputContent;
     use leon_core::ports::Image;
 
-    use super::{clipboard_images, image_files, image_token, images_in, is_image, restore};
+    use super::{clipboard_files, files, image_token, images_in, is_image, paths_text, restore};
 
     #[test]
-    fn only_image_files_go_in() {
+    fn image_files_go_in_as_images_the_others_as_paths() {
         let dropped = [
             PathBuf::from("/Users/me/shot.png"),
-            PathBuf::from("/Users/me/notes.txt"),
+            PathBuf::from("/Users/me/notes.pdf"),
             PathBuf::from("/Users/me/photo.JPEG"),
+            PathBuf::from("/Users/me/logo.svg"),
         ];
         assert_eq!(
-            image_files(&dropped),
-            [
-                Image::File(dropped[0].clone()),
-                Image::File(dropped[2].clone())
-            ]
+            files(&dropped),
+            (
+                vec![
+                    Image::File(dropped[0].clone()),
+                    Image::File(dropped[2].clone())
+                ],
+                vec![dropped[1].clone(), dropped[3].clone()]
+            )
         );
         assert!(!is_image(Path::new("logo.svg")));
     }
 
-    /// A pasted screenshot is one image; copied files give their images; a
-    /// text gives none.
     #[test]
-    fn a_paste_gives_its_images() {
+    fn paths_go_in_whole_quoted_when_they_hold_a_space() {
+        let cases: [(&[&str], &str); 3] = [
+            (&["/a/report.pdf"], "/a/report.pdf "),
+            (&["/a/My Docs/b.pdf"], "\"/a/My Docs/b.pdf\" "),
+            (&["/a/x.pdf", "/a/dir"], "/a/x.pdf /a/dir "),
+        ];
+        for (paths, text) in cases {
+            let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+            assert_eq!(paths_text(&paths), text, "{paths:?}");
+        }
+    }
+
+    /// A pasted screenshot is one image; copied files give their images and
+    /// the others' paths; a text gives nothing.
+    #[test]
+    fn a_paste_gives_its_images_and_paths() {
         let screenshot = ClipboardEntry::Image(GpuiImage {
             format: ImageFormat::Png,
             bytes: b"png".to_vec(),
@@ -205,17 +255,20 @@ mod tests {
             vec![PathBuf::from("/a.gif"), PathBuf::from("/b.md")].into(),
         ));
         assert_eq!(
-            clipboard_images(&[screenshot, svg, files]),
-            [
-                Image::Pasted {
-                    bytes: Arc::from(&b"png"[..]),
-                    ext: "png"
-                },
-                Image::File(PathBuf::from("/a.gif")),
-            ]
+            clipboard_files(&[screenshot, svg, files]),
+            (
+                vec![
+                    Image::Pasted {
+                        bytes: Arc::from(&b"png"[..]),
+                        ext: "png"
+                    },
+                    Image::File(PathBuf::from("/a.gif")),
+                ],
+                vec![PathBuf::from("/b.md")]
+            )
         );
         let text = ClipboardEntry::String(gpui::ClipboardString::new("hi".into()));
-        assert_eq!(clipboard_images(&[text]), []);
+        assert_eq!(clipboard_files(&[text]), (vec![], vec![]));
     }
 
     /// Images go in their tokens' order; one whose token was removed stays

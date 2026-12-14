@@ -228,6 +228,9 @@ subscription: Claude Code, Codex and Copilot CLI (D7).
   marks (`>`, `#`, `**`, backticks) faded. The line the caret is on shows as
   typed, so its marks can be edited; leaving it styles it again. The text
   sent is the text typed.
+- **CONV-24** Any other file (a PDF, a folder…) pasted or dropped on the
+  message box puts its full path in the message, where the caret is, for the
+  agent to open; a path with a space is quoted.
 - **CONV-13** Subagents: show how many were started and how many are still
   running, without their content, and what each running one does now, a
   line each ("Subagent · <what it is for>: <its current step>"). One sent to

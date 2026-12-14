@@ -3,6 +3,10 @@
 Each release, what changed for you: one short line per change, the newest
 release first.
 
+## v1.0.2
+
+- **Files in a message**: paste or drop a PDF, a folder or any other file on the message box to put its full path in the message, for the agent to open.
+
 ## v1.0.1
 
 - **Selection menu**: a right click no longer closes the Comment / Copy menu over selected text.
