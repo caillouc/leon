@@ -3,6 +3,11 @@
 Each release, what changed for you: one short line per change, the newest
 release first.
 
+## v1.0.4
+
+- **Unread answers**: a conversation already on screen while Leon was behind another app now also opens at your last message.
+- **Your last message**: the button scrolls there at once, instead of at the next redraw.
+
 ## v1.0.3
 
 - **Info**: the issues a flow's pull requests close now show their title, status and labels, not only their repository and number.

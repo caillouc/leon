@@ -55,6 +55,7 @@ mod markdown;
 mod message_input;
 mod nav;
 mod notify;
+mod open_at_mine;
 mod panes;
 mod picker;
 mod pr_page;

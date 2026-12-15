@@ -58,14 +58,13 @@ impl Workspace {
         // the answer from its start: a button, and where an unread
         // conversation opens.
         let mine = last_mine(&transcript.entries).filter(|&ix| ix + 1 < count);
-        if self.open_at_mine == Some(conversation) {
-            self.open_at_mine = None;
-            if let Some(item_ix) = mine {
-                state.scroll_to(ListOffset {
-                    item_ix,
-                    offset_in_item: gpui::px(0.),
-                });
-            }
+        if self.open_at_mine.take(conversation)
+            && let Some(item_ix) = mine
+        {
+            state.scroll_to(ListOffset {
+                item_ix,
+                offset_in_item: gpui::px(0.),
+            });
         }
         let jump = mine.map(|item_ix| {
             let state = state.clone();
@@ -84,11 +83,13 @@ impl Workspace {
                 .cursor_pointer()
                 .hover(|s| s.text_color(theme::fg()).bg(theme::surface_2()))
                 .child("↑ Your last message")
-                .on_click(move |_, _, _| {
+                .on_click(move |_, window, _| {
                     state.scroll_to(ListOffset {
                         item_ix,
                         offset_in_item: gpui::px(0.),
                     });
+                    // Drawn there now, not at the next redraw.
+                    window.refresh();
                 })
                 .into_any_element()
         });

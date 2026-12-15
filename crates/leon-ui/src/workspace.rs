@@ -122,9 +122,8 @@ pub struct Workspace {
     pub(crate) pending_conversation: Option<(FlowId, usize)>,
     /// The flow last said to be read (an agent's tab on screen).
     pub(crate) reading: Option<ConversationId>,
-    /// A conversation opened with an answer not read yet: its transcript
-    /// shows the user's last message first, once loaded (CONV-15).
-    pub(crate) open_at_mine: Option<ConversationId>,
+    /// An answer not read yet opens at the user's last message (CONV-15).
+    pub(crate) open_at_mine: crate::open_at_mine::OpenAtMine,
     /// The flows and tabs visited, for back and forward (NAV-12).
     pub(crate) history: crate::history::History<crate::history::Place>,
     /// Each flow's agent tabs opened and closed (FLOW-3).
@@ -310,7 +309,7 @@ impl Workspace {
             pending_open: false,
             pending_conversation: None,
             reading: None,
-            open_at_mine: None,
+            open_at_mine: crate::open_at_mine::OpenAtMine::default(),
             history: crate::history::History::default(),
             flow_tabs: HashMap::new(),
             tab_scroll: gpui::ScrollHandle::new(),
@@ -532,20 +531,20 @@ impl Workspace {
             self.switch_draft(self.reading, reading, window, cx);
             self.reading = reading;
             self.core.send(Intent::Read(reading));
-            // An answer not read yet is read from its start: the tab opens
-            // at the user's last message (CONV-15).
-            self.open_at_mine = reading.filter(|c| {
-                self.snapshot
-                    .conversations
-                    .get(c)
-                    .is_some_and(|s| s.conversation.unread)
-            });
             // The tab opened goes first after Flow, in view.
             if let (Screen::Flow(id), Some(c)) = (self.screen, reading) {
                 self.flow_tabs.entry(id).or_default().open(c);
                 self.tab_scroll.set_offset(gpui::point(px(0.), px(0.)));
             }
         }
+        // An answer not read yet is read from its start (CONV-15).
+        let unread = reading.is_some_and(|c| {
+            self.snapshot
+                .conversations
+                .get(&c)
+                .is_some_and(|s| s.conversation.unread)
+        });
+        self.open_at_mine.shown(reading, unread);
         let main: AnyElement = match self.screen {
             Screen::Nothing => crate::widgets::empty("Select a flow, or start a new one."),
             Screen::Flow(id) => self.render_flow_pane(id, window, cx),
