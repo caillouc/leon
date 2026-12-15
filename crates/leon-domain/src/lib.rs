@@ -52,7 +52,7 @@ pub use mcp::{McpServer, mcp_servers_map, split_command};
 pub use merge_rail::{LinkAfter, Rail, RailState, RailStep, Refused, merge_rail, set_after};
 pub use plan::{PlanStep, StepStatus};
 pub use project::{Project, ProjectId};
-pub use review::{ReviewComment, review_message};
+pub use review::{ReviewComment, review_block};
 pub use reviewed::{DiffTab, Reviewed, is_reviewed};
 pub use rewind::{REPLACES, Rewind, dropped};
 pub use settings::{CompanionPower, ConversationDefaults, Editor, OpenOn, Settings, Zoom};

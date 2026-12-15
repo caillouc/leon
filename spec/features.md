@@ -392,11 +392,15 @@ flow**: one item in the left pane (D5).
 - **GIT-4** Auto-fold files whose path matches configured patterns (glob or
   regex).
 - **GIT-5** Comment on lines of a diff: click a line's +, or drag it over
-  several lines; the lines stay highlighted while the comment is written,
-  and side by side the comment box sits under their side. Comments pile up
-  as one pending review; "Send" posts them all
-  as a single message to the conversation (file, lines, quoted code, comment)
-  and closes the diff drawer.
+  several lines, or drag over the lines' code itself (a click on the code
+  alone chooses nothing); the lines stay highlighted while the comment is written,
+  and side by side the comment box sits under their side. Each comment
+  added goes at the end of the message being written (file, lines, quoted
+  code, comment), to be sent with the rest of it, and stays shown in the
+  diff as pending until that message is sent; its × takes it out of the
+  message too. The pending review's "Send message" sends the whole message,
+  comments and anything else in it, to the conversation picked, and closes
+  the diff drawer; "Discard" takes its comments out of the message.
 - **GIT-7** Open in the user's editor: a diff's file header ("Open in Zed")
   opens its worktree in the editor with that file open; "Open in Zed" at the
   end of the right pane's worktree line (its icon alone when the pane is
@@ -658,7 +662,7 @@ flow**: one item in the left pane (D5).
   conversation, once nothing is open on top; Enter sends a message, adds a
   diff comment to the pending review, and sends the review: one comment is
   typed, Enter, Enter. Where there is room, a button shows its key faint
-  after its label ("Send ↵", "Stop esc", "Send review ↵").
+  after its label ("Send ↵", "Stop esc").
 - **OSS-1** Open source.
 
 ### Game

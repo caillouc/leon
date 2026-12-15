@@ -9,7 +9,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, TextareaState};
 use leon_core::Intent;
-use leon_domain::{ConversationId, FlowId, ReviewComment, Shortcut, review_message};
+use leon_domain::{ConversationId, FlowId, ReviewComment, Shortcut};
 
 use crate::diff_drawer::Drawer;
 use crate::diff_rows::{DiffList, counts};
@@ -28,13 +28,16 @@ pub(crate) enum RightTab {
     Branch,
 }
 
-/// A comment in the pending review, and the diff it was written on.
+/// A comment in the pending review, the diff it was written on, and what
+/// it put in the message being written.
 #[derive(Debug, Clone)]
 pub(crate) struct Pending {
     pub source: DiffSource,
     /// The folder of that diff (CTX-2).
     pub folder: Option<std::path::PathBuf>,
     pub comment: ReviewComment,
+    /// Its block in the message, taken out with it.
+    pub added: String,
 }
 
 /// What the right pane remembers between renders.
@@ -360,11 +363,11 @@ impl Workspace {
             div()
                 .track_focus(&self.right.review_focus)
                 .key_context(crate::keys::PENDING_REVIEW)
-                .on_action(
-                    cx.listener(move |this, _: &crate::shortcuts::SendReview, _, cx| {
-                        this.send_review(id, cx);
-                    }),
-                )
+                .on_action(cx.listener(
+                    move |this, _: &crate::shortcuts::SendReview, window, cx| {
+                        this.send_review(id, window, cx);
+                    },
+                ))
                 .flex()
                 .flex_col()
                 .flex_none()
@@ -385,10 +388,13 @@ impl Workspace {
                                 .child("Pending review"),
                         )
                         .child(div().text_color(theme::fg_muted()).child(format!(
-                            "{count} comment{}",
+                            "{count} comment{} in your message",
                             if count == 1 { "" } else { "s" }
                         ))),
                 )
+                .child(div().text_color(theme::fg_muted()).child(
+                    "Send sends your whole message: the comments and anything else written in it.",
+                ))
                 .child(
                     div()
                         .flex()
@@ -400,16 +406,17 @@ impl Workspace {
                         .child(button(
                             "review-discard",
                             "Discard",
-                            cx.listener(move |this, _, _, cx| {
-                                this.right.review.remove(&id);
-                                cx.notify();
+                            cx.listener(move |this, _, window, cx| {
+                                this.discard_review(id, window, cx);
                             }),
                         ))
                         .child(crate::widgets::with_key(
                             primary(
                                 "review-send",
-                                "Send review",
-                                cx.listener(move |this, _, _, cx| this.send_review(id, cx)),
+                                "Send message",
+                                cx.listener(move |this, _, window, cx| {
+                                    this.send_review(id, window, cx);
+                                }),
                             ),
                             self.key_label(Shortcut::SendReview, cx),
                         )),
@@ -431,31 +438,44 @@ impl Workspace {
             .or_else(|| conversations.first().copied())
     }
 
-    fn send_review(&mut self, id: FlowId, cx: &mut Context<Self>) {
+    /// Sends the whole message being written, the review's comments in it,
+    /// to the conversation picked for the review.
+    fn send_review(&mut self, id: FlowId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(conversation) = self.review_target(id) else {
             return;
         };
-        let Some(pending) = self.right.review.remove(&id) else {
+        if crate::workspace::text_of(&self.composer, cx)
+            .trim()
+            .is_empty()
+        {
             return;
-        };
-        // With several folders, each file by its full path (CTX-2).
-        let several = self.snapshot.flow(id).is_some_and(|c| c.folders.len() > 1);
-        let comments: Vec<ReviewComment> = pending
-            .into_iter()
-            .map(|p| match (several, &p.folder) {
-                (true, Some(folder)) => ReviewComment {
-                    path: folder.join(&p.comment.path).display().to_string(),
-                    ..p.comment
-                },
-                _ => p.comment,
-            })
-            .collect();
-        self.core.send(Intent::Send {
-            conversation,
-            text: review_message(&comments),
-            images: Vec::new(),
-        });
+        }
+        self.send_composer_to(conversation, window, cx);
+        // Sent with the message, even a comment edited in it.
+        self.right.review.remove(&id);
         // Sent, the diff it was written on is done with.
         self.close_drawer(cx);
+    }
+
+    /// Drops the pending review, its comments out of the message too.
+    fn discard_review(&mut self, id: FlowId, window: &mut Window, cx: &mut Context<Self>) {
+        for pending in self.right.review.remove(&id).unwrap_or_default() {
+            self.take_out_of_message(&pending.added, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// `block` out of the message being written, when it is still there.
+    pub(crate) fn take_out_of_message(
+        &mut self,
+        block: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(input) = self.message_box_shown() {
+            input.update(cx, |input, cx| {
+                crate::message_end::take_out(input, block, window, cx);
+            });
+        }
     }
 }

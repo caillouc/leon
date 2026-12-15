@@ -234,14 +234,28 @@ impl Workspace {
 
     /// Sends the composer's text to the shown conversation (CONV-1).
     pub(crate) fn send_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(conversation) = self.current_conversation() {
+            self.send_composer_to(conversation, window, cx);
+        }
+    }
+
+    /// Sends the composer's text to `conversation`: the shown one, or the
+    /// one a review goes to (GIT-5).
+    pub(crate) fn send_composer_to(
+        &mut self,
+        conversation: ConversationId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // While the agent answers, the core keeps it until the end (CONV-19).
-        let Some(conversation) = self.current_conversation() else {
-            return;
-        };
         let content = self.composer.read(cx).content();
         let text = crate::message_input::message(&content, &self.put.pasted);
         if text.is_empty() {
             return;
+        }
+        // The diff comments that went with it are sent (GIT-5).
+        for review in self.right.review.values_mut() {
+            review.retain(|pending| !text.contains(&pending.added));
         }
         let images = crate::attach::images_in(&content, &self.put.images);
         self.put = crate::attach::Put::default();

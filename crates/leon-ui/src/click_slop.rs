@@ -18,7 +18,7 @@ const SLOP: f32 = 4.;
 pub(crate) type Press = Rc<Cell<Option<Point<Pixels>>>>;
 
 /// Whether the pointer at `now`, pressed at `press`, is still a click.
-fn within(press: Point<Pixels>, now: Point<Pixels>) -> bool {
+pub(crate) fn within(press: Point<Pixels>, now: Point<Pixels>) -> bool {
     let (dx, dy) = (f32::from(now.x - press.x), f32::from(now.y - press.y));
     dx * dx + dy * dy < SLOP * SLOP
 }

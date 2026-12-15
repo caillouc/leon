@@ -52,6 +52,7 @@ mod limits_view;
 mod links;
 mod live_lines;
 mod markdown;
+mod message_end;
 mod message_input;
 mod nav;
 mod notify;

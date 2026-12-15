@@ -219,7 +219,7 @@ pub fn name_color(name: &str) -> Rgba {
 }
 
 /// Gives the widget library (inputs, menus, scrollbars) Leon's colours:
-/// a focused text box keeps its grey edge, never a blue one.
+/// a focused text box looks as it does unfocused, no blue, no halo.
 pub fn install(cx: &mut gpui::App) {
     use gpui::Hsla;
     let theme = gpui_component::Theme::global_mut(cx);
@@ -230,6 +230,9 @@ pub fn install(cx: &mut gpui::App) {
     theme.border = hsla(border());
     theme.input = hsla(border_strong());
     theme.ring = hsla(border_strong());
+    // No halo round a focused control either: a text box looks the same
+    // focused or not, as the message box does.
+    theme.focus_ring = false;
     theme.popover = hsla(overlay());
     theme.secondary = hsla(surface_2());
     theme.accent = hsla(surface_2());

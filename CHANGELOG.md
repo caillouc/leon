@@ -3,6 +3,13 @@
 Each release, what changed for you: one short line per change, the newest
 release first.
 
+## v1.0.6
+
+- **Message box**: after "Comment", the box scrolls to show the caret under a long quote.
+- **Diff**: drag over the code itself to choose lines for a comment, as with the +.
+- **Diff comments**: each one also goes into the message you are writing, to be sent with the rest of it; "Send message" sends the whole message.
+- **Text boxes**: no grey halo round a focused text box anywhere.
+
 ## v1.0.5
 
 - **Agents**: a report an agent writes after its background commands end now reaches the agent that asked.

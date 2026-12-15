@@ -9,6 +9,7 @@ use gpui::{
 };
 use leon_domain::{
     FileDiff, FlowId, FoldPattern, LineKind, ReviewComment, fold_reason, in_review_order,
+    review_block,
 };
 
 use crate::diff_rows::{counts, path_text, status_letter};
@@ -278,17 +279,39 @@ impl Workspace {
             // Send review's key sends it next (QUAL-6).
             self.right.review_focus.focus(window, cx);
             let folder = self.folder(at.flow);
+            // With several folders, the file by its full path (CTX-2).
+            let several = self
+                .snapshot
+                .flow(at.flow)
+                .is_some_and(|c| c.folders.len() > 1);
+            let shown = match (several, &folder) {
+                (true, Some(folder)) => folder.join(&at.path).display().to_string(),
+                _ => at.path.clone(),
+            };
+            let comment = ReviewComment {
+                path: at.path,
+                line: at.line,
+                end: at.end,
+                kind: at.kind,
+                code: at.code,
+                text: text.trim().to_owned(),
+            };
+            let added = review_block(&ReviewComment {
+                path: shown,
+                ..comment.clone()
+            });
+            // In the message being written, to go with the rest of it.
+            if let Some(input) = self.message_box_shown() {
+                let block = crate::message_end::after(&text_of(&input, cx), &added);
+                input.update(cx, |input, cx| {
+                    crate::message_end::add_at_end(input, block, window, cx);
+                });
+            }
             self.right.review.entry(at.flow).or_default().push(Pending {
                 source: at.source,
                 folder,
-                comment: ReviewComment {
-                    path: at.path,
-                    line: at.line,
-                    end: at.end,
-                    kind: at.kind,
-                    code: at.code,
-                    text: text.trim().to_owned(),
-                },
+                comment,
+                added,
             });
         }
         self.right

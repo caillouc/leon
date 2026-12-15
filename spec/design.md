@@ -82,8 +82,9 @@ maintainer first.
   (`rounded_md`), 8 cards (`rounded_lg`), 12 drawers and Doctor cards
   (`rounded_xl`), full for pills and dots.
 - Hairlines are 1 (`border`); a card's or menu's edge `border_strong`.
-- A text box never turns blue when focused: its edge stays as it was (the
-  library's focus ring is `border_strong`); the caret shows where typing goes.
+- A text box looks the same focused or not, as the message box does: no
+  blue, no halo round it (the library's focus ring is off, its edge stays
+  `border_strong`); the caret shows where typing goes.
   What needs the user shows by its icon and pill; on the flow diagram, its
   box's whole outline takes its colour too. No row carries a coloured edge,
   and a PR, an issue or an agent never carries a permanent colour bar: its
@@ -180,7 +181,7 @@ Use these; do not restyle them in place.
 |---|---|---|
 | Button | `widgets::button` | 12 text, `surface`, `border_strong`, radius 6 |
 | Primary button | `widgets::primary` | `accent` filled, `on_accent` text |
-| Key hint | `widgets::with_key` | a button's shortcut after its label at 60 % opacity, in the label's colour, gap 4: "Send ↵", "Queue ↵", "Start ↵", "Stop esc", "Send review ↵" (QUAL-6); keys as `keys::label` writes them (⌘⇧O; ↵ for Enter, esc for Escape) |
+| Key hint | `widgets::with_key` | a button's shortcut after its label at 60 % opacity, in the label's colour, gap 4: "Send ↵", "Queue ↵", "Start ↵", "Stop esc" (QUAL-6); keys as `keys::label` writes them (⌘⇧O; ↵ for Enter, esc for Escape) |
 | Drag to reorder | `on_drag` / `on_drop`, `widgets::moved` | Projects: the project's line, folded, lifted (accent border, `surface`, shadow, closed hand), follows the mouse up and down only, in the pane's column, tilting with its speed about where the hand holds it (at most 4°, the far end lagging: `/` going down, `\` going up), rocking back level through the other way when the mouse stops (`drag_line.rs`: GPUI turns no box holding text, so the line is drawn in 2 px upright strips, each moved up or down); its place in the list stays empty from the drag's start and moves as it passes the others: it goes before the one under the mouse on that one's upper half, after it on its lower half (never by where that one shows, so the order holds still as the list makes room); a drop anywhere in the pane keeps that order. To do page groups: the same, by their header, the line as wide as the group (its project's mark, title, open count). CLI order: a lifted copy follows (accent border, `surface`, shadow, closed hand), the box under it is tinted `accent_soft`, a drop gives it that place |
 | Button under way | `Workspace::act` + `snapshot.acting` | the same button, its label in "…ing" ("Posting…"), at 60 % opacity, a second click ignored, until the action's notice |
 | Drawer header button | `header_button` (gh_detail) | icon + label, quiet until hovered. A PR's header, right to left: Open on GitHub, Copy link, Files changed, always there from the first frame; then its actions (draft, merge…), which come with its details, on their left, so nothing moves under the mouse when they appear |

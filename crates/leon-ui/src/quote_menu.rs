@@ -29,14 +29,7 @@ fn quote_after(draft: &str, quote: &str) -> String {
         .map(|line| format!("> {line}").trim_end().to_owned())
         .collect::<Vec<_>>()
         .join("\n");
-    let gap = if draft.trim().is_empty() || draft.ends_with("\n\n") {
-        ""
-    } else if draft.ends_with('\n') {
-        "\n"
-    } else {
-        "\n\n"
-    };
-    format!("{gap}{quoted}\n")
+    crate::message_end::after(draft, &format!("{quoted}\n"))
 }
 
 /// Whether a press outside the menu closes it: a right click leaves it
@@ -100,9 +93,7 @@ impl Workspace {
         };
         let added = quote_after(&text_of(&input, cx), quote);
         input.update(cx, |input, cx| {
-            let end = input.text().len();
-            input.set_selected_range(end..end, cx);
-            input.insert(added, window, cx);
+            crate::message_end::add_at_end(input, added, window, cx);
             input.focus(window, cx);
         });
         cx.notify();

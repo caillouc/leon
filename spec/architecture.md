@@ -375,7 +375,10 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   keymap (`intercept_keys`); with Enter, the text boxes send on Enter
   themselves (`set_submit_on_enter`). Once a comment is added, the pending
   review takes the focus, so Send review's key (context `PendingReview`)
-  sends it.
+  sends the message it is in. A diff comment, like a commented quote, goes
+  at the end of the message being written and can be taken back out
+  (`crates/leon-ui/src/message_end.rs`); a message sent drops the pending
+  comments it carried.
 - Subagents (CONV-13): Claude Code's are followed by
   `crates/leon-backends/src/claude_subagents.rs`, from its Agent tool calls
   and its `system` task events (`task_started` with `is_backgrounded`,

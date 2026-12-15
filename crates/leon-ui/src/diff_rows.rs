@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Context, Entity, FontWeight, IntoElement, ListAlignment, ListOffset,
-    ListState, MouseButton, MouseMoveEvent, SharedString, Styled, WeakEntity, div, list,
-    prelude::*,
+    ListState, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, SharedString, Styled,
+    WeakEntity, div, list, prelude::*,
 };
 use gpui_component::input::{Textarea, TextareaState};
 use leon_domain::{DiffLine, FileDiff, FileStatus, FlowId, LineKind, fold_reason};
@@ -33,21 +33,39 @@ pub(crate) enum Row {
     Draft,
 }
 
-/// Lines chosen by dragging a line's + (GIT-5): the file, and the first
-/// and current line, each as (hunk, line) in the file's diff.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Lines chosen by dragging a line's +, or over its code (GIT-5): the
+/// file, and the first and current line, each as (hunk, line) in the
+/// file's diff.
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Selecting {
     pub flow: FlowId,
     pub source: DiffSource,
     pub path: String,
     pub from: (usize, usize),
     pub to: (usize, usize),
+    /// Where the mouse went down on a line's code, until it moves away: a
+    /// click there chooses nothing, a drag chooses as the + does.
+    pub pressed_at: Option<Point<Pixels>>,
 }
 
 impl Selecting {
     /// Whether line `l` of hunk `h` is in the selection.
     fn holds(&self, h: usize, l: usize) -> bool {
         within(self.from, self.to, (h, l))
+    }
+
+    /// The mouse at `at`, over line `l` of hunk `h`, with the button down:
+    /// whether what is chosen changed.
+    fn moved(&mut self, at: Point<Pixels>, h: usize, l: usize) -> bool {
+        let was = (self.to, self.pressed_at.is_some());
+        self.to = (h, l);
+        if self
+            .pressed_at
+            .is_some_and(|press| !crate::click_slop::within(press, at))
+        {
+            self.pressed_at = None;
+        }
+        was != (self.to, self.pressed_at.is_some())
     }
 }
 
@@ -58,6 +76,9 @@ fn within(from: (usize, usize), to: (usize, usize), at: (usize, usize)) -> bool 
 
 /// The comment place for lines `from`..=`to` of `file` (any order).
 fn draft_for(file: &FileDiff, selecting: &Selecting) -> Option<DraftAt> {
+    if selecting.pressed_at.is_some() {
+        return None;
+    }
     let lines: Vec<&DiffLine> = file
         .hunks
         .iter()
@@ -676,8 +697,11 @@ fn line_row(data: &Rc<Data>, f: usize, h: usize, l: usize, numbers: Numbers) -> 
         path: path.clone(),
         from: (h, l),
         to: (h, l),
+        pressed_at: None,
     };
+    let code_start = start.clone();
     let (down_view, move_view) = (data.view.clone(), data.view.clone());
+    let code_view = data.view.clone();
     let group: SharedString = "diff-line".into();
     mono(div().flex().group(group.clone()).when_some(bg, Styled::bg))
         // While choosing lines, the line under the mouse ends the range.
@@ -690,13 +714,27 @@ fn line_row(data: &Rc<Data>, f: usize, h: usize, l: usize, numbers: Numbers) -> 
                 .update(cx, |this, cx| {
                     if let Some(s) = this.right.selecting.as_mut()
                         && s.path == path
-                        && s.to != (h, l)
+                        && s.moved(e.position, h, l)
                     {
-                        s.to = (h, l);
                         cx.notify();
                     }
                 })
                 .ok();
+        })
+        // A drag over the code chooses lines as the + does.
+        .when(commentable, |d| {
+            d.on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, _, cx| {
+                let start = Selecting {
+                    pressed_at: Some(e.position),
+                    ..code_start.clone()
+                };
+                code_view
+                    .update(cx, |this, cx| {
+                        this.right.selecting = Some(start);
+                        cx.notify();
+                    })
+                    .ok();
+            })
         })
         .when(numbers != Numbers::New, |d| d.child(number(line.old)))
         .when(numbers != Numbers::Old, |d| d.child(number(line.new)))
@@ -802,12 +840,13 @@ fn pending_comment(data: &Rc<Data>, ix: usize) -> AnyElement {
                 .cursor_pointer()
                 .hover(|s| s.text_color(theme::fg()))
                 .child("×")
-                .on_click(move |_, _, cx| {
+                .on_click(move |_, window, cx| {
                     view.update(cx, |this, cx| {
                         if let Some(review) = this.right.review.get_mut(&id)
                             && ix < review.len()
                         {
-                            review.remove(ix);
+                            let pending = review.remove(ix);
+                            this.take_out_of_message(&pending.added, window, cx);
                         }
                         cx.notify();
                     })
@@ -837,7 +876,12 @@ fn draft_box(data: &Rc<Data>, _cx: &mut App) -> AnyElement {
         .border_1()
         .border_color(theme::border_strong())
         .bg(theme::surface())
-        .child(div().flex_1().min_w_0().child(Textarea::new(&data.comment)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(Textarea::new(&data.comment).appearance(false)),
+        )
         .child(
             div()
                 .flex_none()
@@ -907,6 +951,7 @@ mod tests {
                 code: "x".into(),
                 text: "why".into(),
             },
+            added: String::new(),
         }
     }
 
@@ -961,12 +1006,38 @@ mod tests {
             // Dragged upwards: from the last line to the first.
             from: (0, 2),
             to: (0, 0),
+            pressed_at: None,
         };
         let at = super::draft_for(&file("a.rs"), &selecting).unwrap();
         assert_eq!(
             (at.line, at.end, at.kind, at.code.as_str()),
             (1, 2, LineKind::Added, "x\nx\nx")
         );
+    }
+
+    #[test]
+    fn a_drag_over_code_chooses_lines_and_a_click_there_none() {
+        use gpui::{point, px};
+        // (where the mouse goes after a press on line 0's code, at 100, 10,
+        // and the line it is over; what gets the comment box)
+        let cases = [
+            ((101., 11.), (0, 0), None),
+            ((140., 10.), (0, 0), Some((1, 1))),
+            ((101., 30.), (0, 2), Some((1, 2))),
+        ];
+        for ((x, y), (h, l), expected) in cases {
+            let mut selecting = super::Selecting {
+                flow: leon_domain::FlowId(1),
+                source: DiffSource::Changes,
+                path: "a.rs".into(),
+                from: (0, 0),
+                to: (0, 0),
+                pressed_at: Some(point(px(100.), px(10.))),
+            };
+            selecting.moved(point(px(x), px(y)), h, l);
+            let at = super::draft_for(&file("a.rs"), &selecting);
+            assert_eq!(at.map(|at| (at.line, at.end)), expected, "to {x}, {y}");
+        }
     }
 
     #[test]

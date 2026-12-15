@@ -216,6 +216,7 @@ impl Workspace {
                             code: first.code,
                             text: "15 minutes is long for a webhook; make it a setting?".into(),
                         },
+                        added: String::new(),
                     }],
                 );
                 self.start_comment(at(14), window, cx);
