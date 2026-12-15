@@ -405,6 +405,12 @@ Only stdio servers are passed; `.mcp.json` servers over HTTP are skipped.
   in a transcript is tested end to end, real entries in the real list
   (`selection_tests.rs`, feature `preview`); the tests marked `ignore` fail
   on gpui-base's window selection, which Leon does not patch.
+- An answer keeps its height in the list only once parsed
+  (`crates/leon-ui/src/parse_wait.rs`): the text library parses markdown
+  over 4 KB off the UI thread, so its first layout is nearly empty; Leon's
+  markdown element keeps the library's state and tells the list the item is
+  not ready until the parse lands, so a scroll up into a long answer moves
+  by the scroll instead of jumping to its top (`scroll_tests.rs`).
 - Drawers (diffs, issue/PR details): `crates/leon-ui/src/drawer.rs`, over the
   window on a backdrop that blocks the mouse to everything behind.
 - Every pane's top row is 48 px (`widgets::HEADER_HEIGHT`) so the dividers

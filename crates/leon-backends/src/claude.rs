@@ -211,7 +211,10 @@ async fn run(
                     Some(BackendCommand::Send(prompt)) if parser.asks.waiting() => {
                         parser.asks.answer(None, &prompt.text)
                     }
-                    Some(BackendCommand::Send(prompt)) => (Vec::new(), Some(user_message(&prompt).to_string())),
+                    Some(BackendCommand::Send(prompt)) => {
+                        parser.sent();
+                        (Vec::new(), Some(user_message(&prompt).to_string()))
+                    }
                     Some(BackendCommand::Answer { id, answer }) => parser.asks.answer(Some(&id), &answer),
                     Some(BackendCommand::Interrupt) => {
                         forward(events, parser.subagents.ended().into_iter().collect());
@@ -251,9 +254,17 @@ pub(crate) struct Parser {
     /// It runs on the user's subscription, not an API key: its cost is
     /// only what the API would bill, not shown (USE-1).
     subscription: bool,
+    /// A message Leon sent waits for its turn's result.
+    awaiting: bool,
 }
 
 impl Parser {
+    /// Leon sent the CLI a message: the next result of its own is that
+    /// message's.
+    pub(crate) fn sent(&mut self) {
+        self.awaiting = true;
+    }
+
     pub(crate) fn parse(&mut self, line: &str) -> Vec<BackendEvent> {
         let Ok(v) = serde_json::from_str::<Value>(line) else {
             return Vec::new();
@@ -307,13 +318,20 @@ impl Parser {
             Some("control_request") => self.asks.request(&v),
             Some("assistant") if top_level => self.assistant(&v),
             Some("user") if top_level => self.tool_results(&v),
-            // A result of Claude Code's own, not of the user's message: on
-            // resume, 2.1.288 first reports a background shell of the
+            // A result of Claude Code's own, not of the message Leon sent:
+            // on resume, 2.1.288 first reports a background shell of the
             // previous session and closes that report with a result
-            // (`origin.kind`: "task-notification", seen 2026-11-23). The
-            // user's turn goes on.
-            Some("result") if v["origin"]["kind"] == "task-notification" => Vec::new(),
+            // (`origin.kind`: "task-notification", seen 2026-11-23); that
+            // message's turn goes on. With no message of Leon's waiting, the
+            // CLI woke by itself when a background command ended (its
+            // session file marks those turns so, 2026-12-15): that turn ends.
+            Some("result") if v["origin"]["kind"] == "task-notification" && self.awaiting => {
+                Vec::new()
+            }
             Some("result") => {
+                if v["origin"]["kind"] != "task-notification" {
+                    self.awaiting = false;
+                }
                 let mut out = Vec::new();
                 if v["is_error"] == true && v["subtype"] != "success" {
                     let text = v["result"]
@@ -530,9 +548,14 @@ mod tests {
     /// user. Only the user's turn ends: the first result ends nothing.
     #[test]
     fn a_task_notification_on_resume_ends_no_turn() {
-        let events = parse_all(include_str!(
-            "../fixtures/claude/2.1.288/resume-task-notification.jsonl"
-        ));
+        let mut parser = Parser::default();
+        // Resumed to send the user's message.
+        parser.sent();
+        let events: Vec<BackendEvent> =
+            include_str!("../fixtures/claude/2.1.288/resume-task-notification.jsonl")
+                .lines()
+                .flat_map(|l| parser.parse(l))
+                .collect();
         let ended: Vec<&BackendEvent> = events
             .iter()
             .filter(|e| matches!(e, BackendEvent::TurnEnded { .. }))
@@ -547,6 +570,30 @@ mod tests {
                 .iter()
                 .any(|e| matches!(e, BackendEvent::Text(t) if t == "Looking at the code."))
         );
+    }
+
+    /// Idle, its turn over, Claude Code wakes by itself when a background
+    /// command it started ends, and answers: that turn ends, so its answer
+    /// reaches whoever asked (FLOW-2). Lines in the shapes of the resume
+    /// recording above; the wake-up itself is from a 2.1.337 session file,
+    /// 2026-12-15 (⚠️ its stream-json output not recorded).
+    #[test]
+    fn a_turn_the_cli_starts_when_a_background_command_ends_ends() {
+        let woke = [
+            r#"{"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"text","text":"All tests pass."}]},"session_id":"s"}"#,
+            r#"{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"All tests pass.","origin":{"kind":"task-notification"},"usage":{"input_tokens":10,"output_tokens":3},"session_id":"s"}"#,
+        ];
+        let mut parser = Parser::default();
+        // Leon's message, answered: the turn ends.
+        parser.sent();
+        let first = parser.parse(r#"{"type":"result","subtype":"success","is_error":false,"usage":{"input_tokens":1,"output_tokens":1}}"#);
+        assert!(matches!(first.last(), Some(BackendEvent::TurnEnded { .. })));
+        let events: Vec<BackendEvent> = woke.iter().flat_map(|l| parser.parse(l)).collect();
+        assert!(matches!(&events[0], BackendEvent::Text(t) if t == "All tests pass."));
+        assert!(matches!(
+            events.last(),
+            Some(BackendEvent::TurnEnded { stopped: false, .. })
+        ));
     }
 
     /// On a subscription Claude Code still says what the API would cost:

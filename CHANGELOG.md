@@ -3,6 +3,11 @@
 Each release, what changed for you: one short line per change, the newest
 release first.
 
+## v1.0.5
+
+- **Agents**: a report an agent writes after its background commands end now reaches the agent that asked.
+- **Scrolling**: scrolling up into a long answer moves by the scroll, instead of jumping to the answer's top.
+
 ## v1.0.4
 
 - **Unread answers**: a conversation already on screen while Leon was behind another app now also opens at your last message.

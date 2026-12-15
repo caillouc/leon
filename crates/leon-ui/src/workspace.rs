@@ -472,6 +472,7 @@ impl Workspace {
         let entry = self.lists.entry(conversation).or_insert_with(|| {
             let state = ListState::new(0, ListAlignment::Bottom, px(400.));
             state.set_follow_mode(FollowMode::Tail);
+            crate::parse_wait::wait_for_parse(&state);
             (state, 0)
         });
         let (state, known) = entry;

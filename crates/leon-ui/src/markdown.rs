@@ -5,7 +5,6 @@
 use std::collections::HashSet;
 
 use gpui::{AnyElement, Context, ElementId, IntoElement, SharedString, div, prelude::*};
-use gpui_component::text::TextView;
 
 use crate::icons::chevron;
 use crate::theme;
@@ -117,13 +116,18 @@ pub(crate) fn markdown(id: impl Into<ElementId>, text: &str) -> AnyElement {
     if let Some(tldr) = crate::tldr::split_tldr(text) {
         return crate::tldr::tldr_view(&id, &tldr);
     }
-    TextView::markdown(id, SharedString::from(text.to_owned()))
-        .selectable(true)
-        .on_link_click(|url, _, _, cx| crate::links::open_link(url, cx))
-        // A small corner (language, copy) instead of the library's label,
-        // which pushes the code down by a whole line.
-        .code_block_actions(|code, _, _| code_corner(code.lang(), code.code()))
-        .into_any_element()
+    crate::parse_wait::Markdown {
+        id,
+        text: SharedString::from(text.to_owned()),
+        view: |view| {
+            view.selectable(true)
+                .on_link_click(|url, _, _, cx| crate::links::open_link(url, cx))
+                // A small corner (language, copy) instead of the library's
+                // label, which pushes the code down by a whole line.
+                .code_block_actions(|code, _, _| code_corner(code.lang(), code.code()))
+        },
+    }
+    .into_any_element()
 }
 
 /// The top-right corner of a code block: its language and a copy button.

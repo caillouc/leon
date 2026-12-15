@@ -57,6 +57,7 @@ mod nav;
 mod notify;
 mod open_at_mine;
 mod panes;
+mod parse_wait;
 mod picker;
 mod pr_page;
 mod pr_thread;
@@ -73,6 +74,8 @@ mod reviewed;
 mod right;
 mod right_folders;
 mod row_menu;
+#[cfg(all(test, feature = "preview"))]
+mod scroll_tests;
 #[cfg(all(test, feature = "preview"))]
 mod selection_tests;
 mod settings_agents;

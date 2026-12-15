@@ -38,13 +38,13 @@ const CODE_LINE: f32 = TEXT * 1.6;
 
 /// A transcript of agent answers, and to its right, when given, a pane of
 /// to-dos as the right pane's Info tab shows them.
-struct View {
+pub(crate) struct View {
     answers: Vec<String>,
-    state: ListState,
+    pub(crate) state: ListState,
     grip: Grip,
     press: Option<Press>,
     todos: Vec<String>,
-    areas: Vec<Area>,
+    pub(crate) areas: Vec<Area>,
     focus: FocusHandle,
 }
 
@@ -104,17 +104,17 @@ impl Render for View {
     }
 }
 
-struct Setup<'a> {
-    answers: &'a [&'a str],
+pub(crate) struct Setup<'a> {
+    pub(crate) answers: &'a [&'a str],
     /// The click slop guard, as the workspace has it.
-    guard: bool,
+    pub(crate) guard: bool,
     /// Bottom-aligned, following its end, as a conversation's list.
-    following: bool,
-    todos: &'a [&'a str],
+    pub(crate) following: bool,
+    pub(crate) todos: &'a [&'a str],
 }
 
 impl Setup<'_> {
-    fn open(self, cx: &mut TestAppContext) -> (Entity<View>, &mut VisualTestContext) {
+    pub(crate) fn open(self, cx: &mut TestAppContext) -> (Entity<View>, &mut VisualTestContext) {
         cx.update(|cx| {
             gpui_component::init(cx);
             crate::theme::install(cx);
@@ -125,6 +125,7 @@ impl Setup<'_> {
                 let state = if self.following {
                     let state = ListState::new(n, ListAlignment::Bottom, px(400.));
                     state.set_follow_mode(gpui::FollowMode::Tail);
+                    crate::parse_wait::wait_for_parse(&state);
                     state
                 } else {
                     ListState::new(n, ListAlignment::Top, px(400.))
@@ -156,7 +157,7 @@ impl Setup<'_> {
     }
 }
 
-fn draw(cx: &mut VisualTestContext) {
+pub(crate) fn draw(cx: &mut VisualTestContext) {
     cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 

@@ -141,7 +141,7 @@ const LIST_PADDING: f32 = 12.;
 pub(crate) fn transcript_list(
     state: &ListState,
     grip: &crate::steady::Grip,
-    item: impl FnMut(usize, &mut Window, &mut App) -> AnyElement + 'static,
+    mut item: impl FnMut(usize, &mut Window, &mut App) -> AnyElement + 'static,
 ) -> AnyElement {
     div()
         .flex_1()
@@ -150,10 +150,13 @@ pub(crate) fn transcript_list(
         .flex_col()
         .relative()
         .child(
-            list(state.clone(), item)
-                .flex_1()
-                .min_h_0()
-                .py(crate::theme::rem(LIST_PADDING)),
+            list(state.clone(), move |ix, window, cx| {
+                crate::parse_wait::start_item(cx);
+                item(ix, window, cx)
+            })
+            .flex_1()
+            .min_h_0()
+            .py(crate::theme::rem(LIST_PADDING)),
         )
         .child(crate::steady::watch(
             state,
