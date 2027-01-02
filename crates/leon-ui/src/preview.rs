@@ -341,7 +341,8 @@ pub(crate) fn open(
         focus: false,
         // Never on screen: macOS pulls a window placed off every screen
         // back to the nearest edge, where the user would see it.
-        show: false,
+        // Windows renders a hidden window as a 1×1 image. Show it off screen.
+        show: cfg!(windows),
         ..WindowOptions::default()
     };
     let mut workspace = None;

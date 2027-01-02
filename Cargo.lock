@@ -3669,6 +3669,7 @@ version = "1.0.12"
 dependencies = [
  "anyhow",
  "dirs 7.0.0",
+ "embed-resource",
  "leon-app-tools",
  "leon-backends",
  "leon-catalog",
@@ -3739,10 +3740,13 @@ dependencies = [
 name = "leon-core"
 version = "1.0.12"
 dependencies = [
+ "getrandom 0.3.4",
  "leon-domain",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "windows-permissions",
 ]
 
 [[package]]
@@ -3795,6 +3799,7 @@ dependencies = [
  "image",
  "leon-core",
  "leon-domain",
+ "percent-encoding",
  "ropey",
  "serde_json",
  "tracing",
@@ -8291,6 +8296,16 @@ checksum = "6e2e40844ac143cdb44aead537bbf727de9b044e107a0f1220392177d15b0f26"
 dependencies = [
  "windows-core 0.62.2",
  "windows-link 0.2.1",
+]
+
+[[package]]
+name = "windows-permissions"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9e2ccdc3c6bf4d4a094e031b63fadd08d8e42abd259940eb8aa5fdc09d4bf9be"
+dependencies = [
+ "bitflags 1.3.2",
+ "winapi",
 ]
 
 [[package]]

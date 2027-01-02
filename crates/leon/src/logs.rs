@@ -1,6 +1,8 @@
 //! Leon's log (SETTINGS-6): warnings and errors to stderr always; with the
 //! debug mode on, Leon's own debug lines (how long its work takes) also go
 //! to `logs/leon.log` in its data folder, switched as the setting changes.
+//! A Windows release has no console to show stderr: its warnings, errors
+//! and panics go to that file too, debug mode or not.
 //! Over `KEEP` bytes at the first line of a run, the file moves to
 //! `leon.log.1` and a new one starts: two files at most.
 
@@ -10,13 +12,17 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use tracing::Level;
-use tracing_subscriber::filter::Targets;
+use tracing_subscriber::filter::{FilterExt, Targets};
 use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::prelude::*;
 use tracing_subscriber::{EnvFilter, Registry, reload};
 
 /// Past this size a run starts a new file.
 const KEEP: u64 = 10 * 1024 * 1024;
+
+/// Whether Leon has a console for stderr: not a Windows release, a GUI
+/// program (`windows_subsystem` in `main.rs`).
+pub(crate) const CONSOLE: bool = !cfg!(all(windows, not(debug_assertions)));
 
 /// Switches the debug log on or off.
 pub(crate) type Switch = reload::Handle<Targets, Registry>;
@@ -39,26 +45,57 @@ pub(crate) fn init(file: Option<PathBuf>) -> Option<Switch> {
         return None;
     };
     let (filter, switch) = reload::Layer::new(targets(false));
-    let debug = tracing_subscriber::fmt::layer()
-        .with_ansi(false)
-        .with_writer(LogFile::new(path))
-        .with_filter(filter);
-    tracing_subscriber::registry()
-        .with(debug)
-        .with(stderr())
-        .init();
+    let file = LogFile::new(path);
+    if CONSOLE {
+        tracing_subscriber::registry()
+            .with(to_file(file).with_filter(filter))
+            .with(stderr())
+            .init();
+    } else {
+        without_console(file, filter, shown()).init();
+        // A crash with no console: its message in the file too.
+        let report = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |panic| {
+            tracing::error!("{panic}");
+            report(panic);
+        }));
+    }
     Some(switch)
 }
 
-/// Info and up to stderr, or as `RUST_LOG` says.
+/// Writes to `file`, without colours.
+fn to_file<S>(file: LogFile) -> impl tracing_subscriber::Layer<S>
+where
+    S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>,
+{
+    tracing_subscriber::fmt::layer()
+        .with_ansi(false)
+        .with_writer(file)
+}
+
+/// One layer to `file`: what `shown` lets through, and the debug log while
+/// it is on; each line once.
+fn without_console(
+    file: LogFile,
+    debug: reload::Layer<Targets, Registry>,
+    shown: EnvFilter,
+) -> impl tracing::Subscriber + Send + Sync + 'static {
+    tracing_subscriber::registry().with(to_file(file).with_filter(debug.or(shown)))
+}
+
+/// Info and up, or as `RUST_LOG` says.
+fn shown() -> EnvFilter {
+    EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"))
+}
+
+/// What [`shown`] lets through, to stderr.
 fn stderr<S>() -> impl tracing_subscriber::Layer<S>
 where
     S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>,
 {
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     tracing_subscriber::fmt::layer()
         .with_writer(std::io::stderr)
-        .with_filter(filter)
+        .with_filter(shown())
 }
 
 /// Turns the debug log on or off.
@@ -153,9 +190,34 @@ impl<'a> MakeWriter<'a> for LogFile {
 
 #[cfg(test)]
 mod tests {
-    use super::{KEEP, LogFile};
+    use super::{KEEP, LogFile, targets, without_console};
     use std::io::Write;
+    use tracing_subscriber::EnvFilter;
     use tracing_subscriber::fmt::MakeWriter;
+    use tracing_subscriber::reload;
+
+    /// With no console, warnings reach the file with the debug mode off;
+    /// debug lines only once it is on, and no line twice.
+    #[test]
+    fn without_a_console_the_file_holds_what_stderr_would() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("leon.log");
+        let (filter, switch) = reload::Layer::new(targets(false));
+        let log = without_console(LogFile::new(path.clone()), filter, EnvFilter::new("info"));
+        tracing::subscriber::with_default(log, || {
+            tracing::warn!(target: "leon", "first warning");
+            tracing::debug!(target: "leon", "hidden");
+            switch.reload(targets(true)).unwrap();
+            tracing::debug!(target: "leon", "timing");
+            tracing::warn!(target: "leon", "second warning");
+        });
+        let text = std::fs::read_to_string(&path).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 3, "{text}");
+        assert!(lines[0].ends_with("first warning"), "{text}");
+        assert!(lines[1].ends_with("timing"), "{text}");
+        assert!(lines[2].ends_with("second warning"), "{text}");
+    }
 
     /// A line goes to the file; a full file moves aside at the next run's
     /// first line.

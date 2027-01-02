@@ -38,6 +38,9 @@ pub(crate) enum Internal {
         main: bool,
         came: crate::folders::Came,
     },
+    /// An agent-supplied Windows path was checked outside the core loop.
+    #[cfg(windows)]
+    FolderChecked(crate::ports::AppToolRequest, Result<(), String>),
     /// My issues and pull requests (GH-2, GH-3), or why they failed.
     Lists(Result<(Vec<Issue>, Vec<PullRequest>), String>),
     /// A GitHub action on an item finished: say so, and read the item again
@@ -400,6 +403,8 @@ impl Core {
                 main,
                 came,
             } => self.working_tree_found((conversation, seq), flow, dir, (root, main), came),
+            #[cfg(windows)]
+            Internal::FolderChecked(request, checked) => self.run_tool(request, checked),
             Internal::Lists(Ok((issues, prs))) => {
                 self.state.github_loading = false;
                 self.lists_read(issues, prs);

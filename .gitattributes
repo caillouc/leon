@@ -1,0 +1,3 @@
+# Recorded output is replayed byte for byte: never given CRLF line endings
+# on a Windows checkout.
+**/fixtures/** -text

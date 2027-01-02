@@ -250,19 +250,25 @@ fn a_file_belongs_to_the_working_tree_holding_it() {
         dir.path(),
         &["worktree", "add", "-q", "wt/fix", "-b", "fix"],
     );
-    let root = dir.path().canonicalize().unwrap();
+    // Compared canonical, both sides: macOS's temp folder is behind a link,
+    // Windows' may be an 8.3 short path (`C:\Users\RUNNER~1\…`) that git
+    // prints in full. Joined before canonicalizing: a `\\?\` path does not
+    // split on `/`.
+    let canonical = |path: &Path| path.canonicalize().unwrap();
+    let root = dir.path();
     let git = GitCli::default();
     let cases = [
         // file, working tree
-        ("src/a.rs", root.clone()),
-        ("src/gone/b.rs", root.clone()),
-        ("wt/fix/src/a.rs", root.join("wt/fix")),
-        ("wt/fix", root.join("wt/fix")),
+        ("src/a.rs", root.to_owned()),
+        ("src/gone/b.rs", root.to_owned()),
+        ("wt/fix/src/a.rs", root.join("wt").join("fix")),
+        ("wt/fix", root.join("wt").join("fix")),
     ];
     for (file, expected) in cases {
         assert_eq!(
-            git.working_tree(&dir.path().join(file)),
-            Some(expected),
+            git.working_tree(&root.join(file))
+                .map(|tree| canonical(&tree)),
+            Some(canonical(&expected)),
             "{file}"
         );
     }

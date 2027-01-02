@@ -7,14 +7,34 @@ How the code is organised. Owned by agents; must follow
 ## Processes
 
 - One app process: UI thread (GPUI, P1), core on tokio (P8), and the app
-  tools' MCP server (P10) listening on a Unix socket in the data folder
-  (`tools.sock`, folder mode 0700). A second Leon finding it in use stops.
+  tools' MCP server (P10) listening at `tools.sock` in the data folder.
+  A second instance stops if the Unix socket is in use. On Windows the
+  app locks `instance.lock` before opening the store so a second instance
+  cannot replace the pipe name. Exiting releases the lock.
+- Leon connects to the tools server and conversation holders through
+  `leon_core::ipc`. Unix uses a socket at each path. On Windows each
+  path holds the name of a local pipe, `\\.\pipe\leon-` followed by 128
+  random bits from `getrandom`. The listener creates the pipe before
+  replacing the file. A client retries a busy pipe for up to two seconds.
+  Windows clients allow identification only. Both listeners drop clients
+  silent for five seconds (`ipc::FIRST_LINE`) because the default pipe
+  permissions allow other accounts to open a read-only connection.
+  A crashed holder can leave its pipe name behind. The name is only a
+  discovery hint. Before writing even a greeting, both Windows clients
+  use `windows-permissions` to read the owner SID from the connected
+  handle (`GetSecurityInfo`) and compare it with Leon's process user SID.
+  A mismatch, missing owner or lookup error closes the connection.
+  This check distinguishes Windows accounts. Other processes running as
+  the same user remain trusted.
 - Each CLI starts `leon mcp` (the app's own binary) as a stdio MCP server; that
   bridge only pipes bytes between its stdio and the socket, after one line
   naming its conversation (`LEON_SESSION`, `LEON_SOCKET` in its environment).
+  When its input ends it closes its side and waits for Leon's last answers;
+  on Windows, with no half-close, it ends at once.
 - One CLI process per conversation, under its **holder** (I24): `leon hold
-  <data>/runs/<conversation> -- <cli> <args…>`, the app's own binary, in its
-  own process group so it outlives the app (`leon-backends`: `holder.rs`
+  <data>/runs/<conversation> -- <cli> <args…>`, the app's own
+  binary, in its own process group (on Windows with no console window
+  either) so it outlives the app (`leon-backends`: `holder.rs`
   runs in the holder, `conn.rs` is the app's side; a deleted conversation's
   holder is stopped and its folder removed, `conn::discard`, and its Claude
   Code session files go, `sessions.rs`, and its images, `images.rs`). The
@@ -24,8 +44,22 @@ How the code is organised. Owned by agents; must follow
   Codex); the message box holds them meanwhile (`leon-ui/src/attach.rs`).
   The holder keeps the
   CLI's stdin open, appends its stdout to `out` and stderr to `err`, takes
-  the app's lines on the Unix socket `sock` (`>line` to stdin, `!stop`),
-  and writes `exit` once the CLI has ended and its output is whole. The app
+  the app's lines at `sock` (`>line` to stdin, `!stop`). On Windows Leon
+  binds the pipe and publishes its name before launching the CLI. A failed
+  bind leaves a diagnostic in `err` and an `exit` mark. Leon greets the
+  holder with `!leon` upon connecting. Stop ends the CLI's
+  process tree with `%SystemRoot%\System32\taskkill.exe /PID <pid> /T /F`
+  because an npm `.cmd` runs `node` under `cmd.exe`. One-off command
+  timeouts and completed or timed-out CLI queries use the same tree
+  termination on Windows. A test with a
+  `.cmd` and a child process verified the stop on 2027-01-01
+  (`conn::tests::stopping_a_cmd_cli_ends_what_it_started`).
+  The holder writes `exit` once the CLI has ended and its
+  output is whole. On Windows a CLI that cannot start leaves why in `err` and `exit`
+  at once (an npm `.cmd` given Claude Code's multi-line
+  instructions: "installed with npm, it can't start conversations…", the
+  same words as the Doctor's warning on that install, both from
+  `process::NPM_CMD`). The app
   reads `out` as it grows (every 30 ms when quiet) and writes through the
   socket. It also keeps two marks there: `busy` while a turn runs (set on a
   message, cleared on its end) and `turn`, the offset in `out` where that
@@ -35,14 +69,39 @@ How the code is organised. Owned by agents; must follow
   reconnects to each live holder, and for a busy one truncates the transcript
   to the message that started the turn and replays `out` from `turn`, marked
   working. A socket path must stay under the Unix limit (104 bytes on
-  macOS): `runs` sits in the data folder for that. Without holders (tests),
+  macOS): `runs` sits in the data folder for that; a Windows pipe name has
+  room (256 characters: `CreateNamedPipe`, Microsoft Learn, read
+  2026-12-04). Without holders (tests),
   the CLI is the app's own child, on pipes. A CLI crash sets that
   conversation to `error`; it never takes the app down.
 - `git` and `gh` spawned per query (P6, P7). GitHub goes through the `gh` CLI,
   not direct HTTPS calls (P7, D6).
 - Every adapter that starts a program gets the user's login-shell `PATH` from
   the binary (`leon_core::ports::SearchPath`), read once on first use: an app
-  started from the Finder inherits a `PATH` without `/opt/homebrew/bin`.
+  started from the Finder inherits a `PATH` without `/opt/homebrew/bin`. On
+  Windows an app gets the user's whole `PATH`: none is read. Programs start
+  through `leon_core::programs`: found on that `PATH` (with `PATHEXT` on
+  Windows, where npm installs a CLI as a `.cmd` next to a shell script:
+  npm 11.16.0, 2026-12-04), with no console window. Windows skips relative
+  search folders, caches successful lookups while the file exists and
+  returns a missing program error before launch if lookup fails.
+- On Windows, agent requests naming a working directory are checked
+  before any filesystem access. Network paths must lie inside a registered
+  project. The same rule filters backend-reported changed files before
+  Git searches for their working trees. A worker checks the requested
+  folder and reports `Internal::FolderChecked`
+  so the core can process other conversations while the check runs.
+- On Windows a release build is a GUI program (`windows_subsystem`): no
+  console opens next to Leon, so what goes to stderr elsewhere goes to the
+  debug log's file, `%APPDATA%\leon\logs\leon.log`, debug mode or not
+  (see Debug log; shown in Doctor), with a panic's message and the error
+  Leon stops on. Only the app writes there; `leon hold` and `leon mcp` log
+  to their stderr, as everywhere else. A debug build keeps its console and
+  stderr.
+- Both Windows builds embed `assets/leon.ico` in `leon.exe` as icon resource
+  1 (`embed-resource` in `crates/leon/build.rs`, `leon.rc`). GPUI loads that resource for the
+  window class and taskbar (`gpui-pre-windows` 0.3.15, `platform.rs` and
+  `window.rs`, checked 2026-12-04).
 
 ## Crates and layers
 
@@ -52,7 +111,7 @@ Ports and adapters: dependencies point inward, to the core and the domain.
 | Ring | Crate | Does | May depend on |
 |---|---|---|---|
 | 1 | `leon-domain` | Pure types and rules: ids, projects, settings; later conversation state, events, status/unread rules, PR badge, fold matching | nothing internal |
-| 2 | `leon-core` | Owns state, publishes snapshots, defines the ports (traits); later starts/resumes conversations and routes events | domain |
+| 2 | `leon-core` | Owns state, publishes snapshots, defines the ports (traits); later starts/resumes conversations and routes events. Also what every adapter shares with Leon's own processes: `ipc` (their local connections) and `programs` (finding and starting a program) | domain |
 | 3 | adapters: `leon-config` (TOML → settings; writes the user's file for Settings: `ConfigFile`), `leon-store` (SQLite: `Storage`), `leon-backends` (Claude Code stream-json; Codex app-server and ACP for Copilot CLI through one JSON-RPC runner: `Backends`), `leon-catalog` (agent files: `Catalog`), `leon-git` (`git` command: `Git`), `leon-github` (`gh` command: `GitHub`), `leon-app-tools` (MCP server for agents: `AppTools`, tool calls sent to the core as `AppToolRequest`s) | Implement one port each against the outside world | domain, core; never another adapter |
 | 3 | `leon-ui` | Views, input → intents. The only crate that uses GPUI | domain, core |
 | 4 | `leon` (bin) | Builds the adapters, starts the core, starts the UI; Leon's own facts for Doctor (`about.rs`) and updating itself (`update.rs`: `Updater`) | any |
@@ -660,7 +719,8 @@ Agents measure against them; they are not features.
 `RUST_LOG` says), and a second layer writing Leon's crates at debug to
 `logs/leon.log` in the data folder behind a reloadable filter, off at
 first; a task follows the snapshots and switches it as `Settings::debug`
-changes (`debug.enabled` in the config file). The timings come from
+changes (`debug.enabled` in the config file). With no console (a Windows
+release) there is one layer, to the file, letting through both. The timings come from
 `leon_core::perf`: the core loop times each step and the publish after it,
 an intent carries when it was sent (`CoreHandle::send`), `blocking` names
 its caller, `ensure_live` times a CLI's start; the UI times applying each

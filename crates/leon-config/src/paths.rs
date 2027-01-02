@@ -44,8 +44,10 @@ mod tests {
 
     #[test]
     fn xdg_config_home_wins() {
-        let path = user_config_path_from(Some("/xdg".into()), Some(PathBuf::from("/home/u")));
-        assert_eq!(path, Some(PathBuf::from("/xdg/leon/config.toml")));
+        // Absolute on every system (`/xdg` is not on Windows).
+        let xdg = std::env::temp_dir().join("xdg");
+        let path = user_config_path_from(Some(xdg.clone().into()), Some(PathBuf::from("/home/u")));
+        assert_eq!(path, Some(xdg.join("leon/config.toml")));
     }
 
     #[test]

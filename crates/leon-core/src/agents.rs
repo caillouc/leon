@@ -2,7 +2,7 @@
 //! MCP server, messages between conversations, answers sent back to the
 //! conversation that asked.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use leon_domain::{ConversationId, Entry, FlowId, Status};
 
@@ -12,12 +12,24 @@ use crate::state::{ConversationState, Sent, State, Waiting};
 
 impl Core {
     pub(crate) fn on_tool(&mut self, request: AppToolRequest) {
+        #[cfg(windows)]
+        if let Some(dir) = crate::folders::named_folder(&request.call) {
+            match crate::folders::allowed_folder(dir, &self.state.projects) {
+                Ok(()) => self.check_folder(dir.to_owned(), request),
+                Err(error) => self.run_tool(request, Err(error)),
+            }
+            return;
+        }
+        self.run_tool(request, Ok(()));
+    }
+
+    pub(crate) fn run_tool(&mut self, request: AppToolRequest, checked: Result<(), String>) {
         let AppToolRequest {
             conversation,
             call,
             reply,
         } = request;
-        let result = self.tool(conversation, call);
+        let result = checked.and_then(|()| self.tool(conversation, call));
         if reply.send(result).is_err() {
             tracing::debug!(
                 conversation = conversation.0,
@@ -69,7 +81,8 @@ impl Core {
                 Ok("Renamed the flow.".to_owned())
             }
             AppToolCall::SetWorkingDirectory { path } => {
-                check_dir(&path)?;
+                #[cfg(not(windows))]
+                crate::folders::check_dir(&path)?;
                 let shown = path.display().to_string();
                 self.find_working_tree(caller, flow, path, crate::folders::Came::Said);
                 Ok(format!("Leon now shows the changes in {shown}."))
@@ -140,7 +153,8 @@ impl Core {
         let given = working_directory.is_some();
         let working_dir = match working_directory {
             Some(path) => {
-                check_dir(&path)?;
+                #[cfg(not(windows))]
+                crate::folders::check_dir(&path)?;
                 path
             }
             None => from.working_dir,
@@ -400,15 +414,4 @@ fn last_answer(s: &ConversationState, failed: bool) -> String {
         (false, true) => format!("It stopped with an error.\n\n{}", parts.join("\n\n")),
         (false, false) => parts.join("\n\n"),
     }
-}
-
-/// An absolute path to an existing folder.
-fn check_dir(path: &Path) -> Result<(), String> {
-    if !path.is_absolute() {
-        return Err(format!("{} is not an absolute path.", path.display()));
-    }
-    if !tokio::task::block_in_place(|| path.is_dir()) {
-        return Err(format!("{} is not a folder.", path.display()));
-    }
-    Ok(())
 }

@@ -23,6 +23,13 @@ pub(crate) fn strings(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
 }
 
+/// Why a CLI installed with npm (a `.cmd`) cannot run Leon's conversations
+/// on Windows: Claude Code's are started with multi-line instructions.
+pub(crate) const NPM_CMD: &str = "installed with npm, it can't start conversations on Windows: \
+                                  Windows can't pass Leon's multi-line instructions to a .cmd";
+/// What to do about [`NPM_CMD`].
+pub(crate) const NPM_CMD_FIX: &str = "Install it with its native installer";
+
 /// Variables a host coding app sets for its own child sessions. Inherited by
 /// a CLI started from Leon, they would make it behave as a child of that app
 /// (e.g. skip the user's login), so they are removed.
@@ -42,23 +49,21 @@ const HOST_SESSION_VARS: &[&str] = &[
     "CLAUDE_EFFORT",
 ];
 
-/// `program` with `args` in `cwd`, as a terminal would start it: `path` as
-/// `PATH` if given, without a host app's session variables.
+/// `program` with `args` in `cwd`, as a terminal would start it: found on
+/// `path` (as `PATH` if given; `PATHEXT` on Windows), without a host app's
+/// session variables.
 pub(crate) fn command(
     path: Option<&OsString>,
     program: &str,
     args: &[String],
     cwd: &Path,
-) -> std::process::Command {
-    let mut cmd = std::process::Command::new(program);
+) -> std::io::Result<std::process::Command> {
+    let mut cmd = leon_core::programs::command(path, program)?;
     cmd.args(args).current_dir(cwd);
     for var in HOST_SESSION_VARS {
         cmd.env_remove(var);
     }
-    if let Some(path) = path {
-        cmd.env("PATH", path);
-    }
-    cmd
+    Ok(cmd)
 }
 
 /// Starts `program` in `cwd` with piped stdio and `env` added (see
@@ -71,13 +76,40 @@ pub(crate) fn spawn(
     env: &[(String, String)],
     cwd: &Path,
 ) -> std::io::Result<Child> {
-    let mut cmd = Command::from(command(path, program, args, cwd));
+    let mut cmd = Command::from(command(path, program, args, cwd)?);
     cmd.envs(env.iter().map(|(k, v)| (k, v)));
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     cmd.spawn()
+}
+
+/// A Windows batch launcher and all the processes it started.
+#[cfg(windows)]
+pub(crate) fn taskkill(pid: u32) -> std::process::Command {
+    use std::path::PathBuf;
+    let system =
+        std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+    let mut taskkill = std::process::Command::new(system.join(r"System32\taskkill.exe"));
+    leon_core::programs::hide_console(&mut taskkill);
+    taskkill
+        .args(["/PID", &pid.to_string(), "/T", "/F"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    taskkill
+}
+
+/// Stop descendants before the caller reaps the launcher.
+#[cfg(windows)]
+pub(crate) fn stop_tree(child: &mut std::process::Child) {
+    if matches!(child.try_wait(), Ok(None)) {
+        match taskkill(child.id()).status() {
+            Ok(status) if status.success() => {}
+            result => tracing::debug!(?result, "ending a CLI's processes"),
+        }
+    }
 }
 
 /// Why a one-off command gave no output.
@@ -111,10 +143,12 @@ pub(crate) fn run(
 ) -> Result<Output, RunError> {
     use std::io::Read;
     let mut child = command(path, program, args, &std::env::temp_dir())
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .and_then(|mut cmd| {
+            cmd.stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+        })
         .map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => RunError::NotFound,
             _ => RunError::Other(e.to_string()),
@@ -148,6 +182,8 @@ pub(crate) fn run(
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
             Ok(None) => {
+                #[cfg(windows)]
+                stop_tree(&mut child);
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(RunError::TimedOut);

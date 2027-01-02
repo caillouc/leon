@@ -51,8 +51,8 @@ pub(crate) fn gh(
     args: &[String],
     dir: Option<&Path>,
 ) -> Result<String, GhError> {
-    let out = command(path, args, dir)
-        .output()
+    let out = leon_core::programs::command(path, "gh")
+        .and_then(|cmd| command(cmd, args, dir).output())
         .map_err(|e| spawn_error(&e, dir))?;
     if out.status.success() {
         return String::from_utf8(out.stdout).map_err(|e| GhError::Failed(e.to_string()));
@@ -65,8 +65,7 @@ pub(crate) fn gh(
 
 /// The `gh` command: no prompt, no colour, no update notice, and the
 /// repository taken from `dir`, never from `GH_REPO`.
-fn command(path: Option<&OsString>, args: &[String], dir: Option<&Path>) -> Command {
-    let mut cmd = Command::new("gh");
+fn command(mut cmd: Command, args: &[String], dir: Option<&Path>) -> Command {
     cmd.args(args)
         .env("GH_PROMPT_DISABLED", "1")
         .env("NO_COLOR", "1")
@@ -75,9 +74,6 @@ fn command(path: Option<&OsString>, args: &[String], dir: Option<&Path>) -> Comm
         .stdin(Stdio::null());
     if let Some(dir) = dir {
         cmd.current_dir(dir);
-    }
-    if let Some(path) = path {
-        cmd.env("PATH", path);
     }
     cmd
 }
@@ -180,14 +176,16 @@ mod tests {
 
     #[test]
     fn command_never_prompts_nor_uses_gh_repo() {
-        let path = std::ffi::OsString::from("/login/bin");
-        let cmd = command(Some(&path), &["api".into()], Some(Path::new("/x")));
+        let cmd = command(
+            std::process::Command::new("gh"),
+            &["api".into()],
+            Some(Path::new("/x")),
+        );
         let envs: Vec<_> = cmd.get_envs().collect();
         for var in ["GH_PROMPT_DISABLED", "NO_COLOR", "GH_NO_UPDATE_NOTIFIER"] {
             assert!(envs.contains(&(OsStr::new(var), Some(OsStr::new("1")))));
         }
         assert!(envs.contains(&(OsStr::new("GH_REPO"), None)));
-        assert!(envs.contains(&(OsStr::new("PATH"), Some(OsStr::new("/login/bin")))));
         assert_eq!(cmd.get_program(), "gh");
         assert_eq!(cmd.get_current_dir(), Some(Path::new("/x")));
     }

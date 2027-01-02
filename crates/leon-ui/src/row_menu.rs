@@ -214,16 +214,21 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let answer = window.prompt(
-            PromptLevel::Warning,
-            question,
-            Some(detail),
-            &[yes, "Cancel"],
-            cx,
+        // Windows gives the first button keyboard focus. Default to Cancel.
+        #[cfg(windows)]
+        let (buttons, confirm) = (
+            [
+                gpui::PromptButton::cancel("Cancel"),
+                gpui::PromptButton::new(yes),
+            ],
+            1,
         );
+        #[cfg(not(windows))]
+        let (buttons, confirm) = ([yes, "Cancel"], 0);
+        let answer = window.prompt(PromptLevel::Warning, question, Some(detail), &buttons, cx);
         let core = self.core.clone();
         cx.spawn(async move |_, _| {
-            if answer.await == Ok(0) {
+            if answer.await == Ok(confirm) {
                 core.send(intent);
             }
         })

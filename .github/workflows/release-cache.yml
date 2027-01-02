@@ -3,8 +3,8 @@ name: Release cache
 # Builds Leon as a release does, on main, and keeps its built dependencies so
 # a version tag finds them (release.yml): it then compiles only Leon's own
 # crates. Skipped when main already has them for this Cargo.lock and these
-# Cargo.toml files. Linux only: macOS machines are scarce on GitHub, and the
-# release's macOS build compiles its dependencies itself (from an older
+# Cargo.toml files. Linux and Windows only: macOS machines are scarce on
+# GitHub, and the release's macOS build compiles its dependencies itself (from an older
 # cache when one is left).
 on:
   push:
@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

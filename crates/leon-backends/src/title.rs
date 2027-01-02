@@ -19,10 +19,16 @@ const MESSAGE_MAX: usize = 2_000;
 
 fn prompt(message: &str) -> String {
     let message: String = message.chars().take(MESSAGE_MAX).collect();
-    format!(
+    let prompt = format!(
         "Write a title of 3 to 6 words for a coding conversation that starts with the message \
          below. Reply with the title only, without quotes.\n\nMessage:\n{message}"
-    )
+    );
+    // Windows cannot pass line breaks to an npm `.cmd`.
+    if cfg!(windows) {
+        prompt.split_whitespace().collect::<Vec<_>>().join(" ")
+    } else {
+        prompt
+    }
 }
 
 /// The command for `backend`, both run on 2026-11-17: Claude Code 2.1.288
@@ -135,7 +141,15 @@ mod tests {
         let (program, list) = args(BackendKind::Codex, "fix it").unwrap();
         assert_eq!(program, "codex");
         assert_eq!(list[0], "exec");
+        #[cfg(not(windows))]
         assert!(list.last().unwrap().ends_with("Message:\nfix it"));
+        #[cfg(windows)]
+        {
+            let (_, list) = args(BackendKind::Codex, "fix it\r\nnow").unwrap();
+            let prompt = list.last().unwrap();
+            assert!(prompt.ends_with("Message: fix it now"));
+            assert!(!prompt.contains(['\r', '\n']));
+        }
         assert_eq!(
             args(BackendKind::ClaudeCode, "x").unwrap().1[..3],
             ["-p", "--model", "haiku"]

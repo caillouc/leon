@@ -31,16 +31,12 @@ impl Core {
             return;
         };
         let flow = s.conversation.flow;
-        let mut dirs: Vec<PathBuf> = paths
-            .iter()
-            .filter_map(|p| {
-                normalize(&s.conversation.working_dir.join(p))
-                    .parent()
-                    .map(Path::to_path_buf)
-            })
-            .collect();
-        dirs.sort();
-        dirs.dedup();
+        let dirs = changed_dirs(
+            &s.conversation.working_dir,
+            paths,
+            #[cfg(windows)]
+            &self.state.projects,
+        );
         for dir in dirs {
             match self.working_trees.get(&dir).cloned() {
                 Some(root) => {
@@ -145,6 +141,22 @@ impl Core {
     }
 }
 
+fn changed_dirs(
+    cwd: &Path,
+    paths: &[PathBuf],
+    #[cfg(windows)] projects: &[leon_domain::Project],
+) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = paths
+        .iter()
+        .filter_map(|p| normalize(&cwd.join(p)).parent().map(Path::to_path_buf))
+        .collect();
+    dirs.sort();
+    dirs.dedup();
+    #[cfg(windows)]
+    dirs.retain(|dir| allowed_folder(dir, projects).is_ok());
+    dirs
+}
+
 /// `path` with its `.` and `..` parts resolved without reading the disk: a
 /// CLI may give `../other-repo/file`.
 fn normalize(path: &Path) -> PathBuf {
@@ -160,3 +172,133 @@ fn normalize(path: &Path) -> PathBuf {
     }
     out
 }
+
+/// Validates a folder named by an agent. The caller runs this off the UI thread.
+pub(crate) fn check_dir(path: &Path) -> Result<(), String> {
+    if !path.is_absolute() {
+        return Err(format!("{} is not an absolute path.", path.display()));
+    }
+    #[cfg(windows)]
+    let exists = path.is_dir(); // Already running on a worker.
+    #[cfg(not(windows))]
+    let exists = tokio::task::block_in_place(|| path.is_dir());
+    if !exists {
+        return Err(format!("{} is not a folder.", path.display()));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+mod windows {
+    use super::{Core, Internal, normalize};
+    use crate::ports::{AppToolCall, AppToolRequest};
+    use leon_domain::Project;
+    use std::path::{Component, Path, PathBuf, Prefix};
+
+    impl Core {
+        /// Checks that folder `dir` of a tool call exists in the background, then
+        /// runs the call: a network folder can keep the disk read waiting for
+        /// the network's timeout.
+        pub(crate) fn check_folder(&self, dir: PathBuf, request: AppToolRequest) {
+            let tx = self.internal_tx.clone();
+            crate::jobs::spawn(move || {
+                let checked = super::check_dir(&dir);
+                let _ = tx.send(Internal::FolderChecked(request, checked));
+            });
+        }
+    }
+
+    /// The folder a tool call names: where it works, or where it starts an
+    /// agent.
+    pub(crate) fn named_folder(call: &AppToolCall) -> Option<&Path> {
+        match call {
+            AppToolCall::SetWorkingDirectory { path }
+            | AppToolCall::StartAgent {
+                working_directory: Some(path),
+                ..
+            } => Some(path),
+            _ => None,
+        }
+    }
+
+    /// Opening a Windows network folder (`\\host\share`) uses the user's
+    /// credentials. Allow one only inside a project, as with WSL.
+    /// Windows resolves `..` without the disk, as `normalize` does.
+    pub(crate) fn allowed_folder(dir: &Path, projects: &[Project]) -> Result<(), String> {
+        let network = matches!(
+            dir.components().next(),
+            Some(Component::Prefix(p)) if !matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+        );
+        if network {
+            let dir = normalize(dir);
+            if !projects.iter().any(|p| dir.starts_with(&p.path)) {
+                return Err(format!(
+                    "{} is a network folder outside the user's projects: Leon does not open it.",
+                    dir.display()
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use std::path::{Path, PathBuf};
+
+        use leon_domain::{Project, ProjectId};
+
+        use super::allowed_folder;
+
+        #[test]
+        fn a_relative_folder_is_refused() {
+            let refused = super::super::check_dir(Path::new("repo")).unwrap_err();
+            assert!(refused.contains("not an absolute path"), "{refused}");
+        }
+
+        /// A network folder opens a connection with the user's credentials:
+        /// only one inside a project (WSL's) is read.
+        #[test]
+        fn a_network_folder_is_read_only_inside_a_project() {
+            let projects = [Project {
+                id: ProjectId(1),
+                name: "repo".into(),
+                path: PathBuf::from(r"\\wsl.localhost\Ubuntu\home\me\repo"),
+                collapsed: false,
+            }];
+            let changed = super::super::changed_dirs(
+                Path::new(r"C:\src"),
+                &[
+                    "local.txt".into(),
+                    r"\\wsl.localhost\Ubuntu\home\me\repo\web\doc.txt".into(),
+                    r"\\wsl.localhost\Ubuntu\home\me\repo\..\other\doc.txt".into(),
+                    r"\\host\share\doc.txt".into(),
+                    r"\\?\UNC\host\share\doc.txt".into(),
+                ],
+                &projects,
+            );
+            assert!(changed.contains(&PathBuf::from(r"C:\src")));
+            assert!(changed.contains(&projects[0].path.join("web")));
+            assert_eq!(changed.len(), 2, "{changed:?}");
+            for (dir, allowed) in [
+                (r"C:\src\repo", true),
+                (r"\\?\C:\src\repo", true),
+                (r"\\wsl.localhost\Ubuntu\home\me\repo", true),
+                (r"\\wsl.localhost\Ubuntu\home\me\repo\web", true),
+                (r"\\wsl.localhost\Ubuntu\home\me\repo\..\other", false),
+                (r"\\wsl.localhost\Ubuntu\home\me\other", false),
+                (r"\\203.0.113.9\share\repo", false),
+                (r"\\?\UNC\203.0.113.9\share\repo", false),
+                (r"\\.\UNC\203.0.113.9\share\repo", false),
+            ] {
+                assert_eq!(
+                    allowed_folder(Path::new(dir), &projects).is_ok(),
+                    allowed,
+                    "{dir}"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+pub(crate) use windows::{allowed_folder, named_folder};

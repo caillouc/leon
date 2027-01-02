@@ -26,10 +26,12 @@ pub(crate) fn ask<T>(
 ) -> Option<T> {
     let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
     let mut child = crate::process::command(path, program, &args, &std::env::temp_dir())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
+        .and_then(|mut cmd| {
+            cmd.stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+        })
         .map_err(|error| tracing::debug!(%error, program, "asking a CLI"))
         .ok()?;
     let mut input = child.stdin.take()?;
@@ -59,6 +61,8 @@ pub(crate) fn ask<T>(
     if answer.is_none() {
         tracing::debug!(program, "a CLI did not answer");
     }
+    #[cfg(windows)]
+    crate::process::stop_tree(&mut child);
     if let Err(error) = child.kill() {
         tracing::debug!(%error, program, "stopping a CLI");
     }

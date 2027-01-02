@@ -100,7 +100,7 @@ maintainer first.
 
 ## Typography
 
-- The system font; **mono** (`theme::MONO`: Menlo, DejaVu Sans Mono) for
+- The system font; **mono** (`theme::MONO`: Menlo, DejaVu Sans Mono, Consolas on Windows) for
   code, diffs, paths, branches, references (`api#12`) and model ids.
 - Sizes, by role:
 
@@ -284,7 +284,8 @@ Use these; do not restyle them in place.
   worktree (the right pane's repository line, an agent box's place) is a
   `folder` too; the branch icon is only for branches (a PR's "branch →
   base"). Leon's own logo, its app icon (`assets/leon.svg`) without the tile
-  (`assets/leon-logo.png`), only on start pages.
+  (`assets/leon-logo.png`), only on start pages. On Windows the executable and
+  taskbar use the app icon in `assets/leon.ico`.
 
 ## Motion
 

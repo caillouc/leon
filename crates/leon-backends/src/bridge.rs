@@ -77,7 +77,11 @@ pub(crate) fn prepare(root: &Path, backend: BackendKind, skills: &[SkillFile]) -
 
 /// A name that stays one folder inside the bridge.
 fn safe_name(name: &str) -> bool {
-    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\'])
+    !name.is_empty()
+        && (!cfg!(windows) || !name.contains(':'))
+        && name != "."
+        && name != ".."
+        && !name.contains(['/', '\\'])
 }
 
 /// Copies `from` into `to`, file by file, following links.
@@ -122,6 +126,13 @@ mod tests {
 
     use super::prepare;
 
+    #[cfg(windows)]
+    #[test]
+    fn skill_names_cannot_select_a_drive() {
+        assert!(!super::safe_name("C:"));
+    }
+
+    /// Every file under `dir`, `/`-separated on every system.
     fn files(dir: &Path) -> Vec<String> {
         let mut found = Vec::new();
         for entry in walk(dir) {
@@ -130,7 +141,7 @@ mod tests {
                     .strip_prefix(dir)
                     .unwrap()
                     .to_string_lossy()
-                    .into_owned(),
+                    .replace('\\', "/"),
             );
         }
         found.sort();

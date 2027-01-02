@@ -40,16 +40,22 @@ Every feature in detail: [spec/features.md](spec/features.md).
 
 Download the latest release from
 [GitHub Releases](https://github.com/caillouc/leon/releases): a `.dmg` for
-macOS (Apple Silicon) or the Linux binary.
+macOS (Apple Silicon), the Linux binary or the Windows one (`leon.exe` in a
+zip, not signed).
 
 Leon also needs `git`, the GitHub CLI `gh` (logged in), and at least one of
 the coding CLIs, installed and logged in: `claude`, `codex` or `copilot`.
+On Windows, use the native Claude Code installer. The npm `.cmd` launcher
+cannot accept Leon’s multi-line instructions.
 The Doctor (bottom left in the app) checks all of this and says what to fix.
 
 ## Build from source
 
 You need [rustup](https://rustup.rs); the toolchain version is pinned in
 `rust-toolchain.toml` and installed on first build.
+
+On Windows x64, `cargo build -p leon --release --locked` produces
+`target\release\leon.exe`. The holder tests use `cat` from Git Bash.
 
 As a Mac app (Leon.app with its icon, in /Applications):
 
@@ -88,8 +94,9 @@ Linux also needs the windowing and font libraries listed in
 
 Pushing a version tag publishes a GitHub release
 (`.github/workflows/release.yml`): a `.dmg` for macOS (Apple Silicon), signed
-with a Developer ID and notarized by Apple, and the Linux binary, built side
-by side and published together. Each push to `main` keeps their built
+with a Developer ID and notarized by Apple, the Linux binary and the Windows
+one (`leon.exe` in a zip, not signed), built side by side and published
+together. Each push to `main` keeps their built
 dependencies (`.github/workflows/release-cache.yml`), so a release compiles
 only Leon's own crates.
 
@@ -165,8 +172,9 @@ Runs formatting, clippy (warnings are errors), tests, the crate layer check and
   `~/.agents/`, `~/.claude/`, and the project's `.agents/`, `.claude/`,
   `.github/`.
 - App data: `~/Library/Application Support/leon/` on macOS,
-  `~/.local/share/leon/` on Linux: the flows (`state.db`) and the
-  socket agents use to reach Leon's tools (`tools.sock`).
+  `~/.local/share/leon/` on Linux, `%APPDATA%\leon\` on Windows: the flows
+  (`state.db`) and the socket agents use to reach Leon's tools (`tools.sock`;
+  on Windows a file naming its named pipe).
 
 ## Licence
 
