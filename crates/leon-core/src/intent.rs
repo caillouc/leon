@@ -111,6 +111,11 @@ pub enum Intent {
         /// Chosen option or free text.
         answer: String,
     },
+    /// Send the answers given on the answer sheet as one message; the
+    /// questions answered leave it (CONV-25).
+    AnswerQuestions(ConversationId, Vec<leon_domain::QuestionAnswer>),
+    /// Skip the questions shown, leaving any replacement sheet alone (CONV-25).
+    SkipQuestions(ConversationId, Vec<leon_domain::AskedQuestion>),
     /// Change backend, model, effort or permission (CONV-5).
     ChangeSettings {
         /// Conversation to change.

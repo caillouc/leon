@@ -80,6 +80,7 @@ fn conversation(id: i64, who: Who) -> ConversationView {
         name: who.name.into(),
         folder: None,
         waiting_for: Vec::new(),
+        asked: std::sync::Arc::default(),
         queued: Vec::new(),
     }
 }

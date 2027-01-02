@@ -1,7 +1,7 @@
-//! The loader for what an agent is working on (NAV-5): a square that drops,
+//! Conversation status marks (NAV-5). The working loader is a square that drops,
 //! squashes and turns a quarter turn over its shadow, every 0.5 s — after
 //! alexruix's loader on Uiverse.io. GPUI draws the window each frame while
-//! one shows, so only working agents get it.
+//! one shows, so only working agents get the looping animation.
 
 use std::time::Duration;
 
@@ -41,6 +41,10 @@ pub(crate) fn spinner(id: impl Into<ElementId>, color: Rgba, size: f32) -> AnyEl
 pub(crate) fn status_mark(id: impl Into<ElementId>, status: Status) -> AnyElement {
     let mark = match status {
         Status::Running => spinner(id, theme::accent(), 12.),
+        Status::NeedsInput => div()
+            .id(id)
+            .child(asking(theme::rem(11.)))
+            .into_any_element(),
         other => status_dot(other).into_any_element(),
     };
     div()
@@ -51,6 +55,62 @@ pub(crate) fn status_mark(id: impl Into<ElementId>, status: Status) -> AnyElemen
         .justify_center()
         .child(mark)
         .into_any_element()
+}
+
+/// One greeting per appearance (FLOW-3, FLOW-4). GPUI jumps to the resting
+/// pose with reduced motion and stops requesting frames.
+pub(crate) fn asking(side: impl Into<gpui::Length> + Copy) -> AnyElement {
+    div()
+        .flex_none()
+        .size(side)
+        .with_animation(
+            "asking",
+            Animation::new(Duration::from_millis(800)).with_max_fps(30.),
+            |mark, t| {
+                mark.child(
+                    canvas(
+                        |_, _, _| (),
+                        move |bounds, (), window, _| {
+                            let side = f32::from(bounds.size.width);
+                            let at = (f32::from(bounds.left()), f32::from(bounds.top()));
+                            crate::game::leon(at, side, greeting(t, side), theme::warn(), window);
+                        },
+                    )
+                    .size_full(),
+                )
+            },
+        )
+        .into_any_element()
+}
+
+/// Crouch, hop, land softly, then look up at the question mark.
+fn greeting(t: f32, side: f32) -> crate::game::Shape {
+    let squash = between(
+        &[
+            (0., 0.),
+            (0.12, 0.18),
+            (0.22, 0.),
+            (0.48, 0.),
+            (0.56, 0.18),
+            (0.68, 0.),
+        ],
+        t,
+    );
+    let flight = ((t - 0.16) / 0.36).clamp(0., 1.);
+    let hop = 4. * flight * (1. - flight);
+    let mut shape = crate::game::Shape {
+        sx: 1. + squash,
+        sy: (1. + squash).recip(),
+        turn: between(
+            &[(0., 0.), (0.34, -12.), (0.53, 0.), (0.8, 12.), (1., 8.)],
+            t,
+        ),
+        look: (0.08 * side, -0.05 * side),
+        open: between(&[(0., 1.), (0.48, 1.), (0.55, 0.12), (0.62, 1.)], t),
+        ..Default::default()
+    };
+    shape.lift = shape.reach_below() + 0.4 * hop;
+    shape
 }
 
 /// The square at one moment of its jump, in square sides.
@@ -181,6 +241,17 @@ mod tests {
             && near(a.squash, b.squash)
             && near(a.corner, b.corner)
             && near(a.shadow, b.shadow)
+    }
+
+    #[test]
+    fn a_question_gets_one_hop_then_an_open_eyed_look_up() {
+        let at = |t| super::greeting(t, 16.);
+        assert!(at(0.12).sy < 1.);
+        assert!(at(0.34).lift > 0.39);
+        assert!(at(0.55).open < 0.2);
+        let rest = at(1.);
+        assert!((rest.lift - rest.reach_below()).abs() < f32::EPSILON);
+        assert!(rest.look.1 < 0. && rest.open > 0.99);
     }
 
     #[test]

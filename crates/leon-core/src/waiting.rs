@@ -7,7 +7,7 @@ use std::sync::Arc;
 use leon_domain::ConversationId;
 
 use crate::app::{Core, blocking};
-use crate::ports::{Image, WaitingFor};
+use crate::ports::{Image, PortError, WaitingFor};
 
 impl Core {
     /// The user wrote to conversation `id` while it answers: the message
@@ -20,7 +20,7 @@ impl Core {
         at: Option<usize>,
         text: &str,
         images: &[Image],
-    ) {
+    ) -> Result<(), PortError> {
         let backends = Arc::clone(&self.ports.backends);
         let images: Vec<Image> = images
             .iter()
@@ -31,11 +31,11 @@ impl Core {
             })
             .collect();
         let Some(s) = self.state.conversations.get_mut(&id) else {
-            return;
+            return Err(PortError::new("queueing a message", "conversation removed"));
         };
         let at = at.map_or(s.queued.len(), |at| at.min(s.queued.len()));
         s.queued.insert(at, (text.trim().to_owned(), images));
-        self.save_waiting(id);
+        self.try_save_waiting(id)
     }
 
     /// Sends conversation `id` what waits for it: the user's queued
@@ -64,8 +64,12 @@ impl Core {
 
     /// Saves what waits for conversation `id` now.
     pub(crate) fn save_waiting(&self, id: ConversationId) {
+        Self::report(self.try_save_waiting(id));
+    }
+
+    fn try_save_waiting(&self, id: ConversationId) -> Result<(), PortError> {
         let Some(s) = self.state.conversations.get(&id) else {
-            return;
+            return Ok(());
         };
         let waiting = WaitingFor {
             queued: s
@@ -82,7 +86,7 @@ impl Core {
             inbox: s.inbox.iter().cloned().collect(),
         };
         let storage = Arc::clone(&self.ports.storage);
-        Self::report(blocking(|| storage.save_waiting(id, &waiting)));
+        blocking(|| storage.save_waiting(id, &waiting))
     }
 
     /// At startup: each conversation gets back what waited for it.

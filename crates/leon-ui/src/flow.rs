@@ -417,6 +417,22 @@ impl Workspace {
     ) -> AnyElement {
         let at = view.to_screen(Pt { x: r.x, y: r.y });
         let s = view.scale;
+        let grab =
+            move |this: &mut Self, e: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>| {
+                cx.stop_propagation();
+                let start = this
+                    .flow
+                    .sims
+                    .get(&id)
+                    .and_then(|sim| sim.positions().get(&node).copied())
+                    .unwrap_or(Pt { x: r.x, y: r.y });
+                this.flow.drag = Some(Drag::Box {
+                    node,
+                    from: pt(e.position),
+                    start,
+                    moved: false,
+                });
+            };
         let shell = div()
             .id(SharedString::from(format!("flow-node-{node:?}")))
             .absolute()
@@ -424,7 +440,6 @@ impl Workspace {
             .top(px(at.y))
             .w(px(r.w * s))
             .h(px(r.h * s))
-            .overflow_hidden()
             .when(dim, |d| d.opacity(flow_model::DIM))
             .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                 let now = if *over {
@@ -437,24 +452,7 @@ impl Workspace {
                     cx.notify();
                 }
             }))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
-                    cx.stop_propagation();
-                    let start = this
-                        .flow
-                        .sims
-                        .get(&id)
-                        .and_then(|sim| sim.positions().get(&node).copied())
-                        .unwrap_or(Pt { x: r.x, y: r.y });
-                    this.flow.drag = Some(Drag::Box {
-                        node,
-                        from: pt(e.position),
-                        start,
-                        moved: false,
-                    });
-                }),
-            );
+            .on_mouse_down(MouseButton::Left, cx.listener(grab));
         let Node::Conversation(sid) = node else {
             let first = conversations
                 .first()
@@ -469,6 +467,7 @@ impl Workspace {
                 })
                 .unwrap_or_default();
             return shell
+                .overflow_hidden()
                 .rounded_full()
                 .border_2()
                 .border_color(theme::ok())
@@ -545,6 +544,15 @@ impl Workspace {
                         cx.notify();
                     }),
                 )
+            })
+            .when(attention == leon_domain::Attention::NeedsYou, |d| {
+                // The greeting shares the box’s click and drag behaviour.
+                d.child(
+                    crate::flow_card::asking(s).on_mouse_down(MouseButton::Left, cx.listener(grab)),
+                )
+            })
+            .when(attention != leon_domain::Attention::NeedsYou, |d| {
+                d.overflow_hidden()
             })
             .rounded(px(10. * s))
             .line_height(gpui::relative(1.25))

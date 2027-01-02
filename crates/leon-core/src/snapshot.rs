@@ -107,9 +107,19 @@ pub struct Snapshot {
 }
 
 impl ConversationView {
-    /// Its status as shown: [`Subagents::shown`].
+    /// Its status as shown: [`Subagents::shown`], needing the user while
+    /// its agent's questions wait (CONV-25).
     pub fn shown_status(&self) -> Status {
-        self.subagents.shown(self.status)
+        shown_status(self.status, &self.subagents, self.asked.len())
+    }
+}
+
+/// A conversation's status as shown, from its own, its subagents' and how
+/// many of its agent's questions wait.
+pub(crate) fn shown_status(status: Status, subagents: &Subagents, asked: usize) -> Status {
+    match subagents.shown(status) {
+        Status::Idle if asked > 0 => Status::NeedsInput,
+        shown => shown,
     }
 }
 
@@ -240,6 +250,9 @@ pub struct ConversationView {
     /// The user's messages waiting for the answer to end, each with its
     /// images (CONV-19).
     pub queued: Vec<(String, Vec<crate::ports::Image>)>,
+    /// The questions its agent asked the user, waiting for answers
+    /// (CONV-25).
+    pub asked: Arc<[leon_domain::AskedQuestion]>,
 }
 
 /// A question from the CLI, shown as a card (CONV-9).

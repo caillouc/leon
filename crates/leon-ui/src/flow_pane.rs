@@ -99,19 +99,24 @@ impl Workspace {
             if let Some(s) = self.snapshot.conversations.get(&sid) {
                 let selected = current == Some(sid);
                 let name = format!("tab-{}", sid.0);
+                let status = s.shown_status();
                 // Its name alone: the CLI shows in its message box.
                 let tab = Self::tab_button(
                     &name,
                     s.name.clone().into(),
                     Some(status_mark(
                         SharedString::from(format!("spin-tab-{}", sid.0)),
-                        s.shown_status(),
+                        status,
                     )),
                     selected,
                     id,
                     Tab::Conversation(sid),
                     cx,
                 );
+                let tab = tab.when(status == Status::NeedsInput, |d| {
+                    d.text_color(theme::warn())
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                });
                 tabs = tabs.child(tab.child(close_tab(id, sid, name.into(), selected, cx)));
             }
         }

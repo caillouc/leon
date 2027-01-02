@@ -126,6 +126,24 @@ fn selectors_match_by_id_or_name() {
 }
 
 #[test]
+fn without_leon_copilot_keeps_its_question_tool() {
+    let mut s = spec(None);
+    let mut other = server("docs", "/bin/docs");
+    other.trusted = true;
+    let mut untrusted = server("leon", "/bin/other");
+    untrusted.trusted = false;
+    for servers in [vec![], vec![untrusted], vec![other]] {
+        s.mcp_servers = servers;
+        assert!(
+            !copilot(&s, None)
+                .args
+                .iter()
+                .any(|a| a == "--excluded-tools=ask_user")
+        );
+    }
+}
+
+#[test]
 fn mcp_servers_go_in_copilots_extra_config_not_the_session_request() {
     let mut s = spec(None);
     s.mcp_servers = vec![server("leon", "/bin/leon")];
@@ -289,6 +307,7 @@ fn copilot_flags() {
             "--effort=low".to_owned(),
             "--allow-all-tools".to_owned(),
             "--allow-tool=leon".to_owned(),
+            "--excluded-tools=ask_user".to_owned(),
             format!("--additional-mcp-config={extra}"),
         ]
     );

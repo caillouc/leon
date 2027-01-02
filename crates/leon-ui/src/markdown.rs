@@ -111,14 +111,18 @@ impl gpui::Global for Core {}
 /// Markdown, selectable, its code blocks with a small corner, its GitHub
 /// links opening Leon's view.
 pub(crate) fn markdown(id: impl Into<ElementId>, text: &str) -> AnyElement {
-    let id = id.into();
+    markdown_shared(id.into(), SharedString::from(text.to_owned()))
+}
+
+/// The same source can back both a rendered item and its Answer action.
+pub(crate) fn markdown_shared(id: ElementId, text: SharedString) -> AnyElement {
     // Its TLDR in the accent (CONV-21).
-    if let Some(tldr) = crate::tldr::split_tldr(text) {
+    if let Some(tldr) = crate::tldr::split_tldr(&text) {
         return crate::tldr::tldr_view(&id, &tldr);
     }
     crate::parse_wait::Markdown {
         id,
-        text: SharedString::from(text.to_owned()),
+        text,
         view: |view| {
             view.selectable(true)
                 .on_link_click(|url, _, _, cx| crate::links::open_link(url, cx))
@@ -270,7 +274,7 @@ pub(crate) fn fence(line: &str) -> Option<&str> {
 
 /// Whether `line` closes a block opened by `start`: the same character, at
 /// least as many, and nothing after.
-fn closes(start: &str, line: &str) -> bool {
+pub(crate) fn closes(start: &str, line: &str) -> bool {
     fence(line)
         .is_some_and(|f| f.starts_with(start) && line.trim_start()[f.len()..].trim().is_empty())
 }

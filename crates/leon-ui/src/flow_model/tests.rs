@@ -1,50 +1,14 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use leon_core::{ConversationView, Question, TranscriptView};
-use leon_domain::{
-    BackendKind, Conversation, ConversationId, ConversationSettings, Entry, FlowId, Status,
-    TimedEntry,
-};
+use leon_domain::{ConversationId, Entry, TimedEntry};
 
 use super::{EdgeKind, FlowModel, Node, Pt, Rect, Step, View, bends, build};
+use crate::test_data::conversation;
 
 mod handoffs;
 mod weight;
-
-fn conversation(id: i64, started_by: Option<i64>) -> ConversationView {
-    ConversationView {
-        conversation: Conversation {
-            id: ConversationId(id),
-            flow: FlowId(1),
-            started_by: started_by.map(ConversationId),
-            continues: None,
-            settings: ConversationSettings {
-                backend: BackendKind::Codex,
-                agent: None,
-                model: None,
-                effort: None,
-                permission: "auto".into(),
-            },
-            working_dir: PathBuf::from("/code"),
-            cli_session: None,
-            unread: false,
-            folder: None,
-            tab_closed: false,
-            failed: false,
-        },
-        status: Status::Idle,
-        subagents: leon_core::Subagents::default(),
-        plan: Vec::new(),
-        question: None,
-        suggestions: Vec::new(),
-        waiting_for: Vec::new(),
-        name: format!("conversation {id}"),
-        folder: None,
-        queued: Vec::new(),
-    }
-}
 
 fn transcript(entries: Vec<Entry>) -> Arc<TranscriptView> {
     Arc::new(TranscriptView {
@@ -66,6 +30,86 @@ fn texts(model: &super::FlowModel, from: Node, to: Node, kind: EdgeKind) -> Vec<
         .map_or_default(|e| e.items.iter().map(|i| i.text.clone()).collect())
 }
 
+fn questions(n: u32) -> Arc<[leon_domain::AskedQuestion]> {
+    (1..=n)
+        .map(|number| leon_domain::AskedQuestion {
+            number,
+            title: format!("Question {number}?"),
+            context: None,
+            choices: Vec::new(),
+        })
+        .collect()
+}
+
+/// The final pill retains the count after the status colour is applied.
+#[test]
+fn a_box_says_how_many_questions_wait() {
+    let cases = [
+        (0, "Done"),
+        (1, "1 question for you"),
+        (6, "6 questions for you"),
+    ];
+    for (n, text) in cases {
+        let mut s = conversation(1, None);
+        s.asked = questions(n);
+        let attention = leon_domain::Attention::of(s.shown_status(), false);
+        let status = crate::flow_card::status(attention, super::status_text(&s, &[]));
+        assert_eq!(status.0, text, "{n} asked");
+    }
+}
+
+#[test]
+fn the_question_arrow_tracks_only_the_remaining_questions_of_its_agent() {
+    let mut asking = conversation(2, Some(1));
+    let other = conversation(1, None);
+    let me = Node::Conversation(ConversationId(2));
+    let questions = questions(3);
+    for (first, label) in [(0, "3 questions"), (2, "question"), (3, "")] {
+        asking.asked = questions[first..].into();
+        let model = build(&[&other, &asking], &HashMap::new());
+        let expected: Vec<_> = questions[first..].iter().map(|q| q.title.clone()).collect();
+        assert_eq!(texts(&model, me, Node::You, EdgeKind::Question), expected);
+        let arrows: Vec<_> = model
+            .edges
+            .iter()
+            .filter(|e| e.kind == EdgeKind::Question)
+            .collect();
+        assert_eq!(arrows.len(), usize::from(!expected.is_empty()));
+        assert_eq!(super::count(&arrows), expected.len());
+        assert_eq!(super::label(&arrows), label);
+    }
+}
+
+fn native_question() -> Question {
+    Question {
+        id: "q".into(),
+        title: "Run cargo test?".into(),
+        detail: String::new(),
+        options: vec![],
+        typed: false,
+    }
+}
+
+#[test]
+fn the_native_card_and_sheet_share_one_count_and_arrow() {
+    let mut asking = conversation(2, Some(1));
+    asking.status = leon_domain::Status::NeedsInput;
+    asking.question = Some(native_question());
+    assert_eq!(super::status_text(&asking, &[]), "Needs you");
+    asking.asked = questions(2);
+    let model = build(&[&asking], &HashMap::new());
+    assert_eq!(
+        texts(
+            &model,
+            Node::Conversation(ConversationId(2)),
+            Node::You,
+            EdgeKind::Question
+        ),
+        ["Run cargo test?", "Question 1?", "Question 2?"]
+    );
+    assert_eq!(super::status_text(&asking, &[]), "3 questions for you");
+}
+
 #[test]
 fn arrows_come_from_what_the_conversations_did() {
     let (planner, coder) = (
@@ -73,13 +117,7 @@ fn arrows_come_from_what_the_conversations_did() {
         Node::Conversation(ConversationId(2)),
     );
     let mut asking = conversation(2, Some(1));
-    asking.question = Some(Question {
-        id: "q".into(),
-        title: "Run cargo test?".into(),
-        detail: String::new(),
-        options: vec![],
-        typed: false,
-    });
+    asking.question = Some(native_question());
     let conversations = [conversation(1, None), asking];
     let agent = |t: &str| Entry::Agent { text: t.into() };
     let end = || Entry::TurnEnd { usage: None };

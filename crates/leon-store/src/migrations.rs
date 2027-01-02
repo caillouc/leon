@@ -190,6 +190,16 @@ const MIGRATIONS: &[&str] = &[
     // 26: whether the user left the right pane open on a flow (NAV-1, I39);
     // closed on those saved before.
     "ALTER TABLE flows ADD COLUMN right_open INTEGER NOT NULL DEFAULT 0;",
+    // 27: pending questions in the order the agent asked them (CONV-25).
+    // Deleting the conversation also deletes its questions.
+    "CREATE TABLE asked_questions (
+        conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+        number INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        context TEXT,
+        choices TEXT NOT NULL DEFAULT '[]',
+        PRIMARY KEY (conversation_id, number)
+    ) STRICT;",
 ];
 
 /// Latest schema version this build knows.
@@ -225,6 +235,41 @@ mod tests {
     use rusqlite::Connection;
 
     use super::{MIGRATIONS, latest, run, version};
+
+    /// A database saved before keeps its conversations, which then hold
+    /// questions that go with them (CONV-25).
+    #[test]
+    fn conversations_saved_before_hold_questions() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        for sql in &MIGRATIONS[..26] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 26).unwrap();
+        conn.execute_batch(
+            "INSERT INTO projects (id, name, path, added_at) VALUES (1, 'api', '/code/api', 0);
+            INSERT INTO flows (id, project_id, title, updated_at) VALUES (1, 1, 'Fix', 0);
+            INSERT INTO conversations (id, flow_id, backend, permission, working_dir)
+              VALUES (1, 1, 'claude', 'auto', '/code/api');",
+        )
+        .unwrap();
+        run(&mut conn).unwrap();
+        assert_eq!(version(&conn).unwrap(), 27);
+        conn.execute_batch(
+            "INSERT INTO asked_questions (conversation_id, number, title)
+              VALUES (1, 1, 'Which database?');",
+        )
+        .unwrap();
+        let count = |conn: &Connection| -> i64 {
+            conn.query_row("SELECT COUNT(*) FROM asked_questions", [], |row| row.get(0))
+                .unwrap()
+        };
+        assert_eq!(count(&conn), 1);
+        conn.execute("DELETE FROM conversations WHERE id = 1", [])
+            .unwrap();
+        assert_eq!(count(&conn), 0);
+    }
+
     use crate::StoreError;
 
     /// Renaming the tables keeps every row and the cascades: deleting a

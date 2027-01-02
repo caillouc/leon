@@ -4,6 +4,7 @@
 //! glossary in `AGENTS.md`.
 
 mod agent_file;
+mod asked;
 mod backend;
 mod connectors;
 mod date;
@@ -29,6 +30,7 @@ mod unified_diff;
 mod update;
 
 pub use agent_file::{Capability, capabilities, cli_for_model, full_cli_order};
+pub use asked::{AskedQuestion, NOT_SURE, QuestionAnswer, answers_message};
 pub use backend::BackendKind;
 pub use connectors::{
     CliConnectors, Connector, ConnectorKind, ConnectorRow, ConnectorState, connector_key,

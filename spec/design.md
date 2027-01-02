@@ -190,7 +190,7 @@ One vocabulary for an agent, a flow and a check:
 | State | Mark | Colour | Flow box outline | Pill / text |
 |---|---|---|---|---|
 | Working | the jumping square (loader) | accent | — | "Working…" |
-| Needs you | message icon; filled square | warn | amber | "Needs you" |
+| Needs you | message icon in the flow row, Leon looking up on the agent tab and box | warn | amber | "Needs you" |
 | To review | square check | ok | green | "To review" |
 | Error | square cross; filled square | err | red | "Stopped with an error" |
 | Idle | outlined square, faint | fg_faint | — | when it was last active |
@@ -206,6 +206,10 @@ One vocabulary for an agent, a flow and a check:
 - GitHub's own shapes stay: the issue and pull request icons, in GitHub's
   state colours (open green, draft grey, merged purple, closed red).
 - Usage bars: accent, amber from 75 %, red from 90 %.
+- While an agent waits for answers (CONV-25), the flow row and the
+  conversation box show the number of questions, e.g. "6 questions for you".
+  The total includes any native card shown with the sheet. The amber arrow
+  from the agent to You lists its open questions, native card first.
 
 ## Components
 
@@ -215,11 +219,11 @@ Use these; do not restyle them in place.
 |---|---|---|
 | Button | `widgets::button` | 12 text, `surface`, `border_strong`, radius 6 |
 | Primary button | `widgets::primary` | `accent` filled, `on_accent` text |
-| Key hint | `widgets::with_key` | a button's shortcut after its label at 60 % opacity, in the label's colour, gap 4: "Send ↵", "Queue ↵", "Start ↵", "Stop esc" (QUAL-6); keys as `keys::label` writes them (⌘⇧O; ↵ for Enter, esc for Escape) |
+| Key hint | `widgets::with_key` | a button's shortcut after its label at 60 % opacity, in the label's colour, gap 4: "Send ↵", "Queue ↵", "Start ↵", "Stop esc", "Send 2 answers ⌘↵" (QUAL-6); keys as `keys::label` writes them (⌘⇧O; ↵ for Enter, esc for Escape) |
 | Drag to reorder | `on_drag` / `on_drop`, `widgets::moved` | Projects: the project's line, folded, lifted (accent border, `surface`, shadow, closed hand), follows the mouse up and down only, in the pane's column, tilting with its speed about where the hand holds it (at most 4°, the far end lagging: `/` going down, `\` going up), rocking back level through the other way when the mouse stops (`drag_line.rs`: GPUI turns no box holding text, so the line is drawn in 2 px upright strips, each moved up or down); its place in the list stays empty from the drag's start and moves as it passes the others: it goes before the one under the mouse on that one's upper half, after it on its lower half (never by where that one shows, so the order holds still as the list makes room); a drop anywhere in the pane keeps that order. To do page groups: the same, by their header, the line as wide as the group (its project's mark, title, open count). CLI order: a lifted copy follows (accent border, `surface`, shadow, closed hand), the box under it is tinted `accent_soft`, a drop gives it that place |
 | Button under way | `Workspace::act` + `snapshot.acting` | the same button, its label in "…ing" ("Posting…"), at 60 % opacity, a second click ignored, until the action's notice |
 | Drawer header button | `header_button` (gh_detail) | icon + label, quiet until hovered. A PR's header, right to left: Open on GitHub, Copy link, Files changed, always there from the first frame; then its actions (draft, merge…), which come with its details, on their left, so nothing moves under the mouse when they appear |
-| Small text action | `widgets::text_action` | 11.5, muted, hover `surface_2` and `fg` ("+ Add project", "Remove", "Open in Zed" at the end of a diff's file header, "Mark as unread" at the right of a flow's title bar, hidden when already unread) |
+| Small text action | `widgets::text_action` | 11.5, muted, hover `surface_2` and `fg` ("+ Add project", "Remove", "Open in Zed" at the end of a diff's file header, "Mark as unread" at the right of a flow's title bar, hidden when already unread, "Skip the rest" on an answer sheet, "Answer" on hover at the right of a top-level list item in an agent’s message, its space reserved (CONV-26)) |
 | Segmented choice | `widgets::segmented` | options side by side, chosen one `accent_soft` |
 | Section label | `widgets::label` | 10.5 uppercase faint |
 | To-do row | `todos_view`, `todo_info` | Info: an open one is one line (12 in, 6 above and below, radius 6, `surface` on hover): its box, its what as plain text cut with an ellipsis (13), its bin on hover, a faint chevron 13; a click on the text or the chevron unfolds it on `surface`: its whole what (as below), then its when 12 `fg_muted`, each editable in place; a done one as on the page but without the line. On the To do page, each under a `border` line (11 above, 12 below, 14 in like its card's head): its box 16 (open: muted square; done or ticked: green checked), then "WHEN" (10.5, faint, as section labels) on the when's first line, the when 13 `fg_muted` wrapping beside it, over the what (13.5, markdown with line breaks kept; a command in backticks over 52 characters cut to its first 26 and an ellipsis, in full in a code block after the what: `todo_text`); the what alone when it waits for nothing; then, on the To do page only, how long it has been open as a pill (`widgets::pill`, "3d", `left::ago`): muted its first two days, `warn` amber from two days, `err` red from a week; on hover a small red bin (`trash-2` 13, `err`) at its end that removes it; done: plain, struck through, muted. Ticked or binned, it goes at once, and the undo note shows (below). A double click on its when or what turns that part into an in-place edit (below). To do page: a `panel` card per flow, radius 12, `border`, like Doctor's: its head 14 in (chevron, mark, title 14 semibold, project 12 muted, then a 36 × 3 bar of the done share in `fg_muted` on `surface_2` and "1/3 done" 12 muted, then "Open flow"). Info: under the PRs and issues, "To do" (a fold toggle: chevron 15 then the label; folded, the open count faint after it, the whole section hidden, the same in every flow), then a row like a to-do's: a faint empty box, "When…" over "What to do", Enter in either adds it, then "N done" folded |
@@ -255,13 +259,15 @@ Use these; do not restyle them in place.
 | Update card | `update_view::update_card` | Doctor's first card while there is something to say about Leon's own update (none when up to date): a Doctor card, `info` icon 16 in `accent`, the title says the state ("Leon 0.5.0 is available", "Updating to…", "…is installed", "…could not be installed"); one row: what it means, muted (the error in `err` red), then its buttons on the right — Update (primary, macOS app only) and Release notes; "Updating…" at 60 %; Restart Leon (primary); Try again and Release notes |
 | Queued message | `queued::queued_lines` | right above the message box, under what the agent is doing (its running commands, subagents, the agents it waits for), one line per message waiting for the answer to end: "Queued" in `accent`, its first line 12 muted, cut with an ellipsis, then "Edit" (none while one is edited) and "Remove" (small text actions). While the agent answers and the box holds text, "Queue" (primary) shows beside Stop |
 | Question card | `question_card` | amber edge, "QUESTION" label, title, detail (mono 12.5 on `surface_2`, wrapping, one line each: `$ <command>`, then each path), one button per option (first primary), and on their right, in the same row (wrapping when narrow), a one-line field "Or type your own answer…" (12, framed as a button and as tall: 1 px `border_strong`, radius md; filling the rest, 180 at least) and "Answer ↵" (a button, its key faint) |
+| Answer sheet | `answer_sheet` | Above the message box, below any native question card (CONV-25). `panel`, amber edge, radius 8, 12 padding, 8 between sections. Amber chat icon 14, “Questions” (14 semibold), hidden question counts with arrows and “2 of 6 answered” on the right (12 muted, green when complete). Questions scroll past 320 with the scrollbar in the right padding. A `border` line with 6 either side separates questions. Number 12 muted in an 18-wide column, replaced by a green check 14 once answered. Title 13 semibold and optional context 12.5 muted. Choices (12, radius 4, `surface_2`, `fg`) and outlined “Not sure” (muted) wrap as needed. Hover adds an `accent` edge. The selected choice has an `accent_soft` fill and `accent` edge and text. Click again to deselect. “Your answer” (13, `surface`, `border_strong`, radius 6, `accent` edge on focus, 1–6 lines) becomes “Add a note (optional)” after a choice. The field fills the row or wraps below the choices if less than 180 remains. Tab from an empty message box goes to the first answer, Shift+Tab to the last. The suggestion waits until the sheet closes. Tab and Shift+Tab cycle through answers and the message box, keeping the focused answer visible as it grows. The footer reserves 28 for “Skip the rest” and, once answered, “Send N answers” with its key. Drafts stay until delivery. The sheet replaces the waiting hint. |
+| Scrollbar | `gpui_component::scroll::Scrollbar` | the widget library's, in its colours from `theme::install`; shown only while what it scrolls overflows (the answer sheet's questions) |
 | Hover list | e.g. a flow's PRs (`flow_prs`) | `overlay`, `border_strong`, shadow, 340 wide, body text 13 set on it (it is drawn outside the window's root); PR rows folded to one line |
 | A flow's PRs in its row | `flow_prs::flow_prs` | the leading state's PR icon 13 and how many, in that state's colour; in `warn` amber (the running CI indicator's) while an open one's checks run; in `err` red when an open one is blocked (a failed check, a conflict), red first; no separate mark |
 | Menu | right-click (`row_menu`) | `surface`, `border_strong`, at the click |
 | Selection menu (CONV-22) | `quote_menu` | the menu's box (`overlay`, `border_strong`, radius lg, `shadow_lg`, 4 inside) in a row: "Comment" (`Chat`) and "Copy" (`Copy`), each an icon button with its label; 12 under where the mouse let go, centred on it |
 | Message box markdown (CONV-23) | `draft_markdown` | a quote `fg_muted` italic; a heading and bold bold; code on `surface_2`; the marks `fg_faint`; the caret's line, while focused, unstyled |
 | Flash | `flash.rs` | an action's result, top right under the header, 4 s, once |
-| Agent tab | `Workspace::tab_button`, `flow_pane::close_tab` | the flow's tab row under its title: its status mark, its name, then a cross (`x` 12, faint, padding 2, radius 4, hover `surface_2`) on the tab shown and on a hovered one, its room kept on the others; the tab shown underlined in `accent`. The Flow tab has no cross |
+| Agent tab | `Workspace::tab_button`, `flow_pane::close_tab` | the flow's tab row under its title: its status mark, its name, then a cross (`x` 12, faint, padding 2, radius 4, hover `surface_2`) on the tab shown and on a hovered one, its room kept on the others; the tab shown underlined in `accent`. The Flow tab has no cross. A waiting agent’s name is semibold in `warn` beside the little amber square with eyes (11 in the usual 12) |
 | Undo note | `todo_undo.rs` | the flash's box (`flash::toast`) at the window's bottom right, 6 s: "To-do done" or "To-do removed", then "Undo" (12.5, accent); a newer tick or removal takes its place |
 | Icon button | `widgets::icon_button` | an icon 13 muted, its words 11.5 muted after it when given, 3 around, radius 4, hover `surface_2`: the copy button (`clipboard::copy_button`: a code block, the right pane's branch), "Open in Zed" on the right pane's worktree line |
 | Flow box | `flow_card::Card` | 250 × 82, `surface`, radius 10, a 1 `border_strong` edge: a band 27 high in the agent's colour at 13 % (the agent 11 semibold in its colour, "You" as an `ok` pill when the user wrote to it, the model 11 muted at the right), then, 12 in and in the middle of the room left (9 above and below, 7 between its two lines): the name 12.5 semibold and the status pill (`widgets::pill`, its state's colour, "Done" muted, at most 60 % of the line), then the folder icon, the repository in `fg`, "·", the branch icon and the branch mono, 11.5 muted. What needs the user outlines the whole box (1.5) in its colour, in place of the edge |
@@ -289,10 +295,17 @@ Use these; do not restyle them in place.
 
 ## Motion
 
-Only what shows work going on moves:
+Only work in progress, a new request for input and direct interaction move:
 
 - **Loader**: a square that drops, squashes and turns a quarter turn over
   its shadow, every 0.5 s (`spinner.rs`), in the working blue.
+- **Waiting for input** (FLOW-3, FLOW-4, CONV-9, CONV-25). Amber Leon
+  perches above the agent box beside a raised question mark, 16 from the
+  left, 22 diagram units square up to 20 px. Click or drag either as part
+  of the box. On the box, tab and waiting line he hops once, blinks on
+  landing and looks up with an 8° tilt. The greeting lasts 800 ms and
+  requests at most 30 frames per second. Reduced motion shows the final
+  pose immediately. The label and the box stay in place.
 - **Dragged project**: its line leans with the mouse's speed and swings
   back once into place when the mouse stops.
 - **Flow box**: a working agent's colour goes round its box's border.

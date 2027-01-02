@@ -60,7 +60,7 @@ pub(crate) fn label(edges: &[&Edge]) -> String {
     };
     let n = count(edges);
     let (one, many) = match (first.kind, first.from, first.to) {
-        (EdgeKind::Question, _, _) => return "question".to_owned(),
+        (EdgeKind::Question, _, _) => ("question", "questions"),
         (EdgeKind::HandOff, _, _) => return "hands off to".to_owned(),
         (EdgeKind::Prompt, Node::You, _) => ("your message", "messages"),
         (EdgeKind::Prompt, _, _) => ("prompt", "prompts"),
@@ -256,13 +256,19 @@ pub(crate) fn build(
                 Entry::Tool { .. } | Entry::Notice { .. } | Entry::Error { .. } => {}
             }
         }
-        if let Some(q) = &s.question {
-            let at = entries.last().map_or(0, |e| e.at);
+        // The native card comes first, then the unanswered sheet titles in order.
+        let at = entries.last().map_or(0, |e| e.at);
+        for title in s
+            .question
+            .iter()
+            .map(|q| &q.title)
+            .chain(s.asked.iter().map(|q| &q.title))
+        {
             add(
                 me,
                 Node::You,
                 EdgeKind::Question,
-                item(at, "Question to you", &q.title),
+                item(at, "Question to you", title),
             );
         }
     }
@@ -303,7 +309,9 @@ pub(crate) fn status_text(s: &ConversationView, waiting_for: &[String]) -> Strin
             )
         }
         Status::Running => "Working".to_owned(),
-        Status::NeedsInput => "Waiting for your answer".to_owned(),
+        Status::NeedsInput => {
+            crate::answer_sheet::questions_for_you([s]).unwrap_or_else(|| "Needs you".to_owned())
+        }
         Status::Error => "Stopped with an error".to_owned(),
         Status::Idle if waiting_for.is_empty() => "Done".to_owned(),
         Status::Idle => format!("Waiting for {}", waiting_for.join(", ")),

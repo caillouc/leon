@@ -100,6 +100,7 @@ impl Core {
                 }
                 self.add_todo(flow, (&when, &what), Some(caller))
             }
+            AppToolCall::AskQuestions(questions) => self.ask_questions(caller, questions),
             AppToolCall::ListTodos => Ok(self.list_todos(flow)),
             AppToolCall::MarkTodoDone { todo } => self.agent_todo(flow, todo, false),
             AppToolCall::RemoveTodo { todo } => self.agent_todo(flow, todo, true),
@@ -337,13 +338,12 @@ impl Core {
     }
 
     /// Conversation `id`'s work goes on: it already reads its next message,
-    /// or an agent it asked has not answered yet.
+    /// or it waits for another agent without also waiting for the user.
     pub(crate) fn goes_on(&self, id: ConversationId) -> bool {
-        self.state
-            .conversations
-            .get(&id)
-            .is_some_and(|s| s.status == Status::Running)
-            || !self.state.waiting_for(id).is_empty()
+        self.state.conversations.get(&id).is_some_and(|s| {
+            s.status == Status::Running
+                || (s.asked.is_empty() && !self.state.waiting_for(id).is_empty())
+        })
     }
 }
 

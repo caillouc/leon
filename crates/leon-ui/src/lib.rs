@@ -11,6 +11,8 @@
 )]
 
 mod agent_color;
+mod answer_items;
+mod answer_sheet;
 mod attach;
 mod click_slop;
 mod clipboard;

@@ -99,6 +99,7 @@ pub struct Workspace {
     /// Long pastes waiting in the message box (CONV-12).
     pub(crate) put: crate::attach::Put,
     /// What was being written in the conversations not shown (CONV-1).
+    pub(crate) sheets: crate::answer_sheet::Sheets,
     pub(crate) drafts: crate::drafts::Drafts,
     /// A queued message being edited in the message box (CONV-19).
     pub(crate) queued_edit: Option<crate::queued::QueuedEdit>,
@@ -299,6 +300,7 @@ impl Workspace {
             expanded: HashSet::new(),
             open_runs: HashSet::new(),
             put: crate::attach::Put::default(),
+            sheets: crate::answer_sheet::Sheets::default(),
             drafts: crate::drafts::Drafts::default(),
             queued_edit: None,
             rewind: None,
@@ -343,6 +345,7 @@ impl Workspace {
             .map(|c| c.flow.id)
             .find(|id| self.snapshot.flow(*id).is_none());
         self.snapshot = next;
+        self.prune_sheets();
         let best = &self.game_kept.best;
         best.set(best.get().max(self.snapshot.game_best));
         // The updated Leon starts once this one has ended (DOCTOR-3).

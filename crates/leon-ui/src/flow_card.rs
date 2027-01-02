@@ -122,11 +122,35 @@ impl Card {
     }
 }
 
+/// Leon perches on the top edge of the agent that needs the user.
+/// Keep the entire greeting within the gap between boxes, even zoomed out.
+pub(crate) fn asking(scale: f32) -> Div {
+    let side = (22. * scale).min(20.);
+    div()
+        .debug_selector(|| "flow-question".to_owned())
+        .absolute()
+        .bottom(gpui::relative(1.))
+        .left(px(16. * scale))
+        .flex()
+        .items_end()
+        .gap(px(0.25 * side))
+        .cursor_pointer()
+        .child(crate::spinner::asking(px(side)))
+        .child(
+            div()
+                .mb(px(0.5 * side))
+                .text_size(px(side))
+                .font_weight(FontWeight::BOLD)
+                .text_color(theme::warn())
+                .child("?"),
+        )
+}
+
 /// The status pill: what needs the user as the left pane says it (NAV-5),
 /// else what it does.
 pub(crate) fn status(attention: Attention, text: String) -> (String, Rgba) {
     match attention {
-        Attention::NeedsYou => ("Needs you".to_owned(), theme::warn()),
+        Attention::NeedsYou => (text, theme::warn()),
         Attention::Review => ("To review".to_owned(), theme::ok()),
         Attention::Failed => ("Error".to_owned(), theme::err()),
         // Idle, or still at work (itself, or through the agents it waits
@@ -152,12 +176,7 @@ mod tests {
     #[test]
     fn the_pill_says_what_needs_the_user_else_what_it_does() {
         let cases = [
-            (
-                Attention::NeedsYou,
-                "Waiting for your answer",
-                "Needs you",
-                theme::warn(),
-            ),
+            (Attention::NeedsYou, "Needs you", "Needs you", theme::warn()),
             (Attention::Review, "Done", "To review", theme::ok()),
             (
                 Attention::Failed,

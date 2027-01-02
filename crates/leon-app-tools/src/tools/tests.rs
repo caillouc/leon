@@ -10,9 +10,10 @@ fn every_listed_tool_parses_its_required_arguments() {
         "agent": "coder", "prompt": "do it", "conversation": 3, "text": "more",
         "title": "Title", "path": repo, "url": "https://github.com/acme/api/issues/1",
         "when": "Once QA is green", "what": "Merge", "todo": 4,
+        "questions": [{ "title": "Which database?" }],
     });
     let tools = list()["tools"].as_array().cloned().unwrap_or_default();
-    assert_eq!(tools.len(), 10);
+    assert_eq!(tools.len(), 11);
     for tool in tools {
         let name = tool["name"].as_str().unwrap_or_default();
         let mut arguments = json!({});

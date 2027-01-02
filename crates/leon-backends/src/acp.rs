@@ -73,6 +73,12 @@ pub(crate) fn copilot(spec: &SessionSpec, skills: Option<&Path>) -> Cli {
     if !trusted.is_empty() {
         args.push(format!("--allow-tool={}", trusted.join(",")));
     }
+    if trusted.contains(&"leon") {
+        // Only Leon provides the answer sheet. The ACP server applies this
+        // exclusion to every session (GitHub Docs, ACP server and CLI command
+        // reference, 2027-01-01). ⚠️ not verified on a live Copilot session.
+        args.push("--excluded-tools=ask_user".to_owned());
+    }
     // What the agent file's `tools` leaves out (EXT-7), as permission rules
     // (`copilot help permissions`, 1.0.113): there is none for starting an
     // agent or keeping a task list.

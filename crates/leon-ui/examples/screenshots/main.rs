@@ -183,6 +183,7 @@ fn conversation(
             Vec::new()
         },
         // Two messages the user wrote while the planner works (CONV-19).
+        asked: std::sync::Arc::default(),
         queued: if id == 1 {
             vec![
                 ("Also check the retry tests".into(), Vec::new()),

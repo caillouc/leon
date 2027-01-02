@@ -3,7 +3,7 @@
 
 use super::*;
 
-fn question(id: &str) -> BackendEvent {
+pub(super) fn question(id: &str) -> BackendEvent {
     BackendEvent::Question {
         id: id.into(),
         title: "Access paths outside trusted directories".into(),

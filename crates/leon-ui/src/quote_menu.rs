@@ -8,6 +8,7 @@ use gpui::{
     prelude::*, px,
 };
 use gpui_base::TextSelection;
+use leon_domain::ConversationId;
 
 use crate::icons::Icon;
 use crate::theme;
@@ -98,8 +99,21 @@ impl Workspace {
         }
     }
 
-    /// The selected text quoted at the end of the message being written,
-    /// the caret after it.
+    /// "Answer" (CONV-26) targets only the conversation that showed the
+    /// item. A drawer opened since the click has its own comment box.
+    pub(crate) fn quote_list_item(
+        &mut self,
+        conversation: ConversationId,
+        item: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.drawer_open() && self.current_conversation() == Some(conversation) {
+            self.quote_in_message(item, window, cx);
+        }
+    }
+
+    /// "Comment" and "Answer" put the caret on the line after the quote.
     fn quote_in_message(&mut self, quote: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(input) = self.quote_box() else {
             return;
@@ -203,6 +217,11 @@ mod tests {
             ("Look:\n", "a", "\n> a\n"),
             ("Look:\n\n", "a", "> a\n"),
             ("", "one\n\ntwo", "> one\n>\n> two\n"),
+            (
+                "Thanks.",
+                "3. Which database?\n\n   Prod runs Postgres.\n\n",
+                "\n\n> 3. Which database?\n>\n>    Prod runs Postgres.\n",
+            ),
         ];
         for (draft, quote, added) in cases {
             assert_eq!(quote_after(draft, quote), added, "{draft:?} + {quote:?}");

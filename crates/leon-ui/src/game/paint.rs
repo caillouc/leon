@@ -183,8 +183,13 @@ pub(super) fn paint(play: &Play, window: &mut Window) {
     } else {
         theme::accent()
     };
-    square(drawn, side, shape, colour, window);
-    eyes(drawn, side, shape, window);
+    leon(drawn, side, shape, colour, window);
+}
+
+/// Leon himself, also used without the game in the flow question mark.
+pub(crate) fn leon(at: (f32, f32), side: f32, shape: Shape, colour: Rgba, window: &mut Window) {
+    square(at, side, shape, colour, window);
+    eyes(at, side, shape, window);
 }
 
 /// The square of `side` whose top left at rest is `top_left`, shaped by

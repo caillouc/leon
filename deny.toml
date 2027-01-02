@@ -10,12 +10,6 @@ yanked = "deny"
 # dependencies: transitive ones come from the pinned GPUI snapshot (P1) and are
 # reviewed when it is upgraded.
 unmaintained = "workspace"
-# zbus 5.x (Linux D-Bus, pulled in by GPUI's accesskit_unix, ashpd and atspi)
-# has no fixed 5.x release; those crates require 5.x. Remove once they move to
-# zbus >= 6.9.
-ignore = [
-    { id = "RUSTSEC-2026-0724", reason = "zbus 5.x only fixed in 6.9; held by GPUI's Linux crates" },
-]
 
 [licenses]
 version = 2

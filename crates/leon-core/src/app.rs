@@ -342,6 +342,7 @@ impl Core {
                 .insert(conversation.id, ConversationState::new(conversation));
         }
         self.load_waiting();
+        self.load_asked();
         let options = BackendKind::ALL
             .into_iter()
             .map(|b| (b, self.ports.backends.options(b)))
@@ -448,13 +449,15 @@ impl Core {
                 at,
                 text,
                 images,
-            } => self.send_at(conversation, &text, &images, Some(at)),
+            } => _ = Self::report(self.send_at(conversation, &text, &images, Some(at))),
             Intent::OpenInEditor { folder, file } => self.open_in_editor(folder, file),
             Intent::Stop(conversation) => {
                 if let Some(commands) = self.live.get(&conversation) {
                     let _ = commands.send(BackendCommand::Interrupt);
                 }
             }
+            Intent::AnswerQuestions(id, answers) => self.answer_questions(id, &answers),
+            Intent::SkipQuestions(id, shown) => self.skip_questions(id, &shown),
             Intent::Answer {
                 conversation,
                 question,
@@ -463,9 +466,7 @@ impl Core {
             Intent::ChangeSettings {
                 conversation,
                 settings,
-            } => {
-                self.change_settings(conversation, &settings);
-            }
+            } => self.change_settings(conversation, &settings),
             Intent::CollapseProject(id, collapsed) => self.collapse_project(id, collapsed),
             Intent::OrderProjects(order) => self.order_projects(&order),
             Intent::OrderTodoFlows(order) => self.order_todo_flows(&order),
@@ -775,18 +776,18 @@ impl Core {
     /// the agent answers, it waits for the end, joined to any already
     /// waiting (CONV-19).
     pub(crate) fn send(&mut self, id: ConversationId, text: &str, images: &[crate::ports::Image]) {
-        self.send_at(id, text, images, None);
+        Self::report(self.send_at(id, text, images, None));
     }
 
     /// Sends the user's message, or, while the agent answers, queues it at
     /// place `at`, else after those waiting (CONV-19).
-    fn send_at(
+    pub(crate) fn send_at(
         &mut self,
         id: ConversationId,
         text: &str,
         images: &[crate::ports::Image],
         at: Option<usize>,
-    ) {
+    ) -> Result<bool, crate::ports::PortError> {
         // Replying means its answer was read, and brings its flow back from
         // the archive (NAV-8).
         self.mark_read(id);
@@ -805,15 +806,15 @@ impl Core {
             .state
             .conversations
             .get(&id)
-            .is_some_and(|s| s.status == Status::Running)
+            .is_some_and(|s| !crate::agents::ready(s.status))
         {
-            self.queue(id, at, text, images);
-            return;
+            self.queue(id, at, text, images)?;
+            return Ok(true);
         }
         let entry = Entry::User {
             text: text.to_owned(),
         };
-        self.deliver_with(id, entry, text, images);
+        Ok(self.deliver_with(id, entry, text, images))
     }
 
     /// Leon's window became active or not. Back in Leon on a
@@ -868,6 +869,23 @@ impl Core {
         if !self.ensure_live(id) {
             return false;
         }
+        let backends = Arc::clone(&self.ports.backends);
+        let images = images
+            .iter()
+            .filter_map(|image| Self::report(blocking(|| backends.save_image(id, image))))
+            .collect();
+        let command = BackendCommand::Send(crate::ports::Prompt {
+            text: message,
+            images,
+        });
+        if self
+            .live
+            .get(&id)
+            .is_none_or(|tx| tx.send(command).is_err())
+        {
+            self.delivery_failed(id, "The CLI closed before receiving the message.".into());
+            return false;
+        }
         if let Some(s) = self.state.conversations.get_mut(&id) {
             s.carry_context = false;
             s.status = Status::Running;
@@ -875,17 +893,6 @@ impl Core {
             s.suggestions.clear();
         }
         self.set_failed(id, false);
-        let backends = Arc::clone(&self.ports.backends);
-        let images = images
-            .iter()
-            .filter_map(|image| Self::report(blocking(|| backends.save_image(id, image))))
-            .collect();
-        if let Some(commands) = self.live.get(&id) {
-            let _ = commands.send(BackendCommand::Send(crate::ports::Prompt {
-                text: message,
-                images,
-            }));
-        }
         self.idle_since.remove(&id);
         self.touch(flow, false);
         true
@@ -913,19 +920,18 @@ impl Core {
                 true
             }
             Err(error) => {
-                self.record(
-                    id,
-                    Entry::Error {
-                        text: error.to_string(),
-                    },
-                );
-                if let Some(s) = self.state.conversations.get_mut(&id) {
-                    s.status = Status::Error;
-                }
-                self.set_failed(id, true);
+                self.delivery_failed(id, error.to_string());
                 false
             }
         }
+    }
+
+    fn delivery_failed(&mut self, id: ConversationId, text: String) {
+        self.record(id, Entry::Error { text });
+        if let Some(s) = self.state.conversations.get_mut(&id) {
+            s.status = Status::Error;
+        }
+        self.set_failed(id, true);
     }
 
     /// What conversation `id`'s CLI is started with.
@@ -1080,7 +1086,7 @@ impl Core {
             },
         );
         if follow {
-            self.queue(id, None, answer, &[]);
+            Self::report(self.queue(id, None, answer, &[]));
         }
     }
 
@@ -1336,10 +1342,16 @@ impl Core {
             .iter()
             .find(|c| c.id == flow)
             .map_or_default(|c| c.title.clone());
-        let headline = if failed {
-            format!("{agent} stopped with an error")
-        } else {
-            format!("{agent} answered")
+        let asked = self
+            .state
+            .conversations
+            .get(&id)
+            .map_or(0, |s| s.asked.len());
+        let headline = match (failed, asked) {
+            (true, _) => format!("{agent} stopped with an error"),
+            (false, 0) => format!("{agent} answered"),
+            (false, 1) => format!("{agent} needs your answer"),
+            (false, _) => format!("{agent} needs your answers"),
         };
         self.state.notify(flow, headline, title);
     }

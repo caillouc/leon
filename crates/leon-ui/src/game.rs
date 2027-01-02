@@ -78,6 +78,8 @@ use gpui::{
     prelude::*,
 };
 
+pub(crate) use paint::leon;
+pub(crate) use pose::Shape;
 pub(crate) use rect::Rect;
 pub(crate) use scene::Shapes;
 

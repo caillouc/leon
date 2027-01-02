@@ -238,7 +238,7 @@ In code: `Flow` (`FlowId`, SQLite table `flows`) and `Conversation`
    keep Leon up to date with these tools (`AppTools::instructions`, CTX-3;
    assembled in `crates/leon-backends/src/told.rs`).
 9. The flow diagram (FLOW-4) is built from the conversations' `started_by`
-   and `continues`, their agents and their transcripts only
+   and `continues`, their agents, transcripts and pending questions
    (`crates/leon-ui/src/flow_model.rs`): boxes placed by
    `flow_model/force.rs` (CS Academy's force rules, from the stars
    `flow_model/start.rs` lays out around each box; sizes and geometry in
@@ -252,7 +252,46 @@ In code: `Flow` (`FlowId`, SQLite table `flows`) and `Conversation`
    `FlowModel::lit` returns (its chain and whom it talks to), the rest fades
    (`Line::strength`); a box in no chain changes nothing.
    When boxes come or go, `Sim::update` runs one step so
-   the forces keep moving them until still.
+   the forces keep moving them until still. The question arrow carries the
+   native card title and each pending answer sheet title. The waiting mark
+   uses the same click and drag handler as its box. `spinner.rs` reuses the
+   square and eyes from `game/paint.rs` in a one-shot GPUI animation that
+   needs no game session, timer loop or saved state.
+10. `ask_questions(questions)` (CONV-25) uses the same MCP server on all
+    three backends. `leon-app-tools/src/ask_tool.rs` accepts up to 20
+    questions, each with a title, optional context (300 characters each)
+    and up to eight choices of 100 characters. It keeps labels on one line,
+    removes duplicate choices and reserves "Not sure" for Leon. An agent
+    working for another agent sends questions back to it (FLOW-1).
+    `leon-core/src/asked.rs` replaces the conversation's pending questions
+    in SQLite (`asked_questions`, migration 27) before the call returns.
+    The agent ends its turn. Leon loads pending questions on startup and
+    deletes them with the conversation. Once idle, the conversation shows
+    `NeedsInput` and the notification asks for answers, even when another
+    agent is still working for it.
+    Copilot CLI starts with `--excluded-tools=ask_user` only with Leon's
+    trusted server ([ACP server](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server)
+    and [CLI command reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference),
+    checked 2027-01-01, ⚠️ not verified in a live session). Claude Code's
+    native question and permission cards (CONV-9) stay above the sheet.
+11. `leon-ui/src/answer_sheet.rs` keeps drafts and scroll position per
+    conversation while Leon runs. Snapshots share the same question list
+    until it changes. The sheet reconciles drafts only on a new list and
+    checks for text without copying it. `Intent::AnswerQuestions` sends one
+    message through `Core::send_at`, queued behind a running turn or a
+    native question. The reply uses literal question numbers inside bullets so
+    Markdown cannot renumber partial answers. Multiline notes stay under their
+    question. Each unanswered number stays in order, marked “Unanswered”.
+    The core matches each number, title and selected choice against the
+    current questions. Accepted answers leave the sheet. A failed launch
+    or queue write leaves drafts intact. If saving the remaining questions
+    fails after delivery, Leon warns that the answers already went out.
+    `Intent::SkipQuestions` only closes the sheet the user saw.
+    For questions in ordinary text (CONV-26), `leon-ui/src/answer_items.rs`
+    splits the agent's Markdown at top-level list items. “Answer” passes
+    the item to the same `quote_menu.rs` and `message_end.rs` code as
+    “Comment” (CONV-22), which appends the quote and scrolls the caret
+    into view on the next line.
 
 ## Events (sketch, shaped like ACP session updates — P2)
 
