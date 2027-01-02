@@ -3,6 +3,11 @@
 Each release, what changed for you: one short line per change, the newest
 release first.
 
+## v1.0.13
+
+- **Windows**: Leon now runs on Windows x64: download `leon.exe` (in a zip, not signed) from the release. Use Claude Code's native installer there.
+- **Security**: Linux's D-Bus libraries updated for three advisories (RUSTSEC-2026-0740, 0741, 0752).
+
 ## v1.0.12
 
 - **Right pane**: closed on a flow until you open it there; each flow then keeps it as you left it, also after a restart, and a newly linked pull request no longer opens it.
